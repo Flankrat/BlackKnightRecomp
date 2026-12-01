@@ -105,6 +105,27 @@ void Platform_Restart(bool skipLauncher, bool)
     Platform_Terminate(0);
 }
 
+bool Platform_ExecProgram(const fs::path& exe, const std::vector<std::string>& args, const fs::path& workDir,
+                          std::string& error)
+{
+    std::string path = exe.string();
+    std::vector<std::string> all = { path };
+    all.insert(all.end(), args.begin(), args.end());
+    std::vector<char*> argv;
+    for (auto& a : all) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    if (chdir(workDir.c_str()) != 0)
+    {
+        error = "cannot enter " + workDir.string() + ": " + strerror(errno);
+        return false;
+    }
+    Gamepad_StopRumble();
+    fflush(stdout);
+    execv(path.c_str(), argv.data());
+    error = "cannot start " + path + ": " + strerror(errno);
+    return false;
+}
+
 // ---------------------------------------------------------------- paths and files
 fs::path Platform_ExeDir()
 {

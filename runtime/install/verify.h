@@ -10,7 +10,7 @@
 enum class DataStatus
 {
     Ok,
-    Missing,   // nothing installed (no sys/main.dol)
+    Missing,   // nothing installed (no sys/main.dol, or for an Xbox game no release marker)
     Corrupt,   // files missing, truncated, or with the wrong content
 };
 

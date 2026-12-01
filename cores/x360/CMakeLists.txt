@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT (cores/x360/LICENSE)
 # RecompArch: the Xbox 360 core (recipes whose "core" is core_x360).
 #
 # Built on the ReXGlue SDK (github.com/rexglue/rexglue-sdk, BSD-3-Clause, derived from Xenia):
@@ -27,6 +28,9 @@ get_filename_component(RECOMPARCH_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOL
 set(RECOMP_GAMES "" CACHE STRING "Xbox 360 games to build (recipe folder names, ;-separated); empty: every installed one")
 set(REXSDK_PREFIX "" CACHE PATH "Folder of an installed ReXGlue SDK (holds lib/cmake/rexglue)")
 set(REXSDK_DIR "" CACHE PATH "ReXGlue SDK source folder, to build it with this project instead")
+# The games' programs go where RecompArch's launcher starts them from: cores/x360/ next to
+# its exe, which the main build puts in out/ (runtime/external.cpp)
+set(RECOMP_X360_OUT_DIR "${RECOMPARCH_ROOT}/out/cores/x360" CACHE PATH "Folder the games' programs are built into")
 
 if(REXSDK_DIR)
     add_subdirectory("${REXSDK_DIR}" rexglue-sdk)

@@ -25,13 +25,19 @@ endif()
 # game_registry.cpp (generated below) holds the game table and every game's releases.
 # RECOMP_APP_NAME/TITLE name the program (exe, log, data folder, launcher window); empty
 # means: the game's app_name/app_title (recipe.json) for a standalone build, else RecompArch.
-# Only recipes whose "core" this project builds (core_gc_wii) are built; others are skipped
-# with a message. Xbox 360 recipes (core_x360) have their own project, cores/x360 (Clang,
-# ReXGlue SDK), and original Xbox recipes (core_xbox) cores/xbox (xboxrecomp).
+# Only recipes whose "core" this project builds (core_gc_wii) are recompiled here. Xbox 360
+# recipes (core_x360) have their own project, cores/x360 (Clang, ReXGlue SDK), and original
+# Xbox recipes (core_xbox) cores/xbox (xboxrecomp): each such game is its own program. The
+# launcher still lists them (RECOMP_EXTERNAL_CORES): it installs them from the disc image and
+# starts their program, which lives in cores/<console>/ next to this exe (runtime/external.cpp).
+# The program is a separate executable on purpose: the Xbox 360 runtime contains code under
+# the Apache-2.0 licence, which cannot be combined with this GPL-2.0-only program in one
+# executable; two programs where one starts the other is fine.
 set(RECOMP_GAMES "" CACHE STRING "Games to build in (recipe folder names, ;-separated); empty: all of them")
 set(RECOMP_APP_NAME "" CACHE STRING "Name of the exe, log file and data folder (empty: automatic)")
 set(RECOMP_APP_TITLE "" CACHE STRING "Title of the launcher window (empty: automatic)")
 set(RECOMP_SUPPORTED_CORES core_gc_wii)
+set(RECOMP_EXTERNAL_CORES core_x360 core_xbox)
 file(GLOB ALL_RECIPES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/recipes/*/*/recipe.json)
 set(GAME_JSONS "")
 set(SUPPORTED_JSONS "")
@@ -45,11 +51,13 @@ foreach(json ${ALL_RECIPES})
     list(APPEND seen_games ${g})
     file(READ ${json} j)
     string(JSON core ERROR_VARIABLE no_core GET "${j}" core)
-    if(no_core OR NOT core IN_LIST RECOMP_SUPPORTED_CORES)
+    if(no_core OR NOT (core IN_LIST RECOMP_SUPPORTED_CORES OR core IN_LIST RECOMP_EXTERNAL_CORES))
         message(STATUS "Recipe ${g}: core '${core}' is not supported by this build, skipped")
         continue()
     endif()
-    list(APPEND SUPPORTED_JSONS ${json})   # for the address names, built in or not (below)
+    if(core IN_LIST RECOMP_SUPPORTED_CORES)
+        list(APPEND SUPPORTED_JSONS ${json})   # for the address names, built in or not (below)
+    endif()
     if(RECOMP_GAMES AND NOT g IN_LIST RECOMP_GAMES)
         continue()
     endif()
@@ -72,16 +80,46 @@ string(APPEND REG "constexpr uint64_t TitleId(const char* id)\n{\n    return 0x0
 set(REG_GAMES "")
 set(REG_RELEASES "")
 set(GAME_NAMES "")
+set(EXTERNAL_GAMES "")
 foreach(json ${GAME_JSONS})
     get_filename_component(dir ${json} DIRECTORY)
     get_filename_component(id ${dir} NAME)
     file(READ ${json} j)
     string(JSON title GET "${j}" title)
     string(JSON relnames GET "${j}" release_names)
-    string(JSON gb GET "${j}" gamebanana_id)
-    string(JSON motion GET "${j}" motion_profile)
+    string(JSON core GET "${j}" core)
     string(JSON nrel LENGTH "${j}" releases)
     list(APPEND GAME_NAMES "${id}")
+    if(core IN_LIST RECOMP_EXTERNAL_CORES)
+        # another core's game: its program (cores/<console>/<app_name>) and its releases from
+        # recipe.json ("id": install folder, "name", "title_id": hex, empty while unknown)
+        string(JSON console GET "${j}" console)
+        string(JSON app_name GET "${j}" app_name)
+        string(APPEND REG "namespace game_${id}\n{\n")
+        string(APPEND REG "extern const GameInfo Info = { \"${id}\", \"${title}\", \"${relnames}\", 0, \"\", nullptr, 0, nullptr, \"${core}\", \"cores/${console}/${app_name}\" };\n")
+        string(APPEND REG "const GameRelease Releases[] = {\n")
+        math(EXPR last "${nrel} - 1")
+        foreach(k RANGE ${last})
+            string(JSON rid GET "${j}" releases ${k} id)
+            string(JSON rname GET "${j}" releases ${k} name)
+            string(JSON tid ERROR_VARIABLE no_tid GET "${j}" releases ${k} title_id)
+            if(no_tid OR NOT tid)
+                set(tid "0")
+            elseif(NOT tid MATCHES "^[0-9A-Fa-f]+$")
+                message(FATAL_ERROR "${id}: release ${rid}: title_id '${tid}' is not hexadecimal")
+            else()
+                set(tid "0x${tid}")
+            endif()
+            string(APPEND REG "    { \"${rid}\", \"${rname}\", ${tid}, \"\", \"\", \"\", \"\", \"\", 0, nullptr, 0, &Info },\n")
+            string(APPEND REG_RELEASES "    &game_${id}::Releases[${k}],\n")
+        endforeach()
+        string(APPEND REG "};\n}   // namespace game_${id}\n\n")
+        string(APPEND REG_GAMES "    &game_${id}::Info,\n")
+        list(APPEND EXTERNAL_GAMES ${id})
+        continue()
+    endif()
+    string(JSON gb GET "${j}" gamebanana_id)
+    string(JSON motion GET "${j}" motion_profile)
     # each game in its own namespace; releases.inc and mod_regions.inc are its C++ data
     string(APPEND REG "namespace game_${id}\n{\nconst std::pair<const char*, const char*> ModRegions[] = {\n#include \"${dir}/mod_regions.inc\"\n};\n")
     # optional "input_actions": the game's names for the 12 Wii Remote button bindings
@@ -97,7 +135,7 @@ foreach(json ${GAME_JSONS})
         string(APPEND REG " };\n")
         set(actions_ptr "InputActions")
     endif()
-    string(APPEND REG "extern const GameInfo Info = { \"${id}\", \"${title}\", \"${relnames}\", ${gb}, \"${motion}\", ModRegions, std::size(ModRegions), ${actions_ptr} };\n")
+    string(APPEND REG "extern const GameInfo Info = { \"${id}\", \"${title}\", \"${relnames}\", ${gb}, \"${motion}\", ModRegions, std::size(ModRegions), ${actions_ptr}, \"${core}\", \"\" };\n")
     string(APPEND REG "#include \"${dir}/releases.inc\"\n}   // namespace game_${id}\n\n")
     string(APPEND REG_GAMES "    &game_${id}::Info,\n")
     math(EXPR last "${nrel} - 1")
@@ -180,6 +218,7 @@ if(WIN32 OR LINUX)
     find_package(nod REQUIRED CONFIG PATHS ${nod_prebuilt_SOURCE_DIR} NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 
     add_library(bkr_installer STATIC runtime/install/install.cpp runtime/install/verify.cpp runtime/install/releases.cpp
+                              runtime/install/xbox_disc.cpp
                               ${GAME_REGISTRY})
     target_include_directories(bkr_installer PUBLIC runtime)
     target_link_libraries(bkr_installer PUBLIC nod::nod_static)
@@ -432,13 +471,17 @@ endforeach()
 file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/game/game_addr_names.inc CONTENT "${NAMES_INC}")
 file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/game/games.cpp
      CONTENT "${GAMES_CPP}\nextern const PPCRegionCode* const* const g_ppcGames[] = {\n${GAMES_LIST}    nullptr\n};\n")
-if(NOT GENERATED_GAMES)
+list(LENGTH EXTERNAL_GAMES EXTERNAL_COUNT)
+if(NOT GENERATED_GAMES AND NOT EXTERNAL_COUNT EQUAL GAME_COUNT)
     # reconfigures by itself once tools/build_generated.py has filled generated/<game>/
     message(WARNING "no recompiled game code in generated/: only recomparch_install is built. Install the game data "
                     "(out/recomparch_install <disc image>), run tools/build_generated.py, then build again.")
     return()
 endif()
 message(STATUS "Recompiled code in this build: ${GENERATED_GAMES}")
+if(EXTERNAL_GAMES)
+    message(STATUS "Games run by their own program (cores/x360, cores/xbox): ${EXTERNAL_GAMES}")
+endif()
 
 # ---------------------------------------------------------------- recompiled game code
 add_library(ppcrecomp OBJECT ${PPC_RECOMP_SOURCES})

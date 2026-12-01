@@ -69,10 +69,15 @@ const GameRelease* Installed(const fs::path& data, std::string& problem)
 DataStatus Install_QuickCheck(const fs::path& data, std::string& problem)
 {
     std::error_code ec;
-    if (!fs::exists(data / "sys" / "main.dol", ec))
+    // another core's game (Xbox, Xbox 360): its executable instead of main.dol
+    const GameRelease* ext = Release_Find(Release_InstalledId(data));
+    bool external = ext && Game_IsExternal(ext->gameInfo);
+    const char* exe = external ? (strcmp(ext->gameInfo->core, "core_xbox") == 0 ? "default.xbe" : "default.xex")
+                               : "sys/main.dol";
+    if (!fs::exists(data / exe, ec))
     {
-        problem = "the game data is not installed";
-        return DataStatus::Missing;
+        problem = external ? std::string(exe) + " is missing" : "the game data is not installed";
+        return external ? DataStatus::Corrupt : DataStatus::Missing;
     }
     const GameRelease* rel = Installed(data, problem);
     if (!rel) return DataStatus::Corrupt;
@@ -89,12 +94,12 @@ DataStatus Install_QuickCheck(const fs::path& data, std::string& problem)
     if (bad) return DataStatus::Corrupt;
     // a release without a file manifest yet (a game being added) can't be checked further
     if (rel->fileCount == 0) return DataStatus::Ok;
-    // the recompiled code only matches this exact main.dol
+    // the recompiled code only matches this exact executable
     std::string hex;
-    const KnownFile* dol = Find(*rel, "sys/main.dol");
-    if (!HashFile(data / "sys" / "main.dol", hex, nullptr) || !dol || hex != dol->sha1)
+    const KnownFile* dol = Find(*rel, exe);
+    if (!HashFile(data / exe, hex, nullptr) || !dol || hex != dol->sha1)
     {
-        problem = std::string("sys/main.dol does not match the supported ") + rel->name + " release";
+        problem = std::string(exe) + " does not match the supported " + rel->name + " release";
         return DataStatus::Corrupt;
     }
     return DataStatus::Ok;

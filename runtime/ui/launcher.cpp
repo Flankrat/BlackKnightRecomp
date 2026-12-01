@@ -7,6 +7,7 @@
 #include "ui_image.h"
 #include "ui_shot.h"
 #include "../config.h"
+#include "../external.h"
 #include "../install/verify.h"
 #include "../log.h"
 #include "../platform/platform.h"
@@ -109,9 +110,20 @@ void Check(State& st)
     if (st.status == DataStatus::Ok)
     {
         std::string id = Release_InstalledId(st.data);
-        if (const GameRelease* r = Release_Find(id)) st.release = std::string(r->name) + " (" + id + ")";
-        Region_Select(id, st.releaseError);
-        SettingsUI_SetRelease(id, st.data.string());
+        const GameRelease* r = Release_Find(id);
+        if (r) st.release = std::string(r->name) + " (" + id + ")";
+        if (r && Game_IsExternal(r->gameInfo))
+        {
+            // another core's game: no recompiled code or mods here, Play starts its program
+            Game_SetCurrent(r->gameInfo);
+            if (!External_ProgramBuilt(*r->gameInfo))
+                st.releaseError = "Its program is not built yet: " + External_ProgramPath(*r->gameInfo).string() + " is missing.";
+        }
+        else
+        {
+            Region_Select(id, st.releaseError);
+            SettingsUI_SetRelease(id, st.data.string());
+        }
     }
     LOG_INFO("launcher: game data {} {}", st.data.string(),
              st.status == DataStatus::Ok ? "ok" : st.status == DataStatus::Missing ? "not installed" : "damaged: " + st.problem);
@@ -192,7 +204,13 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     }
     if (!st.releaseError.empty()) ImGui::TextColored(red, "%s", st.releaseError.c_str());
     ImGui::TextDisabled("%s", st.data.string().c_str());
-    if (st.status == DataStatus::Ok)
+    const GameInfo* cur = Game_Current();
+    bool external = st.status == DataStatus::Ok && Game_IsExternal(cur);
+    if (external)
+    {
+        ImGui::TextDisabled("Runs in its own program (%s), started with the settings from here.", cur->program);
+    }
+    else if (st.status == DataStatus::Ok)
     {
         // mods load on top of the installed files; the file checks only look at the latter
         std::vector<std::string> mods = SettingsUI_ActiveMods();
@@ -250,12 +268,16 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     }
     else if (!st.verifyResult.empty())
         ImGui::TextWrapped("%s", st.verifyResult.c_str());
-    ImGui::TextDisabled("Install reads your own disc image (ISO, RVZ, WIA, WBFS); it is not needed afterwards.");
-    ImGui::TextDisabled("The checks look at the installed files only; mods are loaded on top of them.");
+    ImGui::TextDisabled("Install reads your own disc image (ISO, RVZ, WIA, WBFS; Xbox games: ISO or the game folder's");
+    ImGui::TextDisabled("default.xex / default.xbe); it is not needed afterwards.");
+    if (!external) ImGui::TextDisabled("The checks look at the installed files only; mods are loaded on top of them.");
 
     ImGui::Spacing();
     ImGui::SeparatorText("Controls");
-    ImGui::TextDisabled("In game: View (Back) or F1 opens the settings. View + Start is the Wii HOME button.");
+    if (external)
+        ImGui::TextDisabled("In game: F4 opens the game's own settings (controls, more graphics options).");
+    else
+        ImGui::TextDisabled("In game: View (Back) or F1 opens the settings. View + Start is the Wii HOME button.");
 }
 }   // namespace
 
@@ -374,7 +396,10 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
             if (SettingsUI_TabItem("Mods", 2, pick, frames < 2 && shotTab && !strcmp(shotTab, "mods")))
             {
                 selected = 2;
-                SettingsUI_DrawMods(SettingsHost::Launcher);
+                if (Game_IsExternal(Game_Current()))
+                    ImGui::TextDisabled("Mods aren't supported for %s yet.", Game_Current()->title);
+                else
+                    SettingsUI_DrawMods(SettingsHost::Launcher);
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();

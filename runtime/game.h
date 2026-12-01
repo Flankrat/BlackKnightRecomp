@@ -20,7 +20,17 @@ struct GameInfo
     // the game's names for the 12 Wii Remote button bindings (recipe.json "input_actions",
     // order of Config::bind), shown in the settings; null: the buttons' own names
     const char* const* inputActions;
+    // the recipe's core: "core_gc_wii" (this exe runs it) or "core_x360" / "core_xbox"
+    const char* core;
+    // a game of another core is its own program, built by that core's project
+    // (cores/x360, cores/xbox): its path next to this exe without the extension,
+    // e.g. "cores/x360/FreeRidersRecomp". Empty for the games this exe runs itself.
+    const char* program;
 };
+
+// A game this exe doesn't run itself: the launcher installs it and starts its program
+// (runtime/external.cpp)
+inline bool Game_IsExternal(const GameInfo* g) { return g && g->program && *g->program; }
 
 extern const GameInfo* const kGames[];   // every game in this exe
 extern const size_t kGameCount;

@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstring>
 #include <format>
+#include <span>
 #include <string>
 
 extern bool g_asyncShaders;
@@ -95,13 +96,18 @@ bool Combo(SettingsHost host, const char* label, T& value, const T* values, cons
     return changed;   // the caller saves (Changed) once the new value is in g_config
 }
 
+// a game of another core (Xbox 360, Xbox) is chosen: it is its own program (external.h),
+// which takes only some settings from here; the rest are in its own settings (F4 in game)
+bool ExternalGame() { return Game_IsExternal(Game_Current()); }
+
 void VideoTab(SettingsHost host)
 {
     Config& c = g_config;
     ImGui::SeparatorText("Display");
     Check(host, "Fullscreen", c.fullscreen, false, "Borderless fullscreen. F11 or Alt+Enter also toggle it.");
     Check(host, "VSync", c.vsync, false, "Wait for the monitor's refresh. The game paces itself, so this is only needed against tearing.");
-    Check(host, "Widescreen (16:9)", c.widescreen, true, "16:9 like the Wii's widescreen setting. Off: 4:3.");
+    if (!ExternalGame())   // Xbox 360 games are 16:9 already
+        Check(host, "Widescreen (16:9)", c.widescreen, true, "16:9 like the Wii's widescreen setting. Off: 4:3.");
     static const int sizes[][2] = { { 1280, 720 }, { 1600, 900 }, { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 } };
     int sizeIdx = 0;
     const int sizeIds[] = { 0, 1, 2, 3, 4 };
@@ -113,6 +119,17 @@ void VideoTab(SettingsHost host)
         c.windowWidth = sizes[sizeIdx][0];
         c.windowHeight = sizes[sizeIdx][1];
         Changed(host, false);
+    }
+    if (ExternalGame())
+    {
+        ImGui::SeparatorText("Rendering");
+        const int xs[] = { 1, 2, 3 };
+        const char* xsNames[] = { "1x (1280 x 720)", "2x (2560 x 1440)", "3x (3840 x 2160)" };
+        if (Combo(host, "Internal resolution", c.xboxScale, xs, xsNames, 3, false, "Resolution the game is rendered at."))
+            Changed(host, false);
+        ImGui::Spacing();
+        ImGui::TextDisabled("More graphics options are in the game's own settings (F4 in game).");
+        return;
     }
 
     ImGui::SeparatorText("Rendering");
@@ -196,6 +213,13 @@ void InputTab(SettingsHost host)
     Config& c = g_config;
     ImGui::SeparatorText("Controller");
     Check(host, "Rumble", c.rumble, false, "Vibrate the controller when the game rumbles.");
+    if (ExternalGame())
+    {
+        ImGui::Spacing();
+        ImGui::TextDisabled("Controllers work like an Xbox 360 controller. Keyboard keys are set in the game's own");
+        ImGui::TextDisabled("settings (F4 in game).");
+        return;
+    }
     bool ps = Pad_PlayStation(0);   // PlayStation button names for a DualSense / DualShock
     // what each PC controller is to the game (Gamepad_Type): one device each
     static const int types[] = { 0, 1, 2, 3, 4 };
@@ -408,14 +432,17 @@ void SettingsUI_Draw(SettingsHost host)
     if (ImGui::BeginTabBar("settings"))
     {
         struct Tab { const char* name; void (*draw)(SettingsHost); };
-        static const Tab tabs[] = { { "Video", VideoTab }, { "Input", InputTab }, { "Audio", AudioTab }, { "System", SystemTab } };
+        static const Tab allTabs[] = { { "Video", VideoTab }, { "Input", InputTab }, { "Audio", AudioTab }, { "System", SystemTab } };
+        // another core's game: only what its program takes from here (Video, Input)
+        std::span<const Tab> tabs(allTabs, ExternalGame() ? 2 : std::size(allTabs));
         // test aid: BKR_UI_SHOT_SUBTAB=<tab name> opens that tab first (UI screenshots)
         static const char* shotTab = getenv("BKR_UI_SHOT_SUBTAB");
         static int shotFrames = 0;
         bool shot = shotTab && shotFrames++ < 2;
         static int selected = 0;
-        int pick = SettingsUI_PadTab(selected, (int)std::size(tabs), false);
-        for (int i = 0; i < (int)std::size(tabs); i++)
+        if (selected >= (int)tabs.size()) selected = 0;
+        int pick = SettingsUI_PadTab(selected, (int)tabs.size(), false);
+        for (int i = 0; i < (int)tabs.size(); i++)
             if (SettingsUI_TabItem(tabs[i].name, i, pick, shot && !_stricmp(shotTab, tabs[i].name)))
             {
                 selected = i;

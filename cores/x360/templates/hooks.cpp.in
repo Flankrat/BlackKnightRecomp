@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT (cores/x360/LICENSE)
 // Written by RecompArch (cores/x360/game.cmake). The game's own code lives in the recipe's
 // hooks/ folder (@RX_HOOKS_DIR@); this file only makes the recompiled
 // functions' declarations part of the host library.

@@ -1,5 +1,5 @@
 {
-    "_comment": "Sonic Riders (original Xbox). Not dumped yet (Dec 1 2026): the release id (install folder game/<id>/) and everything game-specific come with the dump. Built by the original Xbox core (cores/xbox, xboxrecomp).",
+    "_comment": "Sonic Riders (original Xbox). Not dumped yet (Dec 1 2026): the release's title_id (hex; empty: the installer takes any Xbox disc as this release) and everything game-specific come with the dump. The release id is the install folder, game/<id>/. Built by the original Xbox core (cores/xbox, xboxrecomp).",
     "title": "Sonic Riders",
     "console": "xbox",
     "core": "core_xbox",
@@ -7,6 +7,6 @@
     "app_title": "Sonic Riders (Xbox) - Recompiled",
     "release_names": "USA",
     "releases": [
-        { "id": "SONICRIDERS_USA", "name": "USA" }
+        { "id": "SONICRIDERS_USA", "name": "USA", "title_id": "" }
     ]
 }

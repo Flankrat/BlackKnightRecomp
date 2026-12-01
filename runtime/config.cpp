@@ -66,6 +66,8 @@ std::string Config_Text(const Config& c)
     s += std::format("frame_rate = {}\n", c.frameRate);
     s += "; internal resolution multiplier (1 = 640x528, 3 = 1920x1584)\n";
     s += std::format("internal_scale = {}\n", c.internalScale);
+    s += "; Xbox 360 games: internal resolution multiplier (1 = 1280x720, 2 = 2560x1440, 3 = 3840x2160)\n";
+    s += std::format("xbox_scale = {}\n", c.xboxScale);
     s += std::format("window_width = {}\nwindow_height = {}\n", c.windowWidth, c.windowHeight);
     s += "; F11 or Alt+Enter toggles fullscreen at runtime\n";
     s += std::format("fullscreen = {}\nvsync = {}\nwidescreen = {}\n", Bool(c.fullscreen), Bool(c.vsync), Bool(c.widescreen));
@@ -191,6 +193,7 @@ void Config_Load(const std::string& path)
         {
             if (key == "frame_rate") c.frameRate = atoi(val.c_str()) >= 60 ? 60 : 30;
             else if (key == "internal_scale") c.internalScale = std::clamp(atoi(val.c_str()), 1, 8);
+            else if (key == "xbox_scale") c.xboxScale = std::clamp(atoi(val.c_str()), 1, 4);
             else if (key == "window_width") c.windowWidth = std::max(320, atoi(val.c_str()));
             else if (key == "window_height") c.windowHeight = std::max(240, atoi(val.c_str()));
             else if (key == "fullscreen") c.fullscreen = ParseBool(val);

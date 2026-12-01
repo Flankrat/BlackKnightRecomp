@@ -11,6 +11,7 @@ struct Config
     // [Video]
     int frameRate = 30;          // 30 (original) or 60
     int internalScale = 3;       // EFB resolution multiplier (1 = 640x528)
+    int xboxScale = 1;           // Xbox 360 games (their own program): multiplier of 1280x720, 1-4
     int windowWidth = 1280;
     int windowHeight = 720;
     bool fullscreen = false;

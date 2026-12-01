@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT (cores/x360/LICENSE)
 # recomparch_x360_game(<recipe folder>): one Xbox 360 game's program.
 #
 # The recipe (recipes/x360/<game>/):
@@ -45,6 +46,7 @@ function(recomparch_x360_game dir)
     set(RX_TITLE "${app_title}")
     set(RX_XEX "${xex}")
     set(RX_HOOKS_DIR "${dir}/hooks")
+    set(RX_OUT_DIR "${RECOMP_X360_OUT_DIR}")
     set(RX_MANIFEST_EXTRA "")
     if(EXISTS "${dir}/manifest.toml")
         file(READ "${dir}/manifest.toml" RX_MANIFEST_EXTRA)

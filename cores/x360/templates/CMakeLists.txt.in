@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT (cores/x360/LICENSE)
 # Written by RecompArch (cores/x360/game.cmake) from the recipe; edit the recipe, not this.
 # One Xbox 360 game's program, as a ReXGlue project (the SDK is found by the parent project).
 cmake_minimum_required(VERSION 3.25)
@@ -16,4 +17,8 @@ else()
     add_executable(@RX_NAME@ src/main.cpp)
 endif()
 rexglue_setup_target(@RX_NAME@)
+# into the folder RecompArch's launcher starts it from (RECOMP_X360_OUT_DIR); $<0:> keeps a
+# multi-config generator from adding a Release/ or Debug/ folder. The SDK copies its runtime
+# libraries next to the program (TARGET_FILE_DIR), so they follow it there.
+set_target_properties(@RX_NAME@ PROPERTIES RUNTIME_OUTPUT_DIRECTORY "@RX_OUT_DIR@$<0:>")
 target_link_libraries(@RX_NAME@ PRIVATE @RX_NAME@_common)

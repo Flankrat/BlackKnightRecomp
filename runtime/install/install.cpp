@@ -1,6 +1,7 @@
 #include "install.h"
 #include "game.h"
 #include "releases.h"
+#include "xbox_disc.h"
 #include "../platform/sha1.h"
 
 #include <nod.h>
@@ -14,7 +15,9 @@
 
 namespace fs = std::filesystem;
 
-const wchar_t* const kInstallImageFilter = L"*.iso;*.rvz;*.wia;*.wbfs;*.ciso;*.gcz;*.nfs";
+// GameCube/Wii images (nod), Xbox/Xbox 360 images (.iso, .xiso) and an extracted Xbox game's
+// executable (its folder is installed)
+const wchar_t* const kInstallImageFilter = L"*.iso;*.rvz;*.wia;*.wbfs;*.ciso;*.gcz;*.nfs;*.xiso;default.xex;default.xbe";
 
 namespace
 {
@@ -80,11 +83,101 @@ uint32_t CollectFst(uint32_t index, NodNodeKind kind, const char* name, uint32_t
     ((std::vector<FstEntry>*)user)->push_back({ index, kind == NOD_NODE_KIND_DIRECTORY, size, name });
     return index + 1;
 }
+
+// Moves the finished install from tmp to dest, replacing an earlier install there only once the
+// new copy is complete.
+bool CommitInstall(const fs::path& tmp, const fs::path& dest, std::string& error)
+{
+    std::error_code ec;
+    fs::create_directories(dest.parent_path(), ec);
+    // reinstall over an earlier (e.g. damaged) install: swap it out only once the new
+    // copy is complete
+    fs::path old = dest;
+    old += ".old";
+    bool replaced = false;
+    if (fs::exists(dest, ec))
+    {
+        fs::remove_all(old, ec);
+        fs::rename(dest, old, ec);
+        if (ec)
+        {
+            error = "cannot replace " + dest.string() + ": " + ec.message();
+            return false;
+        }
+        replaced = true;
+    }
+    fs::rename(tmp, dest, ec);
+    if (ec)
+    {
+        error = "cannot rename " + tmp.string() + " to " + dest.string() + ": " + ec.message();
+        if (replaced) { std::error_code e2; fs::rename(old, dest, e2); }
+        return false;
+    }
+    if (replaced) fs::remove_all(old, ec);
+    return true;
+}
+
+const char* CoreOf(XboxConsole c) { return c == XboxConsole::Xbox360 ? "core_x360" : "core_xbox"; }
+const char* ConsoleName(XboxConsole c) { return c == XboxConsole::Xbox360 ? "Xbox 360" : "Xbox"; }
+
+// An Xbox / Xbox 360 game (xbox_disc.h): its files as on the disc, plus kReleaseMarker
+InstallResult InstallXbox(const fs::path& image, const fs::path& dest, InstallProgress& progress, std::string& error)
+{
+    XboxTitle t;
+    if (!XboxDisc_ReadTitle(image, t, error)) return InstallResult::OpenFailed;
+    const GameRelease* rel = Release_FindTitle(CoreOf(t.console), t.titleId);
+    if (!rel)
+    {
+        error = std::string("the disc is the ") + ConsoleName(t.console) + " game " + XboxDisc_TitleHex(t.titleId) +
+                ", not one of the supported games: " + Game_SupportedList();
+        return InstallResult::WrongGame;
+    }
+    if (rel->titleId == 0)
+        fprintf(stderr, "note: %s %s has no title ID in its recipe yet; installing title %s as it\n", rel->gameId, rel->name,
+                XboxDisc_TitleHex(t.titleId).c_str());
+
+    fs::path tmp = dest;
+    tmp += ".partial";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);   // only ever our own leftover from an interrupted install
+    struct PartialGuard
+    {
+        fs::path p;
+        ~PartialGuard() { std::error_code e; fs::remove_all(p, e); }
+    } guard{ tmp };
+    fs::create_directories(tmp, ec);
+    if (ec)
+    {
+        error = "cannot create " + tmp.string() + ": " + ec.message();
+        return InstallResult::WriteFailed;
+    }
+    bool canceled = false;
+    if (!XboxDisc_Extract(image, tmp, progress, error, canceled))
+        return canceled ? InstallResult::Canceled
+                        : error.rfind("cannot write", 0) == 0 || error.rfind("cannot create", 0) == 0 ? InstallResult::WriteFailed
+                                                                                                      : InstallResult::OpenFailed;
+    // which release this is (Release_InstalledId), and the title ID the disc had
+    std::string marker = std::string(rel->gameId) + "\n" + XboxDisc_TitleHex(t.titleId) + "\n";
+    if (!WriteFile(tmp / kReleaseMarker, marker.data(), marker.size()))
+    {
+        error = "cannot write to " + tmp.string();
+        return InstallResult::WriteFailed;
+    }
+    return CommitInstall(tmp, dest, error) ? InstallResult::Ok : InstallResult::WriteFailed;
+}
 }   // namespace
 
 std::string Install_GameId(const fs::path& image)
 {
     std::string error;
+    if (XboxDisc_Is(image))
+    {
+        // the release ID of a supported game (its install folder), else the title ID
+        XboxTitle t;
+        if (!XboxDisc_ReadTitle(image, t, error)) return {};
+        const GameRelease* r = Release_FindTitle(CoreOf(t.console), t.titleId);
+        return r ? r->gameId : XboxDisc_TitleHex(t.titleId);
+    }
     NodPtr disc = OpenDisc(image, error);
     NodDiscHeader h{};
     if (!disc || nod_disc_header(disc.get(), &h) != NOD_RESULT_OK) return {};
@@ -93,6 +186,7 @@ std::string Install_GameId(const fs::path& image)
 
 InstallResult Install_Run(const fs::path& image, const fs::path& dest, InstallProgress& progress, std::string& error)
 {
+    if (XboxDisc_Is(image)) return InstallXbox(image, dest, progress, error);
     NodPtr disc = OpenDisc(image, error);
     if (!disc) return InstallResult::OpenFailed;
     NodDiscHeader header{};
@@ -254,30 +348,5 @@ InstallResult Install_Run(const fs::path& image, const fs::path& dest, InstallPr
         }
     }
 
-    fs::create_directories(dest.parent_path(), ec);
-    // reinstall over an earlier (e.g. damaged) install: swap it out only once the new
-    // copy is complete
-    fs::path old = dest;
-    old += ".old";
-    bool replaced = false;
-    if (fs::exists(dest, ec))
-    {
-        fs::remove_all(old, ec);
-        fs::rename(dest, old, ec);
-        if (ec)
-        {
-            error = "cannot replace " + dest.string() + ": " + ec.message();
-            return InstallResult::WriteFailed;
-        }
-        replaced = true;
-    }
-    fs::rename(tmp, dest, ec);
-    if (ec)
-    {
-        error = "cannot rename " + tmp.string() + " to " + dest.string() + ": " + ec.message();
-        if (replaced) { std::error_code e2; fs::rename(old, dest, e2); }
-        return InstallResult::WriteFailed;
-    }
-    if (replaced) fs::remove_all(old, ec);
-    return InstallResult::Ok;
+    return CommitInstall(tmp, dest, error) ? InstallResult::Ok : InstallResult::WriteFailed;
 }

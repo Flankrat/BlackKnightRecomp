@@ -174,23 +174,41 @@ uses MSVC.
 
 1. Get the SDK: the release zip from the ReXGlue releases page (win-amd64), unpacked; or its
    source (`REXSDK_DIR`). Version 0.12.0 is the one this was set up with.
-2. Install the game: `rexglue vfs dump <disc image or folder> game/<release id>` (the SDK's
-   `rexglue` tool reads disc images (GDFX), STFS and SVOD packages). The release id is the
-   install folder named in the recipe's `releases` (the title ID in hex once known).
+2. Install the game from the launcher (Install from disc image..., or Install another game...)
+   or with `out/recomparch_install <image> game/<release id>`. Either takes an ISO of the
+   disc (a full dump or an XISO) or the `default.xex` of an already extracted game folder,
+   reads the title ID from `default.xex` and finds the recipe's release with that
+   `title_id`; a release whose `title_id` is still empty takes any Xbox 360 disc, so the
+   first dump can be installed before its title ID is known (then put the title ID, which
+   the installer prints and writes into `game/<id>/recomparch_release.txt`, into the
+   recipe). The release id is the install folder, `game/<release id>/`. (ReXGlue's own
+   `rexglue vfs dump` also works and additionally reads STFS and SVOD packages; add a
+   `recomparch_release.txt` holding the release id so the launcher sees the install.)
 3. The recipe, `recipes/x360/<game>/`: `recipe.json` (`"core": "core_x360"`, `app_name` is
-   the program's name: letters, digits and `_`), optional `manifest.toml` (what codegen
-   needs beyond its defaults: `[entrypoint.functions]` for functions it can't find, jump
-   tables; see ReXGlue's Project Manifest reference) and optional `hooks/*.cpp` (the game's
-   own code).
+   the program's name: letters, digits and `_`; `releases`: `id`, `name`, `title_id`),
+   optional `manifest.toml` (what codegen needs beyond its defaults:
+   `[entrypoint.functions]` for functions it can't find, jump tables; see ReXGlue's Project
+   Manifest reference) and optional `hooks/*.cpp` (the game's own code).
 4. `cmake --preset win-amd64 -S cores/x360 -DREXSDK_PREFIX=<SDK folder>`, then build.
    `cores/x360/game.cmake` writes a ReXGlue project for every installed game into the build
    folder and adds it; codegen runs as part of the build. The first run usually stops in
    codegen with unresolved calls: add those functions to the recipe's `manifest.toml` and
    build again. `recomparch_x360_check` is always built and shows the compiler and SDK work.
-5. Run the program with `--title.game_root=game/<release id>`.
+   The game's program is built into `out/cores/x360/` (`RECOMP_X360_OUT_DIR`), next to the
+   launcher's exe in `out/`.
+5. Start it from the launcher (the main build, which lists every Xbox 360 recipe): Play
+   starts `cores/x360/<app_name>` with `--title.game_root=<install>` and the launcher's
+   settings (fullscreen, VSync, window size, the Xbox 360 internal resolution, rumble) as
+   ReXGlue command-line settings, which outrank the program's own config file. Everything
+   else (key bindings, more graphics options) is in the program's own overlay (F4). The
+   program also runs on its own: `<app_name> --title.game_root=game/<release id>`.
 
-The GameCube/Wii launcher, installer and settings are not shared with this core yet; the
-program is ReXGlue's title app.
+Why a separate program instead of building the game into the launcher's exe: ReXGlue's
+runtime includes code under the Apache-2.0 licence (glslang), which is incompatible with
+GPL-2.0-only, the licence of RecompArch's runtime. One executable combining both could not
+be distributed; two programs, where one starts the other with a command line, are separate
+works. For the same reason `cores/x360/` and `recipes/x360/` are under the MIT licence (their
+LICENSE files) and must never take code from `runtime/` or `tools/`.
 
 ## Original Xbox games (`cores/xbox`)
 
@@ -200,7 +218,9 @@ xemu is LGPL-2.1-or-later): a Python pipeline (Python 3.10+ with `capstone`) tur
 DirectSound, the APU and input. `cores/xbox` is its own CMake project (MSVC):
 `cmake -S cores/xbox -B cores/xbox/out/build -G Ninja -DXBOXRECOMP_DIR=<xboxrecomp clone>`.
 Version 0.18.0 is known to build. So far it builds `recomparch_xbox_check` (the toolkit's
-libraries link); a game's program is set up when its disc is dumped, following xboxrecomp's
+libraries link). The launcher already installs original Xbox discs the same way (ISO or
+`default.xbe`; the title ID comes from the XBE certificate) and starts
+`cores/xbox/<app_name>` in the game's folder; a game's program is set up when its disc is dumped, following xboxrecomp's
 `docs/GETTING_STARTED.md` and `templates/new-game` (extract the XBE with `extract-xiso`,
 run the pipeline, add the game's `main.c`).
 

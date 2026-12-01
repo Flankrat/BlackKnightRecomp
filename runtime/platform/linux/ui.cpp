@@ -186,7 +186,7 @@ void SDLCALL OnPicked(void* userdata, const char* const* files, int)
 bool Dialog_PickDiscImage(std::filesystem::path& out)
 {
     static const SDL_DialogFileFilter filters[] = {
-        { "Wii disc images", "iso;rvz;wia;wbfs;ciso;gcz;nfs" },
+        { "Disc images and Xbox game folders", "iso;rvz;wia;wbfs;ciso;gcz;nfs;xiso;xex;xbe" },
         { "All files", "*" },
     };
     PickState st;

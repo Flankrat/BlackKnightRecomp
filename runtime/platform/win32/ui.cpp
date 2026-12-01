@@ -178,7 +178,7 @@ bool Dialog_PickDiscImage(std::filesystem::path& out)
     IFileOpenDialog* dlg = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))))
         return false;
-    COMDLG_FILTERSPEC filters[] = { { L"Wii disc images", kInstallImageFilter }, { L"All files", L"*.*" } };
+    COMDLG_FILTERSPEC filters[] = { { L"Disc images and Xbox game folders", kInstallImageFilter }, { L"All files", L"*.*" } };
     dlg->SetFileTypes(2, filters);
     dlg->SetTitle(L"Select your disc image of a supported game");
     bool ok = false;

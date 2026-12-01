@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT (cores/x360/LICENSE)
 // Written by RecompArch (cores/x360/game.cmake) from the recipe; edit the recipe, not this.
 // The program of @RX_TITLE@: ReXGlue's title app with the recompiled code.
 #include <rex/app/title_app.h>

@@ -15,6 +15,9 @@
 #include "mods/mods.h"
 #include "gecko/gecko.h"
 #include "region.h"
+#include "external.h"
+#include "game.h"
+#include "install/releases.h"
 #include "platform/platform.h"
 
 #include <algorithm>
@@ -83,7 +86,7 @@ int main(int argc, char** argv)
     // the game folder remembered in config.ini may be gone (folder moved or copied with an
     // older config.ini that stored an absolute path, game removed): forget it, so the
     // installed games next to the exe are found as on a first start
-    if (!dataDir.empty() && !std::filesystem::exists(std::filesystem::path(dataDir) / "sys" / "main.dol"))
+    if (!dataDir.empty() && Release_InstalledId(dataDir).empty())
     {
         LOG_WARN("config.ini data = {} has no game data; ignoring it", dataDir);
         dataDir.clear();
@@ -195,6 +198,13 @@ int main(int argc, char** argv)
     }
 
     std::string gameId = Release_InstalledId(dataDir);
+    // a game of another core (Xbox 360, Xbox): its own program takes over from here
+    if (const GameRelease* rel = Release_Find(gameId); rel && Game_IsExternal(rel->gameInfo))
+    {
+        std::string error;
+        External_Run(*rel, dataDir, error);
+        FATAL("Cannot start the game: {}", error);
+    }
     {
         std::string error;
         if (!Region_Select(gameId, error)) FATAL("Cannot start the game: {}", error);

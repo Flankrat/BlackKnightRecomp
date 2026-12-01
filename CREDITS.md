@@ -38,6 +38,17 @@ next to the exe when it is built.
 | [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) | Xbox 360 core (`cores/x360`): codegen and runtime (kernel, XAM, Xenos GPU, XMA audio, input); derived from [Xenia](https://github.com/xenia-project/xenia) | BSD-3-Clause (its `rexglue` command-line tool: GPL-2.0-or-later) |
 | [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) | original Xbox core (`cores/xbox`): x86-to-C pipeline and runtime (kernel, D3D8, DirectSound, input) | MIT; its APU library comes from [xemu](https://github.com/xemu-project/xemu), LGPL-2.1-or-later |
 
+These games are programs of their own, apart from the GameCube/Wii exe: its launcher
+installs them and starts their program (runtime/external.cpp) but never links any of their
+code. ReXGlue's runtime contains Apache-2.0 code (glslang), which can't be combined with
+GPL-2.0-only code in one executable. RecompArch's own files of the Xbox 360 core,
+`cores/x360/` and `recipes/x360/`, are under the MIT licence (the LICENSE file in each)
+instead of the GPL-2.0-only licence of the rest of RecompArch.
+
+The launcher's reader of Xbox and Xbox 360 discs (runtime/install/xbox_disc.cpp: the XDVDFS
+file system, XEX2 and XBE headers for the title ID) is written for RecompArch from public
+descriptions of those formats.
+
 ## Ideas and references
 
 These projects inspired parts of RecompArch's design or plans. No code from the GPL-3.0

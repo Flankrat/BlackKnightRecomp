@@ -40,8 +40,15 @@ extern const GameRelease* const kReleases[];   // every release of every game
 extern const size_t kReleaseCount;
 
 const GameRelease* Release_Find(const std::string& gameId);
-// Game ID of installed game data (sys/boot.bin), or an empty string
+// The release of an Xbox or Xbox 360 game (core "core_xbox" / "core_x360") with this title
+// ID. A release whose title ID isn't known yet (0 in recipe.json: the game is being added)
+// stands for any title of its core, so its first disc can be installed.
+const GameRelease* Release_FindTitle(const char* core, uint32_t titleId);
+// Game ID of installed game data (sys/boot.bin; for games of other cores the release ID in
+// kReleaseMarker, written by the installer), or an empty string
 std::string Release_InstalledId(const std::filesystem::path& data);
+// file in installed data of another core's game that holds its release ID
+inline constexpr const char* kReleaseMarker = "recomparch_release.txt";
 // Every installed release under gameDir: gameDir/<game ID>/ (where installs go, one folder
 // per release) and the older single-game layout gameDir/extracted/DATA. Only releases of
 // games in this exe count. Sorted by folder.

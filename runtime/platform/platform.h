@@ -24,6 +24,12 @@ void Platform_LogHost();
 // Starts the game again with the same command line (plus --skip-launcher when asked),
 // then ends this process (terminate: as Platform_Terminate, else Platform_ExitProcess).
 [[noreturn]] void Platform_Restart(bool skipLauncher, bool terminate);
+// Starts another program in place of this one (a game of another core, runtime/external.cpp)
+// with these arguments and working directory, then ends this process; returns only if the
+// program cannot be started (error says why). Linux: replaces the process image (an
+// AppImage stays mounted); Windows: a new process, then this one exits.
+bool Platform_ExecProgram(const std::filesystem::path& exe, const std::vector<std::string>& args,
+                          const std::filesystem::path& workDir, std::string& error);
 
 // ---------------------------------------------------------------- paths and files
 // The directory of the executable (read-only files shipped with it).

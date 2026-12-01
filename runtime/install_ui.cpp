@@ -68,7 +68,8 @@ bool InstallUI_Run(const fs::path& dest, const std::string& foundImage, const st
     {
         MsgResult r = Platform_MessageBox(kTitle,
                                           why + "\n\nSelect your own disc image of one of these games to install it: " +
-                                              Game_SupportedList() + ". ISO, RVZ, WIA and WBFS images work. "
+                                              Game_SupportedList() + ". ISO, RVZ, WIA and WBFS images work; for an Xbox or Xbox 360 game, "
+                                              "an ISO of the disc or the default.xex / default.xbe of its extracted folder. "
                                               "This takes a minute and a few GB of disk space; the image is not needed afterwards.",
                                           MsgButtons::OkCancel, MsgIcon::Info);
         if (r != MsgResult::Ok) return false;

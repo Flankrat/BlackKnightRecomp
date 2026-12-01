@@ -75,6 +75,49 @@ void Platform_Restart(bool skipLauncher, bool terminate)
     Platform_ExitProcess(0);
 }
 
+// One argument quoted for CommandLineToArgvW (what the C runtime's argv follows): in quotes,
+// with the backslashes before a quote and at the end doubled and the quote escaped.
+static std::wstring QuoteArg(const std::wstring& a)
+{
+    std::wstring q = L"\"";
+    size_t slashes = 0;
+    for (wchar_t c : a)
+    {
+        if (c == L'\\') { slashes++; continue; }
+        q.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
+        slashes = 0;
+        q += c;
+    }
+    q.append(slashes * 2, L'\\');
+    return q + L"\"";
+}
+
+static std::wstring Wide(const std::string& s)
+{
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    std::wstring w(n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
+    return w;
+}
+
+bool Platform_ExecProgram(const fs::path& exe, const std::vector<std::string>& args, const fs::path& workDir,
+                          std::string& error)
+{
+    std::wstring cmd = QuoteArg(exe.wstring());
+    for (auto& a : args) cmd += L" " + QuoteArg(Wide(a));
+    STARTUPINFOW si{ sizeof(si) };
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, workDir.c_str(), &si, &pi))
+    {
+        error = "cannot start " + exe.string() + " (error " + std::to_string(GetLastError()) + ")";
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    Gamepad_StopRumble();
+    Platform_ExitProcess(0);
+}
+
 // ---------------------------------------------------------------- paths and files
 fs::path Platform_ExeDir()
 {
