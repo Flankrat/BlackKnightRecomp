@@ -79,6 +79,14 @@ int main(int argc, char** argv)
     Log_Open((root + "/" + AppInfo::kName + ".log").c_str());
     Config_Load(root + "/config.ini");
     std::string dataDir = g_config.dataDir, isoPath = g_config.isoPath;
+    // the game folder remembered in config.ini may be gone (folder moved or copied with an
+    // older config.ini that stored an absolute path, game removed): forget it, so the
+    // installed games next to the exe are found as on a first start
+    if (!dataDir.empty() && !std::filesystem::exists(std::filesystem::path(dataDir) / "sys" / "main.dol"))
+    {
+        LOG_WARN("config.ini data = {} has no game data; ignoring it", dataDir);
+        dataDir.clear();
+    }
     uint32_t watchAddr = 0;
     int profStart = -1, profDur = 0;
     std::string nandDir;   // --nand: separate save data (test runs)

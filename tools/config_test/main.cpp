@@ -1,0 +1,109 @@
+// recomparch_config_test: checks that config.ini keeps the program folder portable
+// (runtime/config.cpp): paths inside the folder are written relative to it and read back
+// relative to the folder config.ini is in, so a copied or moved folder uses its own game
+// data, not the original's. Works in a temporary folder; needs no game data.
+//   recomparch_config_test     prints PASS/FAIL per check; exit code 1 if any failed
+#include "config.h"
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+namespace fs = std::filesystem;
+
+static int s_failed = 0;
+#define CHECK(c) do { bool ok_ = (c); printf("%s %s\n", ok_ ? "PASS" : "FAIL", #c); if (!ok_) s_failed++; } while (0)
+
+// what config.cpp needs from the rest of the runtime
+void Log_Write(int, const std::string& s) { printf("  log: %s\n", s.c_str()); }
+bool Platform_ReplaceFile(const std::string& from, const std::string& to)
+{
+    std::error_code ec;
+    fs::rename(from, to, ec);   // replaces the target on Windows and POSIX
+    return !ec;
+}
+
+// the value of "key = ..." in config.ini's [Paths] section
+static std::string PathsValue(const fs::path& ini, const std::string& key)
+{
+    std::ifstream f(ini);
+    std::string line;
+    bool inPaths = false;
+    while (std::getline(f, line))
+    {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.rfind("[", 0) == 0) inPaths = line == "[Paths]";
+        else if (inPaths && line.rfind(key + " =", 0) == 0)
+            return line.size() > key.size() + 3 ? line.substr(key.size() + 3) : "";
+    }
+    return "<missing>";
+}
+
+static bool SamePath(const std::string& a, const fs::path& b)
+{
+    return fs::weakly_canonical(fs::path(a)) == fs::weakly_canonical(b);
+}
+
+int main()
+{
+    fs::path tmp = fs::temp_directory_path() / "recomparch_config_test";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    fs::path a = tmp / "ProgramA", b = tmp / "ProgramB", outside = tmp / "Downloads";
+    fs::create_directories(a / "game" / "RENE8P" / "sys");
+    fs::create_directories(outside);
+
+    // first start writes the defaults: empty paths
+    Config_Load((a / "config.ini").string());
+    CHECK(fs::exists(a / "config.ini"));
+    CHECK(PathsValue(a / "config.ini", "data").empty());
+
+    // the launcher remembers the game (absolute path, as it gets it) and a disc image elsewhere
+    g_config.dataDir = (a / "game" / "RENE8P").string();
+    g_config.isoPath = (outside / "disc.rvz").string();
+    g_config.modsDir = (a / "mods").string();
+    CHECK(Config_Save());
+    CHECK(PathsValue(a / "config.ini", "data") == "game/RENE8P");   // inside the folder: relative
+    CHECK(PathsValue(a / "config.ini", "mods") == "mods");
+    CHECK(SamePath(PathsValue(a / "config.ini", "iso"), outside / "disc.rvz"));   // outside: absolute
+
+    // reading it back resolves against the folder of config.ini
+    g_config = Config{};
+    Config_Load((a / "config.ini").string());
+    CHECK(SamePath(g_config.dataDir, a / "game" / "RENE8P"));
+    CHECK(SamePath(g_config.modsDir, a / "mods"));
+    CHECK(SamePath(g_config.isoPath, outside / "disc.rvz"));
+
+    // copy the whole folder: the copy uses ITS game folder, not the original's
+    fs::copy(a, b, fs::copy_options::recursive);
+    g_config = Config{};
+    Config_Load((b / "config.ini").string());
+    CHECK(SamePath(g_config.dataDir, b / "game" / "RENE8P"));
+    CHECK(!SamePath(g_config.dataDir, a / "game" / "RENE8P"));
+    CHECK(SamePath(g_config.isoPath, outside / "disc.rvz"));
+
+    // an older config.ini with an absolute data path is still read as it is, and saving
+    // turns it into a relative one
+    {
+        std::ofstream f(b / "config.ini", std::ios::trunc);
+        f << "[Paths]\ndata = " << (b / "game" / "RENE8P").string() << "\n";
+    }
+    g_config = Config{};
+    Config_Load((b / "config.ini").string());
+    CHECK(SamePath(g_config.dataDir, b / "game" / "RENE8P"));
+    CHECK(Config_Save());
+    CHECK(PathsValue(b / "config.ini", "data") == "game/RENE8P");
+
+    // a folder whose name only starts like the program folder ("ProgramA2") is outside it
+    fs::create_directories(tmp / "ProgramA2" / "game");
+    g_config = Config{};
+    Config_Load((a / "config.ini").string());
+    g_config.dataDir = (tmp / "ProgramA2" / "game").string();
+    CHECK(Config_Save());
+    CHECK(SamePath(PathsValue(a / "config.ini", "data"), tmp / "ProgramA2" / "game"));
+
+    fs::remove_all(tmp, ec);
+    printf(s_failed ? "%d FAILED\n" : "ALL PASSED (0 failed)\n", s_failed);
+    return s_failed ? 1 : 0;
+}

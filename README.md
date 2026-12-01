@@ -178,7 +178,10 @@ build steps, which sets that up from any PowerShell window
    only the build command is needed (`tools/dev_build.ps1` runs it). Other presets:
    `windows-msvc` (run it from a Visual Studio x64 Developer prompt; with VS2019 use `vcvars64.bat 10.0.19041.0`, its linker crashes on newer SDKs) and `linux-clang`
    (the Linux build; packages and details in [docs/linux.md](docs/linux.md)).
-   `tools/package.ps1` collects the exe and README into `dist/BlackKnightRecomp/`, with a
+   `tools/package.ps1 [-App <program>]` collects the exe and README into a self-contained,
+   portable folder `dist/<program>/` (e.g. `dist/BlackKnightRecomp/` for a
+   `-DRECOMP_GAMES=blackknight` build; everything the program writes stays in that folder,
+   and paths in its config.ini are stored relative to it, so it can be copied or moved), with a
    shader cache precompiled from the GX states recorded in `data/shadercache/`
    (`BlackKnightRecomp.exe --precompile-shaders <dir>` compiles every recorded key that has
    no blob yet).

@@ -205,6 +205,21 @@ if(WIN32 OR LINUX)
                                                   RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
                                                   RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
 
+    # recomparch_config_test: checks that config.ini paths keep the program folder portable
+    # (relative inside the folder, tools/config_test)
+    add_executable(recomparch_config_test tools/config_test/main.cpp runtime/config.cpp)
+    target_include_directories(recomparch_config_test PRIVATE runtime)
+    if(MSVC_FRONTEND)
+        target_compile_options(recomparch_config_test PRIVATE /EHsc /utf-8 /std:c++latest)
+        target_compile_definitions(recomparch_config_test PRIVATE _CRT_SECURE_NO_WARNINGS)
+    else()
+        target_compile_options(recomparch_config_test PRIVATE -include ${CMAKE_SOURCE_DIR}/runtime/platform/compat.h)
+        target_link_options(recomparch_config_test PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
+    set_target_properties(recomparch_config_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
+
     # recomparch_mods_test: checks the mod overlay of the disc layer on a synthetic disc (tools/mods_test)
     if(WIN32)
         set(BKR_PLATFORM_DIR runtime/platform/win32)

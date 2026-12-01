@@ -1,10 +1,28 @@
-# Collects a playable build into dist/RecompArch (no game data is included).
-#   powershell -ExecutionPolicy Bypass -File tools/package.ps1
-# On first run the exe asks for the player's disc image and installs the data into game/.
+# Collects a playable build into a self-contained folder dist/<program> (no game data is
+# included).
+#   powershell -ExecutionPolicy Bypass -File tools/package.ps1 [-App <program name>]
+# -App: the exe in out/ to package without ".exe": RecompArch (all games) or a game's
+# standalone program (its recipe's app_name, e.g. BlackKnightRecomp). Default: the most
+# recently built program in out/.
+# The folder is portable: everything the program writes (installed game data in game/,
+# saves in nand/, config.ini, the log, mods, new shaders) goes next to the exe, and paths in
+# config.ini inside the folder are stored relative to it, so the folder can be copied or
+# moved to another PC. On first run the exe asks for the player's disc image and installs
+# the data into game/.
+param([string]$App = "")
 $root = Split-Path $PSScriptRoot
-$dist = Join-Path $root "dist\RecompArch"
-$exe = Join-Path $root "out\RecompArch.exe"
-if (-not (Test-Path $exe)) { throw "build first (cmake --build --preset windows-clang)" }
+if (-not $App) {
+    # newest program in out/ (not the helper tools or the instrumented _counts build)
+    $pick = Get-ChildItem (Join-Path $root "out") -Filter *.exe -ErrorAction SilentlyContinue |
+        Where-Object { $_.BaseName -notlike 'recomparch_*' -and $_.BaseName -notlike '*_counts' } |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not $pick) { throw "build first (cmake --build --preset windows-clang)" }
+    $App = $pick.BaseName
+}
+$dist = Join-Path $root "dist\$App"
+$exe = Join-Path $root "out\$App.exe"
+if (-not (Test-Path $exe)) { throw "out\$App.exe does not exist: build it first (RECOMP_GAMES picks the program)" }
+"packaging $App"
 New-Item -ItemType Directory -Force $dist | Out-Null
 New-Item -ItemType Directory -Force (Join-Path $dist "game") | Out-Null
 Copy-Item $exe $dist -Force
@@ -30,13 +48,18 @@ foreach ($k in "vs_keys.bin", "ps_keys.bin") {
 & $exe --precompile-shaders $dstCache
 if ($LASTEXITCODE -ne 0) { throw "shader precompilation failed" }
 @"
-You don't need to put anything here. Start RecompArch.exe and select your own disc
-image (USA, Europe or Japan; ISO, RVZ, WIA or WBFS) in the file dialog, wherever it is on your PC.
-The launcher installs the game data into this folder; the image is not needed afterwards.
+You don't need to put anything here. Start $App.exe and select your own disc image
+(ISO, RVZ, WIA or WBFS) in the file dialog, wherever it is on your PC. The launcher
+installs the game data into this folder (game\<game ID>\); the image is not needed afterwards.
+
+This whole program folder is portable: the game data, saves, settings and mods all stay
+inside it, so you can copy or move it (for example to another PC) and keep playing. It
+contains files from your own copy of the game, so it is for your own use: don't share or
+upload it.
 
 Optional, if you have one:
-  textures\RENE8P\...                       (Dolphin-format HD texture pack; the folder is
-                                            named by the game ID: RENE8P, RENP8P or RENJ8P)
+  textures\<game ID>\...                    (Dolphin-format HD texture pack; the folder is
+                                            named by the game ID, e.g. RENE8P)
   mods\<mod name>\...                       (file-replacement mods; or get them in the game:
                                             Mods > Get mods)
 "@ | Set-Content (Join-Path $dist "game\ABOUT_THIS_FOLDER.txt")

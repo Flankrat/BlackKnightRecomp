@@ -5,12 +5,41 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <sstream>
 
 Config g_config;
 static std::string s_path;
+
+// Paths in [Paths] that lie inside the folder of config.ini (the exe's folder, or the data
+// folder of an AppImage) are written relative to it ("game/RENE8P"), so a copied or moved
+// program folder keeps finding its own game data instead of the original folder's. Paths
+// elsewhere (a disc image in Downloads) stay absolute.
+static std::string ToStored(const std::string& p)
+{
+    if (p.empty() || s_path.empty()) return p;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path dir = fs::weakly_canonical(fs::path(s_path).parent_path(), ec);
+    fs::path abs = fs::weakly_canonical(fs::path(p), ec);
+    if (ec) return p;
+    fs::path rel = abs.lexically_relative(dir);
+    if (rel.empty() || rel.is_absolute() || *rel.begin() == "..") return p;   // outside the folder
+    return rel.generic_string();
+}
+
+// The other direction: a relative path from config.ini is relative to config.ini's folder
+// (not to the current directory, which depends on how the program was started).
+static std::string FromStored(const std::string& v)
+{
+    if (v.empty() || s_path.empty()) return v;
+    namespace fs = std::filesystem;
+    fs::path p(v);
+    if (p.is_absolute()) return v;
+    return (fs::path(s_path).parent_path() / p).lexically_normal().string();
+}
 
 // order matches Config::bind
 const char* const kBindActions[12] = { "jump", "slash", "wii_b", "shake_nunchuk", "guard", "nunchuk_c",
@@ -74,8 +103,9 @@ std::string Config_Text(const Config& c)
     for (auto& m : c.mods) s += std::format("{} = {}\n", m.enabled ? "on" : "off", m.folder);
     s += "\n[Paths]\n";
     s += "; leave empty to search next to the executable (game/extracted/DATA, game/*.iso;\n";
-    s += "; mods: mods/ next to the executable and game/mods)\n";
-    s += std::format("data = {}\niso = {}\nmods = {}\n", c.dataDir, c.isoPath, c.modsDir);
+    s += "; mods: mods/ next to the executable and game/mods). Relative paths are relative to\n";
+    s += "; this file's folder, so a copied or moved program folder keeps working.\n";
+    s += std::format("data = {}\niso = {}\nmods = {}\n", ToStored(c.dataDir), ToStored(c.isoPath), ToStored(c.modsDir));
     return s;
 }
 
@@ -189,9 +219,9 @@ void Config_Load(const std::string& path)
         }
         else if (section == "paths")
         {
-            if (key == "data") c.dataDir = val;
-            else if (key == "iso") c.isoPath = val;
-            else if (key == "mods") c.modsDir = val;
+            if (key == "data") c.dataDir = FromStored(val);
+            else if (key == "iso") c.isoPath = FromStored(val);
+            else if (key == "mods") c.modsDir = FromStored(val);
         }
     }
 }
