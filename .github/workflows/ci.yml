@@ -67,16 +67,27 @@ jobs:
             echo 'list(APPEND PPC_RECOMP_SOURCES ${CMAKE_CURRENT_LIST_DIR}/stub.cpp)' > generated/$game/sources.cmake
           done
 
+      # Configure and build download their dependencies from GitHub release pages, which
+      # sometimes fail on the runners (HTTP 618). Each try only redoes what failed.
       - name: Configure
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            cmake --preset ${{ matrix.preset }} -DCMAKE_C_COMPILER=clang-15 -DCMAKE_CXX_COMPILER=clang++-15
-          else
-            cmake --preset ${{ matrix.preset }}
-          fi
+          extra=""
+          if [ "$RUNNER_OS" = Linux ]; then extra="-DCMAKE_C_COMPILER=clang-15 -DCMAKE_CXX_COMPILER=clang++-15"; fi
+          for try in 1 2 3 4; do
+            cmake --preset ${{ matrix.preset }} $extra && exit 0
+            echo "::warning::configure failed (try $try), retrying in 30 s"
+            sleep 30
+          done
+          exit 1
 
       - name: Build
-        run: cmake --build --preset ${{ matrix.preset }}
+        run: |
+          for try in 1 2 3 4; do
+            cmake --build --preset ${{ matrix.preset }} && exit 0
+            echo "::warning::build failed (try $try), retrying in 30 s"
+            sleep 30
+          done
+          exit 1
 
       - name: bkr_mods_test
         run: out/bkr_mods_test
