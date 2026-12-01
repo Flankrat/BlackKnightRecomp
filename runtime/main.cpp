@@ -88,6 +88,13 @@ int main(int argc, char** argv)
         LOG_WARN("config.ini data = {} has no game data; ignoring it", dataDir);
         dataDir.clear();
     }
+    // a game this program doesn't play (another game's program saved its folder in a shared
+    // config.ini, e.g. two standalone programs in one folder): forget it too
+    if (!dataDir.empty() && !Release_Find(Release_InstalledId(dataDir)))
+    {
+        LOG_WARN("config.ini data = {} is a game this program doesn't play; ignoring it", dataDir);
+        dataDir.clear();
+    }
     uint32_t watchAddr = 0;
     int profStart = -1, profDur = 0;
     std::string nandDir;   // --nand: separate save data (test runs)

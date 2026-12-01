@@ -36,7 +36,7 @@ There is no default single game. Details:
 
 | File | What it holds | Used by |
 |---|---|---|
-| `recipe.json` | Title, console (`gc` or `wii`; the recipe lives in `recipes/<console>/`), core (`core_gc_wii`; recipes for cores this checkout doesn't have are skipped by CMake), standalone program name and title (`app_name`, `app_title`), release names ("USA, Europe or Japan"), GameBanana id, motion profile (`sword` or empty), disc symbol file, HOME menu module, releases (game ID, name, generated-code namespace), optional `gecko` (Gecko code files per game ID, see below) | CMake (the game table, `game_registry.cpp`), `tools/game_config.py`, `tools/regions.py` |
+| `recipe.json` | Title, console (`gc` or `wii`; the recipe lives in `recipes/<console>/`), core (`core_gc_wii`; recipes for cores this checkout doesn't have are skipped by CMake), standalone program name and title (`app_name`, `app_title`), release names ("USA, Europe or Japan"), GameBanana id, motion profile (`sword` or empty), disc symbol file, HOME menu module, releases (game ID, name, generated-code namespace, and a `module` the release links at run time: see "Code modules"), optional `input_actions` (the game's names for the 12 Wii Remote button bindings, shown in the settings), optional `gecko` (Gecko code files per game ID, see below) | CMake (the game table, `game_registry.cpp`), `tools/game_config.py`, `tools/regions.py` |
 | `game_addrs.txt` | Game addresses by name, written down for the reference (first) release | `tools/game_addrs.py` |
 | `game_addrs.inc` | Generated: every address in every release | runtime (`game_addrs.h`, `region.cpp`, `tas.cpp`), recompiler |
 | `sdk_names.txt` | SDK function names matched against Dolphin's signature database | `tools/build_generated.py` -> `tools/sigdb.py` |
@@ -90,7 +90,32 @@ logged once in the program's log. Tests: `recomparch_gecko_test`.
    `game_addrs.txt`) in the new `main.dol`, and the game's own addresses (frame-rate
    constant, probes, player pointers) by hand. Empty `hooks.json` until those are known.
 4. Write `releases.inc` and run `tools/gen_file_manifest.py` on each release.
-5. Build `-DRECOMP_GAMES=<game>` for its standalone program (or with all games).
+5. If the log shows "interpreting non-recompiled code" at addresses outside `main.dol`, the
+   game loads a code module at run time: see "Code modules" below.
+6. Build `-DRECOMP_GAMES=<game>` for its standalone program (or with all games).
+
+## Code modules (code the game links at run time)
+
+Some games load part of their code from a module file and link it with the SDK's `OSLink`
+(Zero Gravity: `_MAIN.REL` inside `Image2.cvm`). That code isn't in `main.dol`, so it runs in
+the interpreter (slow) until it is recompiled. Where the game places the module depends on
+its memory use, so it is found once per release, then every build links it from the
+install by itself:
+
+1. Run the game once with `BKR_DUMPMEM1=1` (MEM1 is written to `mem1_dump.bin` next to the
+   exe on the first call into code that isn't recompiled) and copy that to
+   `out/<game ID>/mem1_dump.bin`.
+2. `RECOMP_GAME=<game> python tools/rel_dump.py <game ID>` prints the release's `"module"`
+   entry: `base` (where the module file is loaded), `bss` and `code_hash`. Add it to the
+   release in `recipe.json` with `"file"`: the module's path in the install, or
+   `"files/<archive>.cvm:<name>"` for a file inside a CRI archive (`tools/cvm.py` lists them).
+3. From then on `tools/build_generated.py` links it with `tools/rel_link.py` (no dump) and
+   stops if the result doesn't hash to `code_hash`. The memory dump can go.
+
+`python tools/rel_link.py <module.rel> <base> <bss> --verify <mem1_dump.bin>` compares the
+build-time link with the dump section by section. Only `.rel` modules linked against
+`main.dol` are handled so far; Black Knight's HOME menu module (`.rso`, linked by symbol
+name) still comes from a MEM2 dump (`BKR_DUMPMEM2=1`, `tools/rso.py`).
 
 ## Still Black Knight-specific (not yet per-game)
 

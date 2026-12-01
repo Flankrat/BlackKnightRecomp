@@ -134,13 +134,21 @@ def main():
             with open(stamp_path, 'w') as fp:
                 fp.write(staged['staged_sha1'] + '\n')
             analyzed.append(r)
-        # a run-time linked module (one slot): Black Knight's HOME menu .rso from a MEM2 dump
-        # (tools/rso.py), or a .rel module from a MEM1 dump (tools/rel_dump.py)
+        # a run-time linked module (one slot). Listed in the recipe: linked from the install
+        # every build (tools/modules.py; stops the build if it doesn't match the recipe's
+        # hash). Otherwise from a memory dump, if there is one: Black Knight's HOME menu .rso
+        # (MEM2, tools/rso.py) or a .rel module (MEM1, tools/rel_dump.py)
         info = r.out('rso_info.json')
-        for dump_name, tool in (('mem2_dump.bin', 'rso.py'), ('mem1_dump.bin', 'rel_dump.py')):
-            dump = r.out(dump_name)
-            if os.path.exists(dump) and (not os.path.exists(info) or os.path.getmtime(info) < os.path.getmtime(dump)):
-                run(os.path.join(TOOLS, tool), r.game_id)
+        spec = r.module()
+        if spec:
+            cur = json.load(open(info)) if os.path.exists(info) else {}
+            if cur.get('source') != 'recipe' or f'{cur.get("hash", 0):016x}' != spec['code_hash'].lower():
+                run(os.path.join(TOOLS, 'modules.py'), r.game_id)
+        else:
+            for dump_name, tool in (('mem2_dump.bin', 'rso.py'), ('mem1_dump.bin', 'rel_dump.py')):
+                dump = r.out(dump_name)
+                if os.path.exists(dump) and (not os.path.exists(info) or os.path.getmtime(info) < os.path.getmtime(dump)):
+                    run(os.path.join(TOOLS, tool), r.game_id)
     if REFERENCE in analyzed:
         # SDK names: rematch with a given totaldb.dsy, else the recorded names
         run(os.path.join(TOOLS, 'sigdb.py'), REFERENCE.dol(), REFERENCE.out('functions.json'),

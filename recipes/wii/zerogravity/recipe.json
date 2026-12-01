@@ -1,5 +1,5 @@
 {
-    "_comment": "Sonic Riders: Zero Gravity (Wii). USA only for now (RS9E8P, checked against a real dump on Dec 1 2026: no symbol table, game data in three CRI .cvm archives). Most of the game code is _MAIN.REL inside Image2.cvm, linked at boot with OSLink; it is recompiled from a MEM1 dump (BKR_DUMPMEM1=1, out/RS9E8P/mem1_dump.bin, tools/rel_dump.py). The European release (RS9P8P, from Dolphin's issue tracker) comes back once a European disc is dumped. The GameBanana id is still unknown. See docs/adding-a-game.md.",
+    "_comment": "Sonic Riders: Zero Gravity (Wii). USA only for now (RS9E8P, checked against a real dump on Dec 1 2026: no symbol table, game data in three CRI .cvm archives). Most of the game code is _MAIN.REL inside Image2.cvm, linked at boot with OSLink; every build links and recompiles it from the install (the release's \"module\", tools/modules.py; values from one MEM1 dump, tools/rel_dump.py). The European release (RS9P8P, from Dolphin's issue tracker) comes back once a European disc is dumped. The GameBanana id is still unknown. See docs/adding-a-game.md.",
     "title": "Sonic Riders: Zero Gravity",
     "console": "wii",
     "core": "core_gc_wii",
@@ -11,6 +11,8 @@
     "symbol_file": null,
     "home_menu_rso": null,
     "releases": [
-        { "game_id": "RS9E8P", "name": "USA", "ns": "rs9e8p" }
+        { "game_id": "RS9E8P", "name": "USA", "ns": "rs9e8p",
+          "module": { "file": "files/Image2.cvm:_MAIN.REL", "base": "808A4C00", "bss": "80C0D380",
+                      "code_hash": "bfa520b79f719296" } }
     ]
 }

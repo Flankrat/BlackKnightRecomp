@@ -6,8 +6,11 @@ The releases and file names come from the selected game's recipes/<console>/<gam
       (Black Knight: files/BLACKKNIGHT.sel, files/hbm_part.rso; both optional)
       an extracted disc (recomparch_install or DolphinTool "extract -g" output); game/extracted/DATA
       is used instead when it holds that release
-  out/G/mem2_dump.bin
-      MEM2 after the HOME menu module is linked (BKR_DUMPMEM2=1, see tools/rso.py); optional
+  the release's "module" in recipe.json: a code module the game links at run time, linked
+      and recompiled at build time from the install (tools/modules.py)
+  out/G/mem2_dump.bin, out/G/mem1_dump.bin
+      memory after the game linked a module that the recipe doesn't list yet (BKR_DUMPMEM2=1:
+      tools/rso.py; BKR_DUMPMEM1=1: tools/rel_dump.py, which prints the recipe entry); optional
 The install is the read-only base; tools/stage.py copies main.dol to out/G/staging/main.dol
 with the enabled patches (Gecko codes) applied, and the recompiler reads that (Region.dol()).
 Per-release intermediate files go to out/G/, the generated code to generated/ (one body for
@@ -19,10 +22,11 @@ from game_config import CONFIG, ROOT
 
 
 class Region:
-    def __init__(self, game_id, name, ns):
+    def __init__(self, game_id, name, ns, module=None):
         self.game_id = game_id   # disc game ID, e.g. RENE8P
         self.name = name         # USA, Europe, Japan
         self.ns = ns             # name in the generated code, generated/ subdirectory
+        self._module = module    # recipe "module" entry (tools/modules.py), or None
         self.title_id = 0x00010000_00000000 | int.from_bytes(game_id[:4].encode(), 'big')
 
     def data_dir(self):
@@ -56,6 +60,11 @@ class Region:
         rel = CONFIG.get('home_menu_rso')
         return os.path.join(self.data_dir(), *rel.split('/')) if rel else None
 
+    def module(self):
+        """The code module this release links at run time, as the recipe records it
+        ({"file", "base", "bss", "code_hash"}, see tools/modules.py), or None."""
+        return self._module
+
     def out(self, *name):
         return os.path.join(ROOT, 'out', self.game_id, *name)
 
@@ -64,7 +73,7 @@ class Region:
 
 
 # The first release in recipe.json is the reference release (runtime addresses are written down for it)
-REGIONS = [Region(r['game_id'], r['name'], r['ns']) for r in CONFIG['releases']]
+REGIONS = [Region(r['game_id'], r['name'], r['ns'], r.get('module')) for r in CONFIG['releases']]
 REFERENCE = REGIONS[0]
 
 
