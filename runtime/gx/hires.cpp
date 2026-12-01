@@ -192,12 +192,13 @@ void HiRes_Init(const std::string& configuredDir)
         if (fs::path dolphin = Platform_DolphinTextureDir(); !dolphin.empty()) roots.push_back(dolphin);
     }
     // the installed release's pack (Dolphin's folder names: game ID, its first four or three
-    // characters); else another release's: the textures are the same
+    // characters); else another release's of the same game: the textures are the same
     std::error_code ec;
     std::string id = Region_Current().gameId;
     std::vector<std::string> ids = { id, id.substr(0, 4), id.substr(0, 3) };
-    for (auto& r : kReleases)
-        if (r.gameId != id) ids.push_back(r.gameId);
+    for (size_t k = 0; k < kReleaseCount; k++)
+        if (kReleases[k]->gameInfo == Region_Current().gameInfo && kReleases[k]->gameId != id)
+            ids.push_back(kReleases[k]->gameId);
     for (size_t own = 3, i = 0; i < ids.size() && (i < own || s_files.empty()); i++)
         for (auto& r : roots)
             if (fs::is_directory(r / ids[i], ec)) Scan(r / ids[i]);
