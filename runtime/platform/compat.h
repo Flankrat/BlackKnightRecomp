@@ -30,7 +30,14 @@ inline uint32_t _rotl(uint32_t v, int n)
     return n ? (v << n) | (v >> (32 - n)) : v;
 }
 
+// spin-wait hint for the CPU
+#if defined(__x86_64__) || defined(__i386__)
 #define YieldProcessor() __builtin_ia32_pause()
+#elif defined(__aarch64__)
+#define YieldProcessor() __asm__ __volatile__("yield")
+#else
+#define YieldProcessor() ((void)0)
+#endif
 
 inline int fopen_s(FILE** f, const char* path, const char* mode)
 {

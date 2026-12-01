@@ -1,10 +1,13 @@
-// Guest thread fibers: a small x86-64 context switch (System V ABI). Only the callee-saved
-// registers, MXCSR and the x87 control word need saving, because a switch is an ordinary
-// function call for the code around it. ucontext would also work, but swapcontext makes
-// a system call (signal mask) on every switch.
+// Guest thread fibers: a small context switch for x86-64 (System V ABI) and ARM64 (AAPCS64,
+// Linux and Android). Only the callee-saved registers and the floating point control state
+// need saving, because a switch is an ordinary function call for the code around it:
+//   x86-64: rbp, rbx, r12-r15, MXCSR and the x87 control word
+//   ARM64:  x19-x28, x29 (frame pointer), x30 (return address), d8-d15, FPCR
+// ucontext would also work, but swapcontext makes a system call (signal mask) on every switch.
 #include "../fiber.h"
 #include "../../log.h"
 
+#include <cstdint>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -22,6 +25,7 @@ struct Fiber
 thread_local Fiber* t_current = nullptr;
 }   // namespace
 
+#if defined(__x86_64__)
 // bkr_fiber_switch(void** saveSp, void* newSp): saves the current context on its stack,
 // stores the stack pointer to *saveSp and resumes the context saved at newSp.
 // bkr_fiber_start: first "return address" of a new fiber; r12 = entry, r13 = fiber.
@@ -67,6 +71,66 @@ bkr_fiber_start:
     .size bkr_fiber_start, .-bkr_fiber_start
 )");
 
+#elif defined(__aarch64__)
+// bkr_fiber_switch(void** saveSp, void* newSp): saves the current context on its stack,
+// stores the stack pointer to *saveSp and resumes the context saved at newSp.
+// bkr_fiber_start: first "return address" of a new fiber; x19 = entry, x20 = fiber.
+// Frame (176 bytes, keeps sp 16-byte aligned): x19-x30 at 0-95, d8-d15 at 96-159, FPCR at 160.
+asm(R"(
+    .text
+    .globl bkr_fiber_switch
+    .type bkr_fiber_switch, %function
+bkr_fiber_switch:
+    .cfi_startproc
+    sub sp, sp, #176
+    stp x19, x20, [sp, #0]
+    stp x21, x22, [sp, #16]
+    stp x23, x24, [sp, #32]
+    stp x25, x26, [sp, #48]
+    stp x27, x28, [sp, #64]
+    stp x29, x30, [sp, #80]
+    stp d8, d9, [sp, #96]
+    stp d10, d11, [sp, #112]
+    stp d12, d13, [sp, #128]
+    stp d14, d15, [sp, #144]
+    mrs x9, fpcr
+    str x9, [sp, #160]
+    mov x9, sp
+    str x9, [x0]
+    mov sp, x1
+    ldr x9, [sp, #160]
+    msr fpcr, x9
+    ldp x19, x20, [sp, #0]
+    ldp x21, x22, [sp, #16]
+    ldp x23, x24, [sp, #32]
+    ldp x25, x26, [sp, #48]
+    ldp x27, x28, [sp, #64]
+    ldp x29, x30, [sp, #80]
+    ldp d8, d9, [sp, #96]
+    ldp d10, d11, [sp, #112]
+    ldp d12, d13, [sp, #128]
+    ldp d14, d15, [sp, #144]
+    add sp, sp, #176
+    ret
+    .cfi_endproc
+    .size bkr_fiber_switch, .-bkr_fiber_switch
+
+    .globl bkr_fiber_start
+    .type bkr_fiber_start, %function
+bkr_fiber_start:
+    .cfi_startproc
+    .cfi_undefined x30
+    mov x0, x20
+    blr x19
+    brk #0
+    .cfi_endproc
+    .size bkr_fiber_start, .-bkr_fiber_start
+)");
+
+#else
+#error "guest thread fibers: no context switch for this CPU (x86-64 and ARM64 only)"
+#endif
+
 extern "C" void bkr_fiber_switch(void** saveSp, void* newSp);
 extern "C" void bkr_fiber_start();
 
@@ -95,6 +159,7 @@ void* Fiber_Create(size_t stackSize, FiberProc fn, void* arg)
     f->mapped = size;
     f->fn = fn;
     f->arg = arg;
+#if defined(__x86_64__)
     // initial frame as bkr_fiber_switch leaves it: control word slot, r15..rbp, return
     uintptr_t top = ((uintptr_t)m + size) & ~(uintptr_t)15;
     uint64_t* sp = (uint64_t*)top;
@@ -110,6 +175,19 @@ void* Fiber_Create(size_t stackSize, FiberProc fn, void* arg)
     asm volatile("stmxcsr %0" : "=m"(mxcsr));
     asm volatile("fnstcw %0" : "=m"(fcw));
     *--sp = (uint64_t)mxcsr | ((uint64_t)fcw << 32);
+#else
+    // initial frame as bkr_fiber_switch leaves it (see the frame layout above): ret goes to
+    // x30 = bkr_fiber_start with x19 = FiberEntry, x20 = the fiber; the current FPCR
+    uintptr_t top = ((uintptr_t)m + size) & ~(uintptr_t)15;
+    uint64_t* sp = (uint64_t*)(top - 176);
+    for (int i = 0; i < 22; i++) sp[i] = 0;
+    sp[0] = (uint64_t)&FiberEntry;        // x19
+    sp[1] = (uint64_t)f;                  // x20
+    sp[11] = (uint64_t)&bkr_fiber_start;  // x30: where ret goes
+    uint64_t fpcr;
+    asm volatile("mrs %0, fpcr" : "=r"(fpcr));
+    sp[20] = fpcr;
+#endif
     f->sp = sp;
     return f;
 }

@@ -27,7 +27,12 @@ static std::atomic<uintptr_t> s_sampledPC{ 0 };
 static std::atomic<bool> s_sampled{ false };
 static const int SIG_SAMPLE = SIGRTMIN + 3;
 
+// the faulting instruction's address from the signal context
+#if defined(__x86_64__)
 static uintptr_t ContextPC(void* uc) { return (uintptr_t)((ucontext_t*)uc)->uc_mcontext.gregs[REG_RIP]; }
+#elif defined(__aarch64__)
+static uintptr_t ContextPC(void* uc) { return (uintptr_t)((ucontext_t*)uc)->uc_mcontext.pc; }
+#endif
 
 static const char* SignalName(int sig)
 {
