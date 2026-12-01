@@ -1,6 +1,6 @@
 # Game addresses the runtime, the recompiler and TAS scripts use, written down for the
 # USA release (RENE8P). tools/game_addrs.py finds each one in the other releases and
-# writes runtime/game_addrs.inc; refer to them by name, never by number.
+# writes game_addrs.inc next to this file; refer to them by name, never by number.
 #
 #   NAME  KIND  RENE8P-ADDRESS  [description]
 #

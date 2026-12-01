@@ -67,7 +67,7 @@ jobs:
         shell: pwsh
         run: |
           python tools/build_generated.py --require-all
-          git diff --exit-code runtime/game_addrs.inc   # the committed address table matches
+          git diff --exit-code games/blackknight/game_addrs.inc   # the committed address table matches
 
       - name: Build
         shell: pwsh
@@ -141,7 +141,7 @@ jobs:
       - name: Generate the recompiled code
         run: |
           python tools/build_generated.py --require-all
-          git diff --exit-code runtime/game_addrs.inc
+          git diff --exit-code games/blackknight/game_addrs.inc
 
       - name: Build
         env:

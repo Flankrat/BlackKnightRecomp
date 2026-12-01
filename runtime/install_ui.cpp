@@ -1,5 +1,6 @@
 // First-run installer: asks for the disc image and installs the game data from it
 #include "install/install.h"
+#include "game_info.h"
 #include "install/releases.h"
 #include "log.h"
 #include "platform/platform.h"
@@ -14,7 +15,7 @@ namespace fs = std::filesystem;
 
 namespace
 {
-constexpr const char* kTitle = "BlackKnightRecomp";
+constexpr const char* kTitle = GameInfo::kProject;
 
 std::string Utf8(const fs::path& p)
 {
@@ -62,9 +63,10 @@ bool InstallUI_Run(const fs::path& dest, const std::string& foundImage, const st
     else
     {
         MsgResult r = Platform_MessageBox(kTitle,
-                                          why + "\n\nSelect your own disc image of Sonic and the "
-                                          "Black Knight (USA, Europe or Japan) to install it. ISO, RVZ, WIA and WBFS images work. "
-                                          "This takes a minute and needs about 3.5 GB; the image is not needed afterwards.",
+                                          why + "\n\nSelect your own disc image of " + GameInfo::kTitle + " (" + kReleaseNames +
+                                              ") to install it. ISO, RVZ, WIA and WBFS images work. "
+                                              "This takes a minute and needs " + GameInfo::kInstallSize +
+                                              "; the image is not needed afterwards.",
                                           MsgButtons::OkCancel, MsgIcon::Info);
         if (r != MsgResult::Ok) return false;
     }

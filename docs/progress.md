@@ -39,7 +39,7 @@
         extracted game (e.g. deleted), or the installed files are corrupt
   - [x] Corrupt-file check: quick (every file present with the right size, main.dol SHA-1)
         on each start, full SHA-1 check of every file on request (known-good list in
-        runtime/install/files_<game id>.inc; also `bkr_install --verify`)
+        games/blackknight/files_<game id>.inc; also `bkr_install --verify`)
 - [x] In-game settings overlay (Dusklight-style), opened with the controller's View button
       (PS5: Create) or F1; the game keeps running underneath (no pause):
   - [x] Tabs for video, input, audio and system settings, written back to config.ini
@@ -63,7 +63,7 @@ displacements and address immediates masked, 28,815 of 28,819 USA functions pair
 Europe function and 28,812 with a Japan one; only 32 / 37 differ beyond addresses. All 33
 functions the runtime overrides are identical. `tools/region_map.py` does this alignment
 and learns the data shifts from the address loads of identical code; `tools/game_addrs.py`
-uses it to write every named game address for each release (`runtime/game_addrs.inc`).
+uses it to write every named game address for each release (`games/blackknight/game_addrs.inc`).
 
 The releases share their recompiled code (`tools/recomp.py`, all releases in one run).
 Functions are paired with the first release's (the alignment above; the HOME menu module,

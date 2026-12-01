@@ -1,4 +1,5 @@
 #include "install.h"
+#include "game_info.h"
 #include "releases.h"
 #include "../platform/sha1.h"
 
@@ -103,7 +104,7 @@ InstallResult Install_Run(const fs::path& image, const fs::path& dest, InstallPr
     const GameRelease* rel = Release_Find(std::string(header.game_id, 6));
     if (!rel)
     {
-        error = "the disc is " + std::string(header.game_id, 6) + ", not Sonic and the Black Knight (" + kReleaseNames + ")";
+        error = "the disc is " + std::string(header.game_id, 6) + ", not " + GameInfo::kTitle + " (" + kReleaseNames + ")";
         return InstallResult::WrongGame;
     }
 

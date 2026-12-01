@@ -2,17 +2,18 @@
 
   python tools/build_generated.py [--reanalyze] [--dsy PATH] [--require-all]
 
-The releases and where their inputs go are listed in tools/regions.py (game/<id>/ or
+The releases and where their inputs go are listed in games/<game>/game.json (RECOMP_GAME,
+tools/game_config.py; tools/regions.py) (game/<id>/ or
 game/extracted/DATA, out/<id>/mem2_dump.bin). For each one: function analysis (cached in
 out/<id>/functions.json), the HOME menu module (tools/rso.py, when there is a MEM2 dump),
 the override scan of runtime/ (PPC_OVERRIDE), then code generation of all of them in one
 run into generated/ (tools/recomp.py: the functions the releases share are generated once;
 files are only rewritten when their content changes). With every release here it also
-refreshes runtime/game_addrs.inc (tools/game_addrs.py). The exe contains the code of the
+refreshes games/<game>/game_addrs.inc (tools/game_addrs.py). The exe contains the code of the
 releases generated here; --require-all stops unless that is all of them (releases).
 
 SDK function names only matter for tools/xref.py and reports; the generated code is
-the same without them. They come from tools/sdk_names.txt (recorded from a match
+the same without them. They come from games/<game>/sdk_names.txt (recorded from a match
 against Dolphin's signature database), or, to rematch, from a totaldb.dsy given with
 --dsy or the BKR_TOTALDB environment variable; the other releases get the USA names of
 the matching functions. Dolphin is not needed.
@@ -26,6 +27,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from game_addrs import load_inc                  # noqa: E402
 from regions import REFERENCE, REGIONS, ROOT     # noqa: E402
+from game_config import game_file                # noqa: E402
 
 TOOLS = os.path.join(ROOT, 'tools')
 
@@ -83,7 +85,9 @@ def main():
     for r in present:
         os.makedirs(r.out(), exist_ok=True)
         if reanalyze or not os.path.exists(r.out('functions.json')):
-            run(os.path.join(TOOLS, 'analyze.py'), r.dol(), r.sel(), r.out('functions.json'))
+            # the disc's symbol table names functions; '-' when the game has none
+            sel = r.sel() if r.sel() and os.path.exists(r.sel()) else '-'
+            run(os.path.join(TOOLS, 'analyze.py'), r.dol(), sel, r.out('functions.json'))
             analyzed.append(r)
         dump = r.out('mem2_dump.bin')
         info = r.out('rso_info.json')
@@ -92,7 +96,7 @@ def main():
     if REFERENCE in analyzed:
         # SDK names: rematch with a given totaldb.dsy, else the recorded names
         run(os.path.join(TOOLS, 'sigdb.py'), REFERENCE.dol(), REFERENCE.out('functions.json'),
-            find_dsy() or os.path.join(TOOLS, 'sdk_names.txt'))
+            find_dsy() or game_file('sdk_names.txt'))
     if REFERENCE in present:
         for r in present:
             if r is not REFERENCE and (r in analyzed or REFERENCE in analyzed):
@@ -104,7 +108,7 @@ def main():
     known = {name for name, kind, _ in load_inc() if kind == 'func'}
     unknown = [n for n in ovr if n not in known]
     if unknown:
-        sys.exit('PPC_OVERRIDE of names that are no func in tools/game_addrs.txt: ' + ', '.join(unknown))
+        sys.exit('PPC_OVERRIDE of names that are no func in games/<game>/game_addrs.txt: ' + ', '.join(unknown))
     print(f'{len(ovr)} runtime overrides')
     for r in present:
         with open(r.out('overrides.txt'), 'w') as fp:

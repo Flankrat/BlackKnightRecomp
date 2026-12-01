@@ -1,5 +1,6 @@
 // The game window on Windows: its own thread runs the message loop.
 #include "../window.h"
+#include "game_info.h"
 #include "../../config.h"
 #include "../../log.h"
 #include "../../ui/overlay.h"
@@ -106,11 +107,11 @@ static void WindowThread(WindowParams* p)
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
-    wc.lpszClassName = L"BlackKnightRecomp";
+    wc.lpszClassName = GameInfo::kProjectW;
     RegisterClassW(&wc);
     RECT r{ 0, 0, p->width, p->height };
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    s_hwnd = CreateWindowW(L"BlackKnightRecomp", L"Sonic and the Black Knight - Recompiled", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+    s_hwnd = CreateWindowW(GameInfo::kProjectW, GameInfo::kWindowTitleW, WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                            CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
     if (s_hwnd && p->fullscreen) SetFullscreen(s_hwnd, true);
     p->ready = s_hwnd ? 1 : -1;

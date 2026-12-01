@@ -6,7 +6,7 @@ Every guest function becomes void fn_XXXXXXXX(PPCContext& ctx, uint8_t* base) in
 ppc in generated/. The releases (USA RENE8P, Europe RENP8P, Japan RENJ8P) share one body per
 function they have in common (see Generator); each release has its dispatch table in
 generated/<ns>/ppc_func_mapping.cpp. If the runtime overrides a function with
-PPC_OVERRIDE(NAME) (NAME from runtime/game_addrs.inc; the list is in out/<id>/overrides.txt),
+PPC_OVERRIDE(NAME) (NAME from games/<game>/game_addrs.inc; the list is in out/<id>/overrides.txt),
 the body is emitted as fn_XXXXXXXX_impl, which the runtime calls as PPC_ORIGINAL(NAME), and
 fn_XXXXXXXX forwards to the runtime's ovr_NAME.
 """
@@ -21,6 +21,7 @@ import region_map
 from dol import Dol, Section
 from game_addrs import load_inc
 from regions import REGIONS, ROOT, by_id
+from game_config import load_hooks
 from ppc import decode
 
 MMIO_SAFE_BASES = (1, 2, 13)   # r1 stack, r2/r13 small data: never MMIO
@@ -764,22 +765,11 @@ class FuncGen:
         return False
 
 
-# Read-only test probes (game address name -> (slot, register)): record a register,
-# usually an object's address, into g_tasProbe[slot] before the instruction runs, for
-# TAS-script telemetry (docs/tas.md). They change no guest state.
-PROBES = {
-    'ProbeStageTimer': (0, 3),   # stage timer update: r3 = timer {u8 ?, min, sec, csec; f32 frac}
-    'ProbeRingsAdd': (1, 3),     # rings add: r3 = {s32 rings, ?, s32 max}
-    'ProbeRingsSub': (1, 3),     # rings subtract
-    'ProbeScoreAdd': (2, 3),     # score add: r3 = {?, s32 score}
-    'ProbeSoulAdd': (3, 3),      # soul gauge add: r3 = {f32 value, f32 max}
-    'ProbeSoulSub': (3, 3),      # soul gauge subtract
-}
-
-# Instruction replacements (game address name -> C++). Used for runtime-configurable tweaks.
-PATCHES = {
-    'FrameRateTarget': 'ctx.r[0] = g_cfgFrameRate;   // li r0,30: target frame rate (30 or 60)',
-}
+# Read-only test probes and instruction patches of the selected game (games/<game>/hooks.json):
+# probes record a register, usually an object's address, into g_tasProbe[slot] before the
+# instruction runs, for TAS-script telemetry (docs/tas.md), and change no guest state;
+# patches replace an instruction with C++ (runtime-configurable tweaks).
+PROBES, PATCHES = load_hooks()
 
 X_LDST = {
     'lwzx': ('lwz', False), 'lwzux': ('lwz', True), 'lbzx': ('lbz', False), 'lbzux': ('lbz', True),
@@ -1100,7 +1090,7 @@ class Generator:
         for f in rel.funcs:
             m.append(f'\t{{ 0x{f["start"]:08X}, {hosts[f["start"]]} }},\n')
         m.append('\t{ 0, nullptr }\n};\n\n')
-        m.append('// recompiled originals of the functions the runtime overrides, in runtime/game_addrs.inc order\n')
+        m.append('// recompiled originals of the functions the runtime overrides, in game_addrs.inc order\n')
         m.append('static const PPCFunc Originals[] = {\n')
         for name, _, a in rel.addrs:
             m.append(f'\t{impls[a]},   // {name}\n' if a in impls else f'\tnullptr,   // {name}\n')

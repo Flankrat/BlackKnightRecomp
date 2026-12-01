@@ -1,4 +1,5 @@
 #include "region.h"
+#include "game_info.h"
 #include "game_addrs.h"
 #include "log.h"
 
@@ -40,7 +41,7 @@ bool Region_Select(const std::string& gameId, std::string& error)
     const GameRelease* rel = Release_Find(gameId);
     if (!rel)
     {
-        error = std::format("the installed game ({}) is not Sonic and the Black Knight ({})", gameId, kReleaseNames);
+        error = std::format("the installed game ({}) is not {} ({})", gameId, GameInfo::kTitle, kReleaseNames);
         return false;
     }
     const PPCRegionCode* code = nullptr;
@@ -58,7 +59,7 @@ bool Region_Select(const std::string& gameId, std::string& error)
     }
     if (code->addrCount != (uint32_t)GA::Count)
     {
-        error = "the recompiled code is out of date (runtime/game_addrs.inc changed): run tools/build_generated.py";
+        error = "the recompiled code is out of date (game_addrs.inc changed): run tools/build_generated.py";
         return false;
     }
     s_release = rel;

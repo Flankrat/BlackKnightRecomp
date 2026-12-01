@@ -28,8 +28,8 @@ main.dol ──► tools/analyze.py ──► tools/recomp.py ──► generate
   slightly (the code is a few hundred bytes longer or shorter, so most addresses move): their
   common functions are generated once, with the addresses that differ picked per release at
   start, and each release has its own dispatch table. The runtime refers to game functions
-  and variables by name: `tools/game_addrs.txt` lists them for the USA release, and
-  `tools/game_addrs.py` finds them in the others by matching code (`runtime/game_addrs.inc`).
+  and variables by name: `games/blackknight/game_addrs.txt` lists them for the USA release, and
+  `tools/game_addrs.py` finds them in the others by matching code (`games/blackknight/game_addrs.inc`).
 * **CPU runtime** (`runtime/cpu`): SPRs, time base / decrementer, exact `fres`/`frsqrte`
   tables, indirect call dispatch.
 * **OS** (`runtime/kernel`): the game's *own* Revolution OS (scheduler, alarms, interrupt
@@ -152,9 +152,9 @@ build steps, which sets that up from any PowerShell window
    ```
    It generates the code of every release whose data is there, into `generated/`;
    per-release intermediate files go to `out/<game ID>/`. With all three releases it also
-   refreshes `runtime/game_addrs.inc`, the game addresses the runtime uses in each release.
+   refreshes `games/blackknight/game_addrs.inc`, the game addresses the runtime uses in each release.
    The analysis names the SDK functions (for `tools/xref.py` and reports) from
-   `tools/sdk_names.txt`, recorded once from Dolphin's signature database; pass
+   `games/blackknight/sdk_names.txt`, recorded once from Dolphin's signature database; pass
    `--dsy <totaldb.dsy>` to rematch. The generated code is the same either way.
    Optional: the HOME menu module (`hbm_part.rso`) runs in the built-in interpreter
    unless it is recompiled too. For each release, run the game once with `BKR_DUMPMEM2=1`

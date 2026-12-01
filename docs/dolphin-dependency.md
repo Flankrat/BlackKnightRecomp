@@ -86,7 +86,7 @@ Verdict: much too heavy for what it buys.
    always gets polyphase resampling. The hardcoded `C:\` path is gone.
 2. **totaldb.dsy: not needed.** The 2,175 SDK function names it matched in this game's
    `main.dol` (the only binary the recompiler supports) are recorded in
-   `tools/sdk_names.txt`, which `build_generated.py` applies. A full reanalysis with that
+   `games/blackknight/sdk_names.txt`, which `build_generated.py` applies. A full reanalysis with that
    file gives the same functions and names as matching against the database. To rematch,
    pass `--dsy <file>` or set `BKR_TOTALDB`. The names derive from Dolphin's
    GPL-2.0-or-later database, compatible with this project's GPL-2.0-only.

@@ -1,0 +1,32 @@
+{
+    "_comment": "Recompiler hooks for this game (tools/recomp.py). probes: game address name -> [slot, register]; the register is copied into g_tasProbe[slot] before the instruction runs (read-only TAS telemetry, docs/tas.md). patches: game address name -> C++ that replaces the instruction (runtime-configurable tweaks).",
+    "probes": {
+        "ProbeStageTimer": [
+            0,
+            3
+        ],
+        "ProbeRingsAdd": [
+            1,
+            3
+        ],
+        "ProbeRingsSub": [
+            1,
+            3
+        ],
+        "ProbeScoreAdd": [
+            2,
+            3
+        ],
+        "ProbeSoulAdd": [
+            3,
+            3
+        ],
+        "ProbeSoulSub": [
+            3,
+            3
+        ]
+    },
+    "patches": {
+        "FrameRateTarget": "ctx.r[0] = g_cfgFrameRate;   // li r0,30: target frame rate (30 or 60)"
+    }
+}

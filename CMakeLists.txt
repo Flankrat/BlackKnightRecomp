@@ -17,6 +17,26 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "" FORCE)
 endif()
 
+# RECOMP_GAME: which game this build is for, a folder under games/ (game.json, the game
+# addresses, release manifests, recompiler hooks). The tools/ scripts read the same name
+# from the RECOMP_GAME environment variable. game.json's strings become game_info.h.
+set(RECOMP_GAME "blackknight" CACHE STRING "Game to build (a folder under games/)")
+set(GAME_DIR ${CMAKE_SOURCE_DIR}/games/${RECOMP_GAME})
+if(NOT EXISTS ${GAME_DIR}/game.json)
+    message(FATAL_ERROR "RECOMP_GAME=${RECOMP_GAME}: games/${RECOMP_GAME}/game.json does not exist")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${GAME_DIR}/game.json)
+file(READ ${GAME_DIR}/game.json GAME_JSON)
+string(JSON GAME_TITLE GET "${GAME_JSON}" title)
+string(JSON GAME_PROJECT GET "${GAME_JSON}" project)
+string(JSON GAME_WINDOW_TITLE GET "${GAME_JSON}" window_title)
+string(JSON GAME_GAMEBANANA_ID GET "${GAME_JSON}" gamebanana_id)
+string(JSON GAME_INSTALL_SIZE GET "${GAME_JSON}" install_size)
+configure_file(${CMAKE_SOURCE_DIR}/cmake/game_info.h.in ${CMAKE_BINARY_DIR}/game/game_info.h @ONLY)
+# every target finds game_info.h, game_addrs.inc, releases.inc and files_<id>.inc here
+include_directories(BEFORE ${GAME_DIR} ${CMAKE_BINARY_DIR}/game)
+message(STATUS "Building for games/${RECOMP_GAME}: ${GAME_TITLE}")
+
 # BKR_CALL_COUNTS: instrumented build counting calls to every game function, for
 # frame-rate analysis with TAS scripts (docs/tas.md); the exe is BlackKnightRecomp_counts.
 option(BKR_CALL_COUNTS "Count calls to every recompiled function" OFF)
@@ -265,11 +285,12 @@ else()
     target_link_libraries(BlackKnightRecomp PRIVATE bkr_installer imgui bkr_archive bkr_json SDL3::SDL3 dxvk vkd3d_shader pthread dl)
 endif()
 # the scripts in tools/ and the shader cache expect the game in out/
-set_target_properties(BlackKnightRecomp PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
+set_target_properties(BlackKnightRecomp PROPERTIES OUTPUT_NAME ${GAME_PROJECT}
+                                                   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
                                                    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
                                                    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
 if(BKR_CALL_COUNTS)
-    set_target_properties(BlackKnightRecomp PROPERTIES OUTPUT_NAME BlackKnightRecomp_counts)
+    set_target_properties(BlackKnightRecomp PROPERTIES OUTPUT_NAME ${GAME_PROJECT}_counts)
 endif()
 # licences of the libraries in the exe, shipped with it (tools/package.ps1 copies out/licenses)
 set(BKR_LICENSES ${CMAKE_BINARY_DIR}/licenses)

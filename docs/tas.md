@@ -63,7 +63,7 @@ COND: `file TEXT` (a disc file whose path contains TEXT was read since the last
 
 EXPR: hex address, game address name, probe `p0`..`p15`, `+`/`-` offsets and `[expr]` to
 read a pointer, e.g. `[PlayerObjPtr]+2050`. Unmapped addresses read as missing values.
-Names come from `tools/game_addrs.txt` and resolve to the installed release's address, so
+Names come from `games/blackknight/game_addrs.txt` and resolve to the installed release's address, so
 scripts that use names instead of hex addresses work with every release.
 
 ## Known addresses
@@ -78,7 +78,7 @@ scripts that use names instead of hex addresses work with every release.
 | Sonic position | `f32 [PlayerPtr]+380/+384/+388` (y up; in normal stages) |
 | buttons as the game sees them | `u16 KPADState+2` (0x0800 = A) |
 
-The Europe and Japan values of every name are in `runtime/game_addrs.inc`.
+The Europe and Japan values of every name are in `games/blackknight/game_addrs.inc`.
 
 ## Other releases
 

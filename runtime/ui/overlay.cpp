@@ -1,4 +1,5 @@
 #include "overlay.h"
+#include "game_info.h"
 #include "settings_ui.h"
 #include "ui_image.h"
 #include "ui_shot.h"
@@ -94,7 +95,7 @@ void Overlay_Render(float w, float h)
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(size, ImGuiCond_Always);
     bool open = true;
-    if (ImGui::Begin("Sonic and the Black Knight###overlay", &open, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
+    if (ImGui::Begin((std::string(GameInfo::kTitle) + "###overlay").c_str(), &open, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
                                           ImGuiWindowFlags_NoSavedSettings))
     {
         float bottom = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;

@@ -1,7 +1,9 @@
 """The game's releases the recompiler supports, and where their build inputs are.
 
-Build inputs of a release (game ID G):
-  game/G/sys/main.dol, game/G/files/BLACKKNIGHT.sel, game/G/files/hbm_part.rso
+The releases and file names come from the selected game's games/<game>/game.json
+(tools/game_config.py, RECOMP_GAME). Build inputs of a release (game ID G):
+  game/G/sys/main.dol, game/G/<symbol_file>, game/G/<home_menu_rso>
+      (Black Knight: files/BLACKKNIGHT.sel, files/hbm_part.rso; both optional)
       an extracted disc (bkr_install or DolphinTool "extract -g" output); game/extracted/DATA
       is used instead when it holds that release
   out/G/mem2_dump.bin
@@ -11,7 +13,7 @@ the functions the releases share; each release's dispatch table in generated/<ns
 """
 import os
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from game_config import CONFIG, ROOT
 
 
 class Region:
@@ -36,10 +38,14 @@ class Region:
         return os.path.join(self.data_dir(), 'sys', 'main.dol')
 
     def sel(self):
-        return os.path.join(self.data_dir(), 'files', 'BLACKKNIGHT.sel')
+        """The disc's symbol table (game.json symbol_file), or None if the game has none."""
+        rel = CONFIG.get('symbol_file')
+        return os.path.join(self.data_dir(), *rel.split('/')) if rel else None
 
     def rso(self):
-        return os.path.join(self.data_dir(), 'files', 'hbm_part.rso')
+        """The HOME menu module (game.json home_menu_rso), or None if the game has none."""
+        rel = CONFIG.get('home_menu_rso')
+        return os.path.join(self.data_dir(), *rel.split('/')) if rel else None
 
     def out(self, *name):
         return os.path.join(ROOT, 'out', self.game_id, *name)
@@ -48,12 +54,8 @@ class Region:
         return self.game_id
 
 
-# USA first: it is the reference release (runtime addresses are written down for it)
-REGIONS = [
-    Region('RENE8P', 'USA', 'rene8p'),
-    Region('RENP8P', 'Europe', 'renp8p'),
-    Region('RENJ8P', 'Japan', 'renj8p'),
-]
+# The first release in game.json is the reference release (runtime addresses are written down for it)
+REGIONS = [Region(r['game_id'], r['name'], r['ns']) for r in CONFIG['releases']]
 REFERENCE = REGIONS[0]
 
 

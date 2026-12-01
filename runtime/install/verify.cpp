@@ -1,4 +1,5 @@
 #include "verify.h"
+#include "game_info.h"
 #include "releases.h"
 #include "../platform/sha1.h"
 
@@ -60,7 +61,7 @@ const GameRelease* Installed(const fs::path& data, std::string& problem)
     const GameRelease* rel = Release_Find(id);
     if (!rel)
         problem = id.empty() ? "sys/boot.bin is missing"
-                             : "the installed game (" + id + ") is not Sonic and the Black Knight (" + kReleaseNames + ")";
+                             : "the installed game (" + id + ") is not " + GameInfo::kTitle + " (" + kReleaseNames + ")";
     return rel;
 }
 }   // namespace

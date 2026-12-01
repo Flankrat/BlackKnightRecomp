@@ -72,9 +72,9 @@ struct PPCRegionCode
     const char* gameId;              // RENE8P, RENP8P, RENJ8P
     uint32_t release;                // its g_ppcRelease value
     const PPCFuncMapping* funcs;     // every function, ends with { 0, nullptr }
-    const PPCFunc* originals;        // per runtime/game_addrs.inc entry: the recompiled
+    const PPCFunc* originals;        // per game_addrs.inc entry: the recompiled
                                      // original of a function the runtime overrides, or null
-    uint32_t addrCount;              // entries in runtime/game_addrs.inc at generation
+    uint32_t addrCount;              // entries in game_addrs.inc at generation
     const uint32_t* deltas;          // its g_ppcDelta (g_ppcDeltaCount entries)
     uint32_t rsoTextBegin, rsoTextEnd;   // HOME menu module recompiled at its link address
     uint64_t rsoTextHash;                // (tools/rso.py), all 0 if not recompiled

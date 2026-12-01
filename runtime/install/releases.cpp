@@ -5,16 +5,6 @@
 
 namespace
 {
-constexpr KnownFile kFilesRENE8P[] = {
-#include "files_rene8p.inc"
-};
-constexpr KnownFile kFilesRENP8P[] = {
-#include "files_renp8p.inc"
-};
-constexpr KnownFile kFilesRENJ8P[] = {
-#include "files_renj8p.inc"
-};
-
 constexpr uint64_t TitleId(const char* id)
 {
     return 0x00010000'00000000ull | ((uint64_t)(uint8_t)id[0] << 24) | ((uint64_t)(uint8_t)id[1] << 16) |
@@ -22,16 +12,9 @@ constexpr uint64_t TitleId(const char* id)
 }
 }   // namespace
 
-const GameRelease kReleases[3] = {
-    { "RENE8P", "USA", TitleId("RENE"), "USA", "RVL-001(USA)", "LU", "NTSC", "US", 0x31,
-      kFilesRENE8P, std::size(kFilesRENE8P) },
-    { "RENP8P", "Europe", TitleId("RENP"), "EUR", "RVL-001(EUR)", "LEH", "PAL", "EU", 0x6E,
-      kFilesRENP8P, std::size(kFilesRENP8P) },
-    { "RENJ8P", "Japan", TitleId("RENJ"), "JPN", "RVL-001(JPN)", "LJ", "NTSC", "JP", 0x01,
-      kFilesRENJ8P, std::size(kFilesRENJ8P) },
-};
-
-const char* const kReleaseNames = "USA, Europe or Japan";
+// The selected game's releases (games/<game>/releases.inc): defines kReleases, its file
+// manifests and kReleaseNames.
+#include "releases.inc"
 
 const GameRelease* Release_Find(const std::string& gameId)
 {

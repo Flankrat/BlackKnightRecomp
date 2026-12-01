@@ -1,12 +1,13 @@
 #pragma once
 #include <cstdint>
+#include "game_info.h"
 #include <string>
 #include <vector>
 
-// The game's mods on GameBanana (gamebanana.com/games/6511), read from its public API
+// The game's mods on GameBanana (gamebanana.com/games/<id>, the id is in games/<game>/game.json), read from its public API
 // (apiv11). Blocking calls: use them from a worker thread.
 
-constexpr uint32_t kGameBananaGameId = 6511;   // Sonic and the Black Knight
+constexpr uint32_t kGameBananaGameId = GameInfo::kGameBananaGameId;   // from game.json
 
 struct GbFile
 {

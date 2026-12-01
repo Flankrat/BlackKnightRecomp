@@ -1,5 +1,6 @@
 // HTTPS through WinHTTP (automatic proxy where Windows has it).
 #include "../http.h"
+#include "game_info.h"
 #include "../../log.h"
 #include "../../version.h"
 
@@ -47,7 +48,7 @@ bool Http_Fetch(const std::string& url, const std::function<bool(const uint8_t*,
     }
     std::wstring target = std::wstring(uc.lpszUrlPath, uc.dwUrlPathLength) +
                           (uc.lpszExtraInfo ? std::wstring(uc.lpszExtraInfo, uc.dwExtraInfoLength) : L"");
-    std::wstring agent = L"BlackKnightRecomp/" + Wide(g_version);
+    std::wstring agent = std::wstring(GameInfo::kProjectW) + L"/" + Wide(g_version);
     Handle session{ WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
                                 WINHTTP_NO_PROXY_BYPASS, 0) };
     if (!session.h)   // older Windows (and Wine) without the automatic proxy mode

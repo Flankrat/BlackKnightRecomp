@@ -24,7 +24,7 @@ extern "C" uint32_t g_callCounts[0x200000] = {};
 namespace
 {
 // ------------------------------------------------------------------ guest values
-// Address expressions: hex constants, game address names (tools/game_addrs.txt, the
+// Address expressions: hex constants, game address names (games/<game>/game_addrs.txt, the
 // installed release's value), probes (p0..p15), "+"/"-" offsets and [expr] for reading a
 // pointer, e.g. "[p2+0x10]+0x44" or "[PlayerPtr]+380".
 bool ValidGuest(uint32_t a, uint32_t size)
@@ -41,7 +41,7 @@ bool GameAddrByName(const std::string& name, uint32_t& out)
 {
     static const char* const kNames[] = {
 #define GAME_ADDR(name, kind, ...) #name,
-#include "../game_addrs.inc"
+#include "game_addrs.inc"
 #undef GAME_ADDR
     };
     for (size_t k = 0; k < std::size(kNames); k++)

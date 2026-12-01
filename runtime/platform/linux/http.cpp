@@ -3,6 +3,7 @@
 // game runs without it (the mod browser then reports that it cannot use the network). The few
 // libcurl names used are declared here; their values are part of libcurl's stable ABI.
 #include "../http.h"
+#include "game_info.h"
 #include "../../log.h"
 #include "../../version.h"
 
@@ -130,7 +131,7 @@ bool Http_Fetch(const std::string& url, const std::function<bool(const uint8_t*,
     }
     Transfer t{ c, h, &sink, progress, maxBytes };
     char message[kErrorSize] = {};
-    std::string agent = std::string("BlackKnightRecomp/") + g_version;
+    std::string agent = std::string(GameInfo::kProject) + "/" + g_version;
     c->easy_setopt(h, kOptUrl, url.c_str());
     c->easy_setopt(h, kOptUserAgent, agent.c_str());
     // https only, also for redirects (libcurl 7.85+ names the protocols; older ones take a mask)

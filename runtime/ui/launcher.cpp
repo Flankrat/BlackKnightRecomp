@@ -2,6 +2,7 @@
 // full file check), settings, and Play. Its own small window and D3D11 device; both are
 // gone before the game creates its window.
 #include "settings_ui.h"
+#include "game_info.h"
 #include "ui_image.h"
 #include "ui_shot.h"
 #include "../config.h"
@@ -200,7 +201,7 @@ void DrawHome(State& st, bool& play, const std::string& isoPath, const fs::path&
 bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::path& installDest)
 {
     // room for the mod browser (within the screen)
-    HWND hwnd = (HWND)UiWindow_Create("Sonic and the Black Knight - Recompiled", 1060, 740);
+    HWND hwnd = (HWND)UiWindow_Create(GameInfo::kWindowTitle, 1060, 740);
     if (!hwnd)
     {
         LOG_WARN("launcher: no window, starting the game directly");
@@ -288,7 +289,7 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         ImGui::SetNextWindowSize(vp->Size);
         ImGui::Begin("launcher", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
-        ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "Sonic and the Black Knight");
+        ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "%s", GameInfo::kTitle);
         ImGui::PopFont();
         ImGui::TextDisabled("Recompiled for PC");
         float bottom = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;

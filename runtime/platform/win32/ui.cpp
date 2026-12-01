@@ -1,7 +1,9 @@
 // Launcher window, overlay input and installer dialogs on Windows (Win32, COM dialogs and
 // ImGui's Win32 backend).
 #include "../ui.h"
+#include "game_info.h"
 #include "../../install/install.h"
+#include "../../install/releases.h"
 #include "../../ui/overlay.h"
 
 #include <algorithm>
@@ -80,7 +82,8 @@ HWND s_launcher = nullptr;
 HRESULT s_co = E_FAIL;
 bool s_quit = false;
 UINT s_resizeW = 0, s_resizeH = 0;
-const wchar_t* const kLauncherClass = L"BlackKnightRecompLauncher";
+const std::wstring kLauncherClassName = std::wstring(GameInfo::kProjectW) + L"Launcher";
+const wchar_t* const kLauncherClass = kLauncherClassName.c_str();
 
 LRESULT CALLBACK LauncherProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -172,7 +175,7 @@ bool Dialog_PickDiscImage(std::filesystem::path& out)
         return false;
     COMDLG_FILTERSPEC filters[] = { { L"Wii disc images", kInstallImageFilter }, { L"All files", L"*.*" } };
     dlg->SetFileTypes(2, filters);
-    dlg->SetTitle(L"Select your Sonic and the Black Knight disc image (USA, Europe or Japan)");
+    dlg->SetTitle((std::wstring(L"Select your ") + GameInfo::kTitleW + L" disc image (" + Widen(kReleaseNames) + L")").c_str());
     bool ok = false;
     IShellItem* item = nullptr;
     if (SUCCEEDED(dlg->Show(nullptr)) && SUCCEEDED(dlg->GetResult(&item)))

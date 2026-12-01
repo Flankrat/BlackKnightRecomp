@@ -1,6 +1,7 @@
 // BlackKnightRecomp: statically recompiled Sonic and the Black Knight (USA RENE8P,
 // Europe RENP8P, Japan RENJ8P; the installed disc picks the recompiled code)
 #include "log.h"
+#include "game_info.h"
 #include "config.h"
 #include "gx/video.h"
 #include "cpu/cpu.h"
@@ -75,7 +76,7 @@ int main(int argc, char** argv)
         return Renderer_PrecompileShaders(argv[2]) ? 1 : 0;
     }
     std::string root = Platform_UserDir().string();   // the exe directory on Windows
-    Log_Open((root + "/BlackKnightRecomp.log").c_str());
+    Log_Open((root + "/" + GameInfo::kProject + ".log").c_str());
     Config_Load(root + "/config.ini");
     std::string dataDir = g_config.dataDir, isoPath = g_config.isoPath;
     uint32_t watchAddr = 0;
@@ -162,7 +163,7 @@ int main(int argc, char** argv)
     g_videoConfig.fullscreen = g_config.fullscreen;
     g_videoConfig.vsync = g_config.vsync;
     g_videoConfig.widescreen = g_config.widescreen;
-    LOG_INFO("BlackKnightRecomp starting; data={} iso={} fps={} scale={}", dataDir, isoPath, g_cfgFrameRate, g_videoConfig.internalScale);
+    LOG_INFO("{} starting; data={} iso={} fps={} scale={}", GameInfo::kProject, dataDir, isoPath, g_cfgFrameRate, g_videoConfig.internalScale);
     if (dataDir.empty())
     {
         // no launcher (restart, --skip-launcher): install directly

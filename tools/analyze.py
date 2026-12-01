@@ -282,7 +282,9 @@ def data_code_pointers(an, jt_targets):
 
 if __name__ == '__main__':
     dol = Dol(sys.argv[1])
-    known = load_known(sys.argv[2]) if len(sys.argv) > 2 else {}
+    # argv[2]: the disc's symbol table, or '-' for a game without one (names then come
+    # only from the signature match in tools/sigdb.py)
+    known = load_known(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] != '-' else {}
     an = Analyzer(dol, known.keys())
     funcs = an.run()
     jt_targets = {t for f in funcs for ts in f.jumptables.values() for t in ts}

@@ -78,9 +78,9 @@ void ReadIni(const fs::path& path, ModInfo& m)
 bool ReleaseMatches(const std::vector<std::string>& releases, const std::string& gameId)
 {
     if (releases.empty() || gameId.empty()) return true;
+    // region names -> game IDs of this game (games/<game>/mod_regions.inc)
     static const std::pair<const char*, const char*> names[] = {
-        { "USA", "RENE8P" }, { "US", "RENE8P" }, { "NTSC-U", "RENE8P" }, { "EUROPE", "RENP8P" }, { "EUR", "RENP8P" },
-        { "PAL", "RENP8P" }, { "JAPAN", "RENJ8P" }, { "JPN", "RENJ8P" }, { "NTSC-J", "RENJ8P" },
+#include "mod_regions.inc"
     };
     for (auto& r : releases)
     {

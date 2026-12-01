@@ -1,4 +1,5 @@
 #include "mods_ui.h"
+#include "../install/releases.h"
 #include "ui_image.h"
 #include "../config.h"
 #include "../log.h"
@@ -59,7 +60,7 @@ InstallTargets Targets()
     InstallTargets t;
     t.modsDir = ModsDir();
     t.texturesDir = ModInstall_TexturesDir(g_config.texturePackDir);
-    t.gameId = s_release.empty() ? "RENE8P" : s_release;
+    t.gameId = s_release.empty() ? kReleases[0].gameId : s_release;   // default: the reference release
     if (!s_dataDir.empty()) t.discFiles = ModInstall_DiscFiles(s_dataDir);
     return t;
 }
