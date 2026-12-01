@@ -87,6 +87,8 @@ DataStatus Install_QuickCheck(const fs::path& data, std::string& problem)
     }
     if (bad > 1) problem += " (and " + std::to_string(bad - 1) + " more)";
     if (bad) return DataStatus::Corrupt;
+    // a release without a file manifest yet (a game being added) can't be checked further
+    if (rel->fileCount == 0) return DataStatus::Ok;
     // the recompiled code only matches this exact main.dol
     std::string hex;
     const KnownFile* dol = Find(*rel, "sys/main.dol");

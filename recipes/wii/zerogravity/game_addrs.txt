@@ -1,24 +1,43 @@
 # Game addresses the runtime, the recompiler and TAS scripts use, written down for the
-# USA release (RS9E8P). tools/game_addrs.py finds each one in the other release and writes
-# game_addrs.inc next to this file; refer to them by name, never by number.
+# USA release (RS9E8P). tools/game_addrs.py writes game_addrs.inc next to this file (and
+# finds each one in other releases once there are any); refer to them by name, never by
+# number.
 #
 #   NAME  KIND  RS9E8P-ADDRESS  [description]
 #
-# Not known yet (needs the dump). To find once main.dol is analysed, from the SDK name match
-# (tools/build_generated.py): the functions the runtime overrides for every game
-#   OSSaveContext OSLoadContext OSInitContext OSEnableInterrupts OSReport OSPanic OSFatal
-#   VIGetRetraceCount, and the OSExceptionTable pointer
-# plus the GameCube pad library (PADInit, PADRead, ...) for the controller, and, by hand,
-# the frame-rate constant and the test probes (lap timer, rings, air gauge, player position).
-# Zero Gravity reads the Wii Remote too; the WPAD/KPAD entries Black Knight has only matter
-# if its Wii Remote schemes are supported.
+# KIND: func  function start, overridden in the runtime (PPC_OVERRIDE(NAME)) or called
+#       code  instruction (recompiler patches and probes)
+#       data  variable in main.dol's data or bss
 #
-# ???????? marks an address not found yet: the names are listed so the runtime's overrides
-# compile; tools/game_addrs.py refuses to run until each has its real address.
+# How these were found (Dec 1 2026, from the USA dump): OSSaveContext, OSEnableInterrupts,
+# OSPanic, OSFatal and the PAD functions are named by Dolphin's signature database
+# (tools/build_generated.py --dsy totaldb.dsy). OSLoadContext, OSInitContext and OSReport
+# are instruction-for-instruction the same as Black Knight's (branch targets and global
+# addresses aside). VIGetRetraceCount is the 2-instruction function between VISetBlack and
+# VIGetCurrentLine, in the same place as in Black Knight. PADInit is the unnamed function
+# between PADRecalibrate and PADRead; it calls OSGetTime, the SI sampling-rate refresh,
+# OSRegisterShutdownFunction and PADReset, as PADInit does. OSExceptionTable: Black Knight's
+# three functions that read it (r13 - 5784) are the same here and read r13 - 24800, with
+# r13 = 80610900.
+#
+# Still to find by hand: the frame-rate constant and test probes (lap timer, rings, air
+# gauge, player position). Zero Gravity also reads the Wii Remote; the WPAD/KPAD entries
+# Black Knight has only matter if its Wii Remote schemes are supported.
+
+# ---------------------------------------------------------------- OS (runtime/kernel)
+OSSaveContext            func 80052F18
+OSLoadContext            func 80052F98
+OSInitContext            func 800530FC
+OSEnableInterrupts       func 80056844
+OSReport                 func 800534E4
+OSPanic                  func 80053570
+OSFatal                  func 80055364
+VIGetRetraceCount        func 80067FE4
+OSExceptionTable         data 8060A820   pointer to the exception handler table (r13 - 24800)
 
 # ---------------------------------------------------------------- PAD (runtime/input/pad_hle.cpp)
-PADInit                  func ????????   not found yet
-PADRead                  func ????????   not found yet
-PADReset                 func ????????   not found yet
-PADRecalibrate           func ????????   not found yet
-PADControlMotor          func ????????   not found yet
+PADInit                  func 8006B220
+PADRead                  func 8006B37C
+PADReset                 func 8006B00C
+PADRecalibrate           func 8006B114
+PADControlMotor          func 8006B65C

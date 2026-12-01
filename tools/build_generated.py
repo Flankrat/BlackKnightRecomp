@@ -46,8 +46,18 @@ if os.environ.get('RECOMP_GAME'):
     from stage import stage, report as stage_report  # noqa: E402
 
 
+def _short(path):
+    """Path relative to the repo for printing; as it is when that is impossible (another drive on Windows)."""
+    if not os.path.isabs(path):
+        return path
+    try:
+        return os.path.relpath(path, ROOT)
+    except ValueError:
+        return path
+
+
 def run(*args):
-    print('>', ' '.join(os.path.relpath(a, ROOT) if os.path.isabs(a) else a for a in args), flush=True)
+    print('>', ' '.join(_short(a) for a in args), flush=True)
     subprocess.check_call([sys.executable, *args], cwd=ROOT)
 
 

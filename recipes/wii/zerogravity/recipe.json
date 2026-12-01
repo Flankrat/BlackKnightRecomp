@@ -1,17 +1,16 @@
 {
-    "_comment": "Sonic Riders: Zero Gravity (Wii). Starter folder: the disc IDs come from Dolphin's issue tracker and still need checking against a real dump; symbol_file, home_menu_rso, the GameBanana id, the addresses (game_addrs.txt), SDK names and the install manifests are filled in once the dump exists. See docs/adding-a-game.md.",
+    "_comment": "Sonic Riders: Zero Gravity (Wii). USA only for now (RS9E8P, checked against a real dump on Dec 1 2026: no symbol table, no .rel/.rso modules, game data in three CRI .cvm archives). The European release (RS9P8P, from Dolphin's issue tracker) comes back once a European disc is dumped. The GameBanana id is still unknown. See docs/adding-a-game.md.",
     "title": "Sonic Riders: Zero Gravity",
     "console": "wii",
     "core": "core_gc_wii",
     "app_name": "ZeroGravityRecomp",
     "app_title": "Sonic Riders: Zero Gravity - Recompiled",
-    "release_names": "USA or Europe",
+    "release_names": "USA",
     "gamebanana_id": 0,
     "motion_profile": "",
     "symbol_file": null,
     "home_menu_rso": null,
     "releases": [
-        { "game_id": "RS9E8P", "name": "USA", "ns": "rs9e8p" },
-        { "game_id": "RS9P8P", "name": "Europe", "ns": "rs9p8p" }
+        { "game_id": "RS9E8P", "name": "USA", "ns": "rs9e8p" }
     ]
 }

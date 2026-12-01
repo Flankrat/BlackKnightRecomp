@@ -129,7 +129,9 @@ InstallResult Install_Run(const fs::path& image, const fs::path& dest, InstallPr
         error = "cannot read the partition headers: " + NodError();
         return InstallResult::OpenFailed;
     }
-    // the recompiled code is generated from exactly this main.dol
+    // the recompiled code is generated from exactly this main.dol. A release without a file
+    // manifest yet (a game being added: tools/gen_file_manifest.py writes it from the first
+    // install) is only checked by its game ID above.
     uint8_t sha[20];
     char hex[41] = {};
     const KnownFile* dol = nullptr;
@@ -137,7 +139,10 @@ InstallResult Install_Run(const fs::path& image, const fs::path& dest, InstallPr
         if (strcmp(k.path, "sys/main.dol") == 0) dol = &k;
     if (Sha1Of(meta.raw_dol.data, meta.raw_dol.size, sha))
         for (int i = 0; i < 20; i++) snprintf(hex + 2 * i, 3, "%02x", sha[i]);
-    if (!dol || strcmp(hex, dol->sha1) != 0)
+    if (rel->fileCount == 0)
+        fprintf(stderr, "note: %s %s has no file manifest yet; main.dol (sha1 %s) is not verified\n", rel->gameId,
+                rel->name, hex);
+    else if (!dol || strcmp(hex, dol->sha1) != 0)
     {
         error = std::string("this version of the game is not supported (main.dol differs from the ") + rel->name +
                 " release this build is made for)";
