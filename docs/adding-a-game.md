@@ -8,7 +8,7 @@ launcher) is shared; the CMake cache variable `RECOMP_GAMES` decides what a buil
   (`app_name` / `app_title` in its game.json, e.g. `BlackKnightRecomp`), and the launcher has
   no game list and no "Install another game".
 - **Empty (all games)**: every folder under `games/` with a `game.json` goes into one exe,
-  **DiscRecomp**, and the installed disc's game ID picks the game at run time. Useful for
+  **RetroComp**, and the installed disc's game ID picks the game at run time. Useful for
   testing the engine against several games. With more than one game installed the launcher
   shows a **Game** list and "Install another game...", and remembers the last game played
   (`data =` in config.ini). (With only one game folder under `games/`, "all" is that one game

@@ -1,7 +1,7 @@
 # Regression smoke test: boots through the menus into mission 1 with a scripted input
 # run (tools/scripts/mission1.txt), then checks the log and screenshots.
 #   powershell -ExecutionPolicy Bypass -File tools/smoke_test.ps1 [-Fps60]
-# Needs the game files in game/ and a built out/DiscRecomp.exe.
+# Needs the game files in game/ and a built out/RetroComp.exe.
 param([switch]$Fps60)
 $root = Split-Path $PSScriptRoot
 $out = Join-Path $root "out"
@@ -11,7 +11,7 @@ $args = "--nobox --skip-launcher --input-script `"$script`" --shots 600 --shots-
 if ($Fps60) { $args = "--nobox --skip-launcher --60fps --input-script `"$script`" --shots 1200 --shots-start 1200" }
 & (Join-Path $PSScriptRoot "run_test.ps1") -Seconds 200 -GameArgs $args | Out-Null
 Start-Sleep 2
-$log = Get-Content (Join-Path $out "DiscRecomp.log")
+$log = Get-Content (Join-Path $out "RetroComp.log")
 $fail = @()
 
 $errors = $log | Where-Object { $_ -like "[[]E]*" }
