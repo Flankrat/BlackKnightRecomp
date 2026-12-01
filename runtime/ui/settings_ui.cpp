@@ -193,6 +193,7 @@ void InputTab(SettingsHost host)
     Config& c = g_config;
     ImGui::SeparatorText("Controller");
     Check(host, "Rumble", c.rumble, false, "Vibrate the controller when the game rumbles.");
+    bool ps = Pad_PlayStation(0);   // PlayStation button names for a DualSense / DualShock
     // what each PC controller is to the game (Gamepad_Type): one device each
     static const int types[] = { 0, 1, 2, 3, 4 };
     const char* autoName = (g_gameAddrs && GameAddr(GA::PADRead)) ? "Auto (GameCube controller)" : "Auto (Wii Remote + Nunchuk)";
@@ -214,8 +215,12 @@ void InputTab(SettingsHost host)
     if (anyReal)
         ImGui::TextDisabled("Real Wii Remotes connected: %d. Pair them in the system's Bluetooth settings (press 1+2, "
                             "or the red sync button) or use a DolphinBar in mode 4.", WiimoteReal_Count());
-    ImGui::TextDisabled(BindingsAsGameCube() ? "View (Back) opens these settings."
-                                             : "View (Back) opens these settings. View + Start is the Wii HOME button.");
+    if (ps)
+        ImGui::TextDisabled(BindingsAsGameCube() ? "Create or the touchpad opens these settings."
+                                                 : "Create or the touchpad opens these settings. The PS button (or Create + Options) is the Wii HOME button.");
+    else
+        ImGui::TextDisabled(BindingsAsGameCube() ? "View (Back) opens these settings."
+                                                 : "View (Back) opens these settings. View + Start is the Wii HOME button.");
 
     ImGui::SeparatorText("Button bindings");
     ImGui::TextDisabled(BindingsAsGameCube() ? "Names for player 1's GameCube controller; rows the GameCube controller doesn't have are hidden."
@@ -225,6 +230,9 @@ void InputTab(SettingsHost host)
     static const char* names[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Start", "View (Back, also opens settings)",
                                    "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left",
                                    "D-pad right", "None" };
+    static const char* psNames[] = { "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Options",
+                                     "Create (Share, also opens settings)", "L3", "R3", "D-pad up", "D-pad down",
+                                     "D-pad left", "D-pad right", "None" };
     for (int i = 0; i < 12; i++)
     {
         const char* label = ActionLabel(i);
@@ -232,7 +240,7 @@ void InputTab(SettingsHost host)
         ImGui::PushID(i);
         std::string v = c.bind[i];
         for (char& ch : v) ch = (char)toupper((unsigned char)ch);
-        if (Combo(host, label, v, buttons, names, 17, false, "Controller button for this action."))
+        if (Combo(host, label, v, buttons, ps ? psNames : names, 17, false, "Controller button for this action."))
         {
             c.bind[i] = v;
             Changed(host, false);
