@@ -161,8 +161,9 @@ void StartVerify(State& st)
 void DrawHome(State& st, bool& play, const std::string& isoPath)
 {
     ImGui::Spacing();
-    // several games installed: pick the one to play (nothing is preselected by the build)
-    if (st.installs.size() > 1)
+    // several games installed: pick the one to play (nothing is preselected by the build).
+    // A standalone build (one game) has no list; its releases share one install.
+    if (kGameCount > 1 && st.installs.size() > 1)
     {
         auto label = [](const fs::path& p) {
             const GameRelease* r = Release_Find(Release_InstalledId(p));
@@ -213,7 +214,7 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     ImGui::BeginDisabled(st.verifying);
     if (ImGui::Button(st.status == DataStatus::Missing ? "Install from disc image..." : "Reinstall from disc image..."))
         RunInstall(st, isoPath, st.status == DataStatus::Missing);
-    if (st.status != DataStatus::Missing)
+    if (st.status != DataStatus::Missing && kGameCount > 1)   // only where several games can be played
     {
         ImGui::SameLine();
         if (ImGui::Button("Install another game...")) RunInstall(st, isoPath, true);

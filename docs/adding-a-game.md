@@ -1,29 +1,37 @@
 # Per-game files and adding another game
 
-Everything that belongs to one game lives in `games/<game>/`. **One exe plays every game:**
-CMake builds in every folder under `games/` that has a `game.json`, and the installed disc's
-game ID picks the release, and with it the game, at run time. There is no default game.
+Everything that belongs to one game lives in `games/<game>/`. The engine (recompiler, runtime,
+launcher) is shared; the CMake cache variable `RECOMP_GAMES` decides what a build contains:
 
-- **Installs** go to `game/<game ID>/` (one folder per release), so several games can be
-  installed side by side; the older `game/extracted/DATA` layout is still found. With more
-  than one game installed the launcher shows a **Game** list, and remembers the last one
-  played (`data =` in config.ini). "Install another game..." adds one.
-- **Generated code**: `tools/build_generated.py` without `RECOMP_GAME` runs once per game
-  that has installed data, writing `generated/<game>/` (each game's code in its own C++
-  namespace, `ppc_<game>`), then the combined files: `generated/sources.cmake`,
-  `generated/games.cpp` (every game's release tables) and `generated/game_addr_names.inc`
-  (the union of every game's address names). The other `tools/` scripts work on one game and
-  need `RECOMP_GAME=<game>`.
-- **Addresses**: the runtime's `GA` enum is the union of all games' names. On selection,
-  `runtime/region.cpp` lines up the game's own list (carried in its generated code) with it;
-  a name the game doesn't have stays 0.
-- **Program name**: `RECOMP_APP_NAME` / `RECOMP_APP_TITLE` (CMake cache variables, default
-  `DiscRecomp` / `DiscRecomp`) name the exe, log, data folder and launcher window. The
-  game window and overlay use the selected game's title.
+- **One game** (`-DRECOMP_GAMES=zerogravity`): that game's **standalone program**, the way it
+  ships to players. The exe, log, data folder and launcher are named after the game
+  (`app_name` / `app_title` in its game.json, e.g. `BlackKnightRecomp`), and the launcher has
+  no game list and no "Install another game".
+- **Empty (all games)**: every folder under `games/` with a `game.json` goes into one exe,
+  **DiscRecomp**, and the installed disc's game ID picks the game at run time. Useful for
+  testing the engine against several games. With more than one game installed the launcher
+  shows a **Game** list and "Install another game...", and remembers the last game played
+  (`data =` in config.ini). (With only one game folder under `games/`, "all" is that one game
+  and builds its standalone program.)
+- `RECOMP_APP_NAME` / `RECOMP_APP_TITLE` override the program name either way.
+
+There is no default single game. Details:
+
+- **Installs** go to `game/<game ID>/` (one folder per release); the older
+  `game/extracted/DATA` layout is still found.
+- **Generated code**: `tools/build_generated.py` (without `RECOMP_GAME`: once per game that
+  has installed data) writes each game's code to `generated/<game>/`, in its own C++
+  namespace `ppc_<game>`. CMake joins the games the build contains: it includes their
+  `generated/<game>/sources.cmake` and writes `games.cpp` (their release tables) and
+  `game_addr_names.inc` (the union of their address names) into the build folder. The other
+  `tools/` scripts work on one game and need `RECOMP_GAME=<game>`.
+- **Addresses**: the runtime's `GA` enum is the union of the built-in games' names. On
+  selection, `runtime/region.cpp` lines up the game's own list (carried in its generated
+  code) with it; a name the game doesn't have stays 0.
 
 | File | What it holds | Used by |
 |---|---|---|
-| `game.json` | Title, release names ("USA, Europe or Japan"), GameBanana id, motion profile (`sword` or empty), disc symbol file, HOME menu module, releases (game ID, name, generated-code namespace) | CMake (the game table, `game_registry.cpp`), `tools/game_config.py`, `tools/regions.py` |
+| `game.json` | Title, standalone program name and title (`app_name`, `app_title`), release names ("USA, Europe or Japan"), GameBanana id, motion profile (`sword` or empty), disc symbol file, HOME menu module, releases (game ID, name, generated-code namespace) | CMake (the game table, `game_registry.cpp`), `tools/game_config.py`, `tools/regions.py` |
 | `game_addrs.txt` | Game addresses by name, written down for the reference (first) release | `tools/game_addrs.py` |
 | `game_addrs.inc` | Generated: every address in every release | runtime (`game_addrs.h`, `region.cpp`, `tas.cpp`), recompiler |
 | `sdk_names.txt` | SDK function names matched against Dolphin's signature database | `tools/build_generated.py` -> `tools/sigdb.py` |
@@ -43,7 +51,7 @@ game ID picks the release, and with it the game, at run time. There is no defaul
    `game_addrs.txt`) in the new `main.dol`, and the game's own addresses (frame-rate
    constant, probes, player pointers) by hand. Empty `hooks.json` until those are known.
 4. Write `releases.inc` and run `tools/gen_file_manifest.py` on each release.
-5. Build: the new folder is picked up automatically, next to the other games.
+5. Build `-DRECOMP_GAMES=<game>` for its standalone program (or with all games).
 
 ## Still Black Knight-specific (not yet per-game)
 

@@ -1,6 +1,8 @@
 {
-    "_comment": "Per-game settings. Every folder under games/ with a game.json is built into the exe (CMake makes the game table from these files; the tools/ scripts work on one game at a time, picked with the RECOMP_GAME environment variable). The installed disc's game ID picks the game at run time.",
+    "_comment": "Per-game settings. CMake builds every folder under games/ with a game.json into one exe (DiscRecomp; the installed disc picks the game at run time), or just the games named in RECOMP_GAMES: one name makes that game's standalone program, named app_name / app_title. The tools/ scripts work on one game at a time, picked with the RECOMP_GAME environment variable.",
     "title": "Sonic and the Black Knight",
+    "app_name": "BlackKnightRecomp",
+    "app_title": "Sonic and the Black Knight - Recompiled",
     "release_names": "USA, Europe or Japan",
     "gamebanana_id": 6511,
     "motion_profile": "sword",
