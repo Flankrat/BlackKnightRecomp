@@ -45,11 +45,11 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
 
-      # One release "STUB01" with no functions and no addresses for every game under games/,
+      # One release "STUB01" with no functions and no addresses for every game with a recipe,
       # written where tools/build_generated.py would put the real code (generated/<game>/)
       - name: Stand-in game code
         run: |
-          for json in games/*/game.json; do
+          for json in recipes/*/*/recipe.json; do
             game=$(basename "$(dirname "$json")")
             mkdir -p generated/$game
             cat > generated/$game/stub.cpp <<CPP
@@ -94,6 +94,28 @@ jobs:
 
       - name: recomparch_pad_test
         run: out/recomparch_pad_test
+
+      # Each game's standalone program must build on its own too: shared runtime code may name
+      # functions only one game lists (Linux only, to keep the Windows job short). Runs after
+      # the tests above, which use the all-games build.
+      - name: Standalone builds (one per recipe, Linux)
+        if: runner.os == 'Linux'
+        run: |
+          for json in recipes/*/*/recipe.json; do
+            game=$(basename "$(dirname "$json")")
+            app=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['app_name'])" "$json")
+            echo "::group::$game ($app)"
+            ok=0
+            for try in 1 2 3; do
+              if cmake --preset ${{ matrix.preset }} -DCMAKE_C_COMPILER=clang-15 -DCMAKE_CXX_COMPILER=clang++-15 \
+                   -DRECOMP_GAMES=$game && cmake --build --preset ${{ matrix.preset }}; then ok=1; break; fi
+              echo "::warning::$game standalone build failed (try $try), retrying in 30 s"
+              sleep 30
+            done
+            echo "::endgroup::"
+            test $ok -eq 1
+            test -x "out/$app"
+          done
 
       # With nothing installed the exe must stop with "Game data not installed" (exit 1)
       - name: Start-up smoke test (Windows)

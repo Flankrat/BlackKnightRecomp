@@ -1,4 +1,4 @@
-"""Writes games/<game>/files_<game id>.inc: path, size and SHA-1 of every installed file
+"""Writes recipes/<console>/<game>/files_<game id>.inc: path, size and SHA-1 of every installed file
 of one release (sys/, files/, ticket/tmd/cert/h3), for the launcher's integrity checks.
 
   python tools/gen_file_manifest.py [game/extracted/DATA]

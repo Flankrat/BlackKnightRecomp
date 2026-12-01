@@ -1,6 +1,8 @@
 {
-    "_comment": "Per-game settings. CMake builds every folder under games/ with a game.json into one exe (RecompArch; the installed disc picks the game at run time), or just the games named in RECOMP_GAMES: one name makes that game's standalone program, named app_name / app_title. The tools/ scripts work on one game at a time, picked with the RECOMP_GAME environment variable.",
+    "_comment": "Per-game recipe. CMake builds every recipes/<console>/<game>/recipe.json whose core this checkout has into one exe (RecompArch; the installed disc picks the game at run time), or just the games named in RECOMP_GAMES: one name makes that game's standalone program, named app_name / app_title. The tools/ scripts work on one game at a time, picked with the RECOMP_GAME environment variable (the folder name, e.g. blackknight).",
     "title": "Sonic and the Black Knight",
+    "console": "wii",
+    "core": "core_gc_wii",
     "app_name": "BlackKnightRecomp",
     "app_title": "Sonic and the Black Knight - Recompiled",
     "release_names": "USA, Europe or Japan",

@@ -80,7 +80,7 @@ void ReadIni(const fs::path& path, ModInfo& m)
 bool ReleaseMatches(const std::vector<std::string>& releases, const std::string& gameId)
 {
     if (releases.empty() || gameId.empty()) return true;
-    // region names -> game IDs, from the installed release's game (games/<game>/mod_regions.inc)
+    // region names -> game IDs, from the installed release's game (recipes/<console>/<game>/mod_regions.inc)
     const GameRelease* rel = Release_Find(gameId);
     for (auto& r : releases)
     {

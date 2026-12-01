@@ -1,7 +1,7 @@
 """Regenerate the recompiled C++ sources of every game and release whose inputs are here.
 
   python tools/build_generated.py [--reanalyze] [--dsy PATH] [--require-all]
-      every game under games/ with installed data (one run per game)
+      every game with a recipe with installed data (one run per game)
   RECOMP_GAME=<game> python tools/build_generated.py [...]
       that game only
 
@@ -10,18 +10,18 @@ Per game, the code goes to generated/<game>/. CMake joins the games a build cont
 game's generated/<game>/sources.cmake and writes the list of their release tables and the
 union of their address names itself.
 
-The releases and where their inputs go are listed in games/<game>/game.json (RECOMP_GAME,
+The releases and where their inputs go are listed in recipes/<console>/<game>/recipe.json (RECOMP_GAME,
 tools/game_config.py; tools/regions.py) (game/<id>/ or
 game/extracted/DATA, out/<id>/mem2_dump.bin). For each one: function analysis (cached in
 out/<id>/functions.json), the HOME menu module (tools/rso.py, when there is a MEM2 dump),
 the override scan of runtime/ (PPC_OVERRIDE), then code generation of all of them in one
 run into generated/ (tools/recomp.py: the functions the releases share are generated once;
 files are only rewritten when their content changes). With every release here it also
-refreshes games/<game>/game_addrs.inc (tools/game_addrs.py). The exe contains the code of the
+refreshes recipes/<console>/<game>/game_addrs.inc (tools/game_addrs.py). The exe contains the code of the
 releases generated here; --require-all stops unless that is all of them (releases).
 
 SDK function names only matter for tools/xref.py and reports; the generated code is
-the same without them. They come from games/<game>/sdk_names.txt (recorded from a match
+the same without them. They come from recipes/<console>/<game>/sdk_names.txt (recorded from a match
 against Dolphin's signature database), or, to rematch, from a totaldb.dsy given with
 --dsy or the BKR_TOTALDB environment variable; the other releases get the USA names of
 the matching functions. Dolphin is not needed.
@@ -35,6 +35,7 @@ import sys
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
+from recipes import all_games, recipe_dir   # noqa: E402  (every game with a recipe, as CMake builds them)
 if os.environ.get('RECOMP_GAME'):
     # one game: the per-game modules need RECOMP_GAME to load
     from game_addrs import load_inc                  # noqa: E402
@@ -80,17 +81,11 @@ def translate_names(region):
     print(f'{region.game_id}: {len(names)} SDK names from {REFERENCE.game_id}')
 
 
-def all_games():
-    """Every folder under games/ with a game.json (the same list CMake builds into the exe)."""
-    games = os.path.join(ROOT, 'games')
-    return sorted(d for d in os.listdir(games) if os.path.exists(os.path.join(games, d, 'game.json')))
-
-
 def all_addr_names():
     """Every name in every game's game_addrs.txt (the runtime's GA enum is their union)."""
     names = []
     for g in all_games():
-        for ln in open(os.path.join(ROOT, 'games', g, 'game_addrs.txt'), encoding='utf-8'):
+        for ln in open(os.path.join(recipe_dir(g), 'game_addrs.txt'), encoding='utf-8'):
             ln = ln.split('#', 1)[0].split()
             if ln:
                 names.append(ln[0])
@@ -137,7 +132,7 @@ def main():
     names_everywhere = set(all_addr_names())
     unknown = [n for n in ovr_all if n not in names_everywhere]
     if unknown:
-        sys.exit('PPC_OVERRIDE of names that no games/<game>/game_addrs.txt lists: ' + ', '.join(unknown))
+        sys.exit('PPC_OVERRIDE of names that no recipes/<console>/<game>/game_addrs.txt lists: ' + ', '.join(unknown))
     known = {name for name, kind, _ in load_inc() if kind == 'func'}
     ovr = [n for n in ovr_all if n in known]
     print(f'{len(ovr)} runtime overrides')

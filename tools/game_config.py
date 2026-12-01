@@ -2,10 +2,11 @@
 
   RECOMP_GAME=<game> python tools/game_config.py    prints the game, its folder and releases
 
-The game is picked by the RECOMP_GAME environment variable; there is no default. The exe
-itself contains every game under games/ and picks one at run time from the installed disc.
-A game's files live in games/<name>/:
-  game.json         names, releases, disc symbol file (read here and by CMake)
+The game is picked by the RECOMP_GAME environment variable (the recipe folder name, e.g.
+blackknight); there is no default. The exe itself contains every game with a recipe and
+picks one at run time from the installed disc. A game's files live in its recipe folder,
+recipes/<console>/<name>/ (tools/recipes.py finds them):
+  recipe.json       names, console, core, releases, disc symbol file (read here and by CMake)
   game_addrs.txt    the game addresses (tools/game_addrs.py writes game_addrs.inc next to it)
   sdk_names.txt     SDK function names recorded from Dolphin's signature database
   hooks.json        recompiler probes and instruction patches (tools/recomp.py)
@@ -15,13 +16,8 @@ import json
 import os
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GAMES_DIR = os.path.join(ROOT, 'games')
-
-
-def all_games():
-    """Every game folder under games/ that has a game.json, sorted by name."""
-    return sorted(d for d in os.listdir(GAMES_DIR) if os.path.exists(os.path.join(GAMES_DIR, d, 'game.json')))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from recipes import ROOT, all_games, recipe_dir   # noqa: E402  (recipe discovery, no side effects)
 
 
 # There is no default game: the scripts that work on one game need RECOMP_GAME.
@@ -31,12 +27,11 @@ if __name__ == '__main__' and len(sys.argv) > 1 and sys.argv[1] in ('-h', '--hel
     sys.exit(0)
 GAME = os.environ.get('RECOMP_GAME', '')
 if not GAME:
-    sys.exit('set RECOMP_GAME to the game to work on (a folder under games/): ' + ', '.join(all_games()))
-GAME_DIR = os.path.join(GAMES_DIR, GAME)
-
-_json_path = os.path.join(GAME_DIR, 'game.json')
-if not os.path.exists(_json_path):
-    sys.exit(f'RECOMP_GAME={GAME}: {os.path.relpath(_json_path, ROOT)} does not exist (games: {", ".join(all_games())})')
+    sys.exit('set RECOMP_GAME to the game to work on (a recipe folder name): ' + ', '.join(all_games()))
+GAME_DIR = recipe_dir(GAME)
+if GAME_DIR is None:
+    sys.exit(f'RECOMP_GAME={GAME}: no recipes/<console>/{GAME}/recipe.json (games: {", ".join(all_games())})')
+_json_path = os.path.join(GAME_DIR, 'recipe.json')
 with open(_json_path, encoding='utf-8') as fp:
     CONFIG = json.load(fp)
 
@@ -62,7 +57,7 @@ def load_hooks():
 
 
 if __name__ == '__main__':
-    print(f'game: {GAME} ({CONFIG["title"]})')
+    print(f'game: {GAME} ({CONFIG["title"]}, {CONFIG.get("console", "?")}, {CONFIG.get("core", "?")})')
     print(f'folder: {os.path.relpath(GAME_DIR, ROOT)}')
     for r in CONFIG['releases']:
         print(f'  {r["game_id"]}  {r["name"]}')

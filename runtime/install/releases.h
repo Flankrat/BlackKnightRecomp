@@ -7,7 +7,7 @@
 
 struct GameInfo;
 
-// The releases of every game in this exe (games/<game>/releases.inc, collected by CMake into
+// The releases of every game in this exe (recipes/<console>/<game>/releases.inc, collected by CMake into
 // game_registry.cpp). One exe plays all of them: the installed disc's game ID picks the
 // release, its game and its recompiled code (runtime/region.cpp).
 

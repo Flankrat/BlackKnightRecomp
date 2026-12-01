@@ -6,7 +6,7 @@ Every guest function becomes void fn_XXXXXXXX(PPCContext& ctx, uint8_t* base) in
 ppc in generated/. The releases (USA RENE8P, Europe RENP8P, Japan RENJ8P) share one body per
 function they have in common (see Generator); each release has its dispatch table in
 generated/<ns>/ppc_func_mapping.cpp. If the runtime overrides a function with
-PPC_OVERRIDE(NAME) (NAME from games/<game>/game_addrs.inc; the list is in out/<id>/overrides.txt),
+PPC_OVERRIDE(NAME) (NAME from recipes/<console>/<game>/game_addrs.inc; the list is in out/<id>/overrides.txt),
 the body is emitted as fn_XXXXXXXX_impl, which the runtime calls as PPC_ORIGINAL(NAME), and
 fn_XXXXXXXX forwards to the runtime's ovr_NAME.
 """
@@ -769,7 +769,7 @@ class FuncGen:
         return False
 
 
-# Read-only test probes and instruction patches of the selected game (games/<game>/hooks.json):
+# Read-only test probes and instruction patches of the selected game (recipes/<console>/<game>/hooks.json):
 # probes record a register, usually an object's address, into g_tasProbe[slot] before the
 # instruction runs, for TAS-script telemetry (docs/tas.md), and change no guest state;
 # patches replace an instruction with C++ (runtime-configurable tweaks).

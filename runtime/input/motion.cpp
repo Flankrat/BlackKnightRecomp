@@ -75,7 +75,7 @@ void Motion_Step(int chan, float dt)
     const GamepadState& p = s.pad;
 
     // Sword gestures as acceleration pulses, for games with the "sword" motion profile
-    // (games/<game>/game.json, Black Knight); other games get only tilt and the pointer
+    // (recipes/<console>/<game>/recipe.json, Black Knight); other games get only tilt and the pointer
     const GameInfo* game = Game_Current();
     if (game && strcmp(game->motionProfile, "sword") == 0)
     {

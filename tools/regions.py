@@ -1,6 +1,6 @@
 """The game's releases the recompiler supports, and where their build inputs are.
 
-The releases and file names come from the selected game's games/<game>/game.json
+The releases and file names come from the selected game's recipes/<console>/<game>/recipe.json
 (tools/game_config.py, RECOMP_GAME). Build inputs of a release (game ID G):
   game/G/sys/main.dol, game/G/<symbol_file>, game/G/<home_menu_rso>
       (Black Knight: files/BLACKKNIGHT.sel, files/hbm_part.rso; both optional)
@@ -38,12 +38,12 @@ class Region:
         return os.path.join(self.data_dir(), 'sys', 'main.dol')
 
     def sel(self):
-        """The disc's symbol table (game.json symbol_file), or None if the game has none."""
+        """The disc's symbol table (recipe.json symbol_file), or None if the game has none."""
         rel = CONFIG.get('symbol_file')
         return os.path.join(self.data_dir(), *rel.split('/')) if rel else None
 
     def rso(self):
-        """The HOME menu module (game.json home_menu_rso), or None if the game has none."""
+        """The HOME menu module (recipe.json home_menu_rso), or None if the game has none."""
         rel = CONFIG.get('home_menu_rso')
         return os.path.join(self.data_dir(), *rel.split('/')) if rel else None
 
@@ -54,7 +54,7 @@ class Region:
         return self.game_id
 
 
-# The first release in game.json is the reference release (runtime addresses are written down for it)
+# The first release in recipe.json is the reference release (runtime addresses are written down for it)
 REGIONS = [Region(r['game_id'], r['name'], r['ns']) for r in CONFIG['releases']]
 REFERENCE = REGIONS[0]
 

@@ -1,5 +1,5 @@
 #pragma once
-// The games this exe can play. Every folder under games/ with a game.json is built in
+// The games this exe can play. Every recipe (recipes/<console>/<game>/recipe.json) is built in
 // (CMake generates the table, game_registry.cpp); the installed disc's game ID picks the
 // release and with it the game (Region_Select). Nothing is selected before that.
 #include <cstddef>
@@ -9,7 +9,7 @@
 
 struct GameInfo
 {
-    const char* id;              // folder under games/, e.g. "blackknight"
+    const char* id;              // recipe folder, e.g. "blackknight"
     const char* title;           // "Sonic and the Black Knight"
     const char* releaseNames;    // "USA, Europe or Japan"
     uint32_t gameBananaId;       // GameBanana game page of its mods (0: none)

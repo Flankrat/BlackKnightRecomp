@@ -1,17 +1,20 @@
 # Per-game files and adding another game
 
-Everything that belongs to one game lives in `games/<game>/`. The engine (recompiler, runtime,
+Everything that belongs to one game lives in its recipe folder, `recipes/<console>/<game>/`
+(`tools/recipes.py` lists them). `<game>` is the game's short name, used for `RECOMP_GAME`,
+`RECOMP_GAMES`, `generated/<game>/` and the C++ namespaces, so it must be unique across
+consoles; one recipe covers every release (region) of its game. The engine (recompiler, runtime,
 launcher) is shared; the CMake cache variable `RECOMP_GAMES` decides what a build contains:
 
 - **One game** (`-DRECOMP_GAMES=zerogravity`): that game's **standalone program**, the way it
   ships to players. The exe, log, data folder and launcher are named after the game
-  (`app_name` / `app_title` in its game.json, e.g. `BlackKnightRecomp`), and the launcher has
+  (`app_name` / `app_title` in its recipe.json, e.g. `BlackKnightRecomp`), and the launcher has
   no game list and no "Install another game".
-- **Empty (all games)**: every folder under `games/` with a `game.json` goes into one exe,
+- **Empty (all games)**: every recipe (`recipes/<console>/<game>/recipe.json`) goes into one exe,
   **RecompArch**, and the installed disc's game ID picks the game at run time. Useful for
   testing the engine against several games. With more than one game installed the launcher
   shows a **Game** list and "Install another game...", and remembers the last game played
-  (`data =` in config.ini). (With only one game folder under `games/`, "all" is that one game
+  (`data =` in config.ini). (With only one recipe, "all" is that one game
   and builds its standalone program.)
 - `RECOMP_APP_NAME` / `RECOMP_APP_TITLE` override the program name either way.
 
@@ -23,15 +26,17 @@ There is no default single game. Details:
   has installed data) writes each game's code to `generated/<game>/`, in its own C++
   namespace `ppc_<game>`. CMake joins the games the build contains: it includes their
   `generated/<game>/sources.cmake` and writes `games.cpp` (their release tables) and
-  `game_addr_names.inc` (the union of their address names) into the build folder. The other
+  `game_addr_names.inc` (the union of every recipe's address names) into the build folder. The other
   `tools/` scripts work on one game and need `RECOMP_GAME=<game>`.
-- **Addresses**: the runtime's `GA` enum is the union of the built-in games' names. On
+- **Addresses**: the runtime's `GA` enum is the union of every recipe's names (also games
+  not built in, so shared runtime code that names one game's functions compiles in every
+  standalone build). On
   selection, `runtime/region.cpp` lines up the game's own list (carried in its generated
   code) with it; a name the game doesn't have stays 0.
 
 | File | What it holds | Used by |
 |---|---|---|
-| `game.json` | Title, standalone program name and title (`app_name`, `app_title`), release names ("USA, Europe or Japan"), GameBanana id, motion profile (`sword` or empty), disc symbol file, HOME menu module, releases (game ID, name, generated-code namespace) | CMake (the game table, `game_registry.cpp`), `tools/game_config.py`, `tools/regions.py` |
+| `recipe.json` | Title, console (`gc` or `wii`; the recipe lives in `recipes/<console>/`), core (`core_gc_wii`; recipes for cores this checkout doesn't have are skipped by CMake), standalone program name and title (`app_name`, `app_title`), release names ("USA, Europe or Japan"), GameBanana id, motion profile (`sword` or empty), disc symbol file, HOME menu module, releases (game ID, name, generated-code namespace) | CMake (the game table, `game_registry.cpp`), `tools/game_config.py`, `tools/regions.py` |
 | `game_addrs.txt` | Game addresses by name, written down for the reference (first) release | `tools/game_addrs.py` |
 | `game_addrs.inc` | Generated: every address in every release | runtime (`game_addrs.h`, `region.cpp`, `tas.cpp`), recompiler |
 | `sdk_names.txt` | SDK function names matched against Dolphin's signature database | `tools/build_generated.py` -> `tools/sigdb.py` |
@@ -42,7 +47,7 @@ There is no default single game. Details:
 
 ## Adding a game (outline)
 
-1. Copy `games/blackknight/` to `games/<game>/` and edit `game.json`: names, releases, and
+1. Copy `recipes/wii/blackknight/` to `recipes/<console>/<game>/` and edit `recipe.json`: names, releases, and
    `symbol_file` (set it to `null` if the disc has no symbol table; analysis then names
    functions only through the signature match).
 2. Install the disc (`out/recomparch_install <image>` puts it in `game/<game ID>/`) and run

@@ -24,7 +24,7 @@ extern "C" uint32_t g_callCounts[0x200000] = {};
 namespace
 {
 // ------------------------------------------------------------------ guest values
-// Address expressions: hex constants, game address names (games/<game>/game_addrs.txt, the
+// Address expressions: hex constants, game address names (recipes/<console>/<game>/game_addrs.txt, the
 // installed release's value), probes (p0..p15), "+"/"-" offsets and [expr] for reading a
 // pointer, e.g. "[p2+0x10]+0x44" or "[PlayerPtr]+380".
 bool ValidGuest(uint32_t a, uint32_t size)
