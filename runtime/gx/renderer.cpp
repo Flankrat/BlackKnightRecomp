@@ -255,6 +255,11 @@ struct TexEntry
     uint32_t ramSize = 0;
     uint64_t dataHash = 0;        // CI textures: hash of the index data alone
     uint32_t dataHashFrame = ~0u;
+    // EFB copies read as a bigger texture than the copy (see PaddedCopy)
+    uint32_t copySeq = 0;                 // which EFB copy wrote this entry last
+    ID3D11Texture2D* padTex = nullptr;    // the copy in the top-left corner of the bigger size
+    ID3D11ShaderResourceView* padSrv = nullptr;
+    uint32_t padW = 0, padH = 0, padSeq = 0;
 };
 static std::unordered_map<uint64_t, TexEntry> s_texCache;   // key: addr | fmt | w | h
 static std::unordered_map<uint32_t, TexEntry> s_efbCopies;   // key: dest address
@@ -267,6 +272,11 @@ static void ReleaseTex(TexEntry& e)
     if (e.tex) e.tex->Release();
     e.srv = nullptr;
     e.tex = nullptr;
+    if (e.padSrv) e.padSrv->Release();
+    if (e.padTex) e.padTex->Release();
+    e.padSrv = nullptr;
+    e.padTex = nullptr;
+    e.padW = e.padH = 0;
 }
 
 static void CreateTexture(TexEntry& e, uint32_t w, uint32_t h, uint32_t levels, const uint32_t* const* data, bool renderTarget)
@@ -296,6 +306,49 @@ static void CreateTexture(TexEntry& e, uint32_t w, uint32_t h, uint32_t levels, 
     g_device->CreateShaderResourceView(e.tex, nullptr, &e.srv);
     e.w = w;
     e.h = h;
+}
+
+static uint32_t s_copySeq = 0;   // counts EFB copies to textures
+
+// An EFB copy read back as a texture of another size. Games copy the screen into a
+// power-of-two texture (Zero Gravity: a 640x480 copy read as 1024x512, for its blur and
+// heat-haze passes): the copy's row stride is set to the bigger width, so the copy fills
+// the texture's top-left corner and the texture coordinates only reach 640/1024 across.
+// Handing out the bare copy stretched it over the whole texture (a 1.6x bigger ghost
+// image), so this keeps the copy in the top-left corner of a texture of the size read,
+// refreshed whenever the copy is redone.
+static ID3D11ShaderResourceView* PaddedCopy(TexEntry& e, uint32_t w, uint32_t h)
+{
+    uint32_t pw = w * s_scale, ph = h * s_scale;
+    if (!e.padTex || e.padW != pw || e.padH != ph)
+    {
+        if (e.padSrv) e.padSrv->Release();
+        if (e.padTex) e.padTex->Release();
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = pw; td.Height = ph; td.MipLevels = 1; td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        g_device->CreateTexture2D(&td, nullptr, &e.padTex);
+        g_device->CreateShaderResourceView(e.padTex, nullptr, &e.padSrv);
+        // the part outside the copy is whatever was in RAM; black is the usual case
+        ID3D11RenderTargetView* rtv = nullptr;
+        g_device->CreateRenderTargetView(e.padTex, nullptr, &rtv);
+        const float zero[4] = { 0, 0, 0, 0 };
+        g_ctx->ClearRenderTargetView(rtv, zero);
+        rtv->Release();
+        e.padW = pw;
+        e.padH = ph;
+        e.padSeq = 0;
+    }
+    if (e.padSeq != e.copySeq)
+    {
+        // copy the (scaled) EFB copy into the top-left corner, cut to the size read
+        D3D11_BOX box{ 0, 0, 0, std::min(e.w, pw), std::min(e.h, ph), 1 };
+        g_ctx->CopySubresourceRegion(e.padTex, 0, 0, 0, 0, e.tex, 0, &box);
+        e.padSeq = e.copySeq;
+    }
+    return e.padSrv;
 }
 
 // ------------------------------------------------------------------ init
@@ -1118,7 +1171,10 @@ static ID3D11ShaderResourceView* GetTexture(int map, uint32_t* outW, uint32_t* o
         {
             e.lastFrame = s_frame;
             e.hashedFrame = s_frame;
-            return e.srv;
+            // read as the size it was copied at, or as part of a bigger texture
+            if (w * s_scale == e.w && h * s_scale == e.h)
+                return e.srv;
+            return PaddedCopy(e, w, h);
         }
         ReleaseTex(e);
         s_efbCopies.erase(ec);
@@ -1989,6 +2045,7 @@ static void DoEFBCopy()
         e.ramHash = Hash64(PhysPtr(destAddr), e.ramSize);
         e.hashedFrame = s_frame;
         e.efbCopy = true;
+        e.copySeq = ++s_copySeq;   // a texture-size view of it (PaddedCopy) needs refreshing
         e.lastFrame = s_frame;
         if (Capturing())
         {

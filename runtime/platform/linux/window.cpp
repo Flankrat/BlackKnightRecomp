@@ -162,6 +162,12 @@ static void HandleEvent(const SDL_Event& e)
         }
         else if (e.key.key == SDLK_F1)
             Overlay_Toggle();
+        else if (e.key.key == SDLK_F9 && (e.key.mod & SDL_KMOD_CTRL))
+        {
+            // Ctrl+F9: log every draw and EFB copy of the next frame (capture.txt + BMPs)
+            extern uint32_t g_framesPresented, g_captureFrame;
+            g_captureFrame = g_framesPresented + 2;
+        }
         break;
     }
 }

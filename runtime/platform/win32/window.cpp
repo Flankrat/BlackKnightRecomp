@@ -91,6 +91,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         else if (wp == VK_F1)
             Overlay_Toggle();
+        else if (wp == VK_F9 && (GetKeyState(VK_CONTROL) & 0x8000))
+        {
+            // Ctrl+F9: log every draw and EFB copy of the next frame (capture.txt + BMPs)
+            extern uint32_t g_framesPresented, g_captureFrame;
+            g_captureFrame = g_framesPresented + 2;
+        }
         break;
     case WM_SYSKEYDOWN:
         if (wp == VK_RETURN) { SendMessageW(hwnd, WM_KEYDOWN, VK_RETURN, lp); return 0; }
