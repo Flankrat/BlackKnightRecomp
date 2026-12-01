@@ -11,7 +11,8 @@ Image2.cvm). A release's recipe entry names it and records where the game puts i
               "base": "808A4C00", "bss": "80C0D380",    where the game loads it / its .bss
               "code_hash": "bfa520b79f719296" }         FNV-1a 64 of the linked code
 
-A .rel module is linked against main.dol by module number (tools/rel_link.py). An .rso
+"compression": "lz10" says the file is stored compressed (Nintendo LZ77, tools/lz.py; Super
+Paper Mario's files/rel/rel.bin). A .rel module is linked against main.dol by module number (tools/rel_link.py). An .rso
 module (Black Knight's HOME menu, files/hbm_part.rso) is linked by symbol name against the
 disc's symbol table (recipe symbol_file, the static .sel module) and also needs "stubs":
 where the game puts its jump stubs to main.dol (tools/rso_link.py).
@@ -40,6 +41,7 @@ from rso import Image, fnv1a64                                    # noqa: E402
 import rel_link                                                   # noqa: E402
 import rso_link                                                   # noqa: E402
 import cvm                                                        # noqa: E402
+import lz                                                         # noqa: E402
 
 
 def write_module(region, begin, img, data, extra):
@@ -70,16 +72,32 @@ def write_module(region, begin, img, data, extra):
 
 
 def read_module(region, spec):
-    """The module file's bytes: a path in the install, or "archive.cvm:name"."""
+    """The module file's bytes: a path in the install, or "archive.cvm:name"; unpacked if
+    the entry says it is compressed."""
     path, _, inner = spec['file'].partition(':')
     full = os.path.join(region.data_dir(), *path.split('/'))
-    return cvm.read(full, inner) if inner else open(full, 'rb').read()
+    data = cvm.read(full, inner) if inner else open(full, 'rb').read()
+    return lz.decompress(data) if spec.get('compression') == 'lz10' else data
 
 
-def find_module_file(region, base, bss, code_hash, stubs=None):
-    """The install's file that, linked at base/bss (and stubs, for .rso), gives code_hash:
-    its "file" value for the recipe, or None. Looks at every .rel/.rso file and every
-    .rel/.rso inside a .cvm archive."""
+def _rel_header_matches(head, mod_id, code_size):
+    """Whether the first bytes of a (unpacked) file are a .rel header of module `mod_id`
+    whose executable sections add up to code_size: a cheap check before linking it."""
+    if len(head) < 0x40:
+        return False
+    mid, _, _, nsec, secoff = struct.unpack_from('>5I', head, 0)
+    if mid != mod_id or not 0 < nsec < 64 or secoff + 8 * nsec > len(head):
+        return False
+    code = [struct.unpack_from('>II', head, secoff + 8 * i) for i in range(nsec)]
+    return sum(size for off, size in code if off & 1) == code_size
+
+
+def find_module_file(region, base, bss, code_hash, stubs=None, mod_id=None, code_size=None):
+    """The install's file that, linked at base/bss (and stubs, for .rso), gives code_hash
+    (mod_id/code_size, when given, skip .rel files whose header can't be it):
+    (its "file" value for the recipe, "lz10" if it is stored compressed or None), or
+    (None, None). Looks at every .rel/.rso/.bin file (unpacked first when it is LZ10
+    compressed) and every .rel/.rso inside a .cvm archive."""
     root = region.data_dir()
     for folder, _, names in os.walk(root):
         for name in names:
@@ -87,7 +105,7 @@ def find_module_file(region, base, bss, code_hash, stubs=None):
             rel_path = os.path.relpath(path, root).replace(os.sep, '/')
             low = name.lower()
             candidates = []
-            if low.endswith(('.rel', '.rso')):
+            if low.endswith(('.rel', '.rso', '.bin')):
                 candidates.append((rel_path, lambda p=path: open(p, 'rb').read()))
             elif low.endswith('.cvm'):
                 try:
@@ -97,18 +115,28 @@ def find_module_file(region, base, bss, code_hash, stubs=None):
                 candidates += [(f'{rel_path}:{n}', lambda p=path, n=n: cvm.read(p, n)) for n in inner]
             for spec_file, load in candidates:
                 try:
+                    data = load()
+                    packed = lz.is_lz10(data)   # stored compressed (Nintendo LZ77)
+                    # a .rel: look at its header first (unpacking only that much)
+                    if mod_id is not None and not spec_file.lower().endswith('.rso'):
+                        head = lz.decompress(data, 0x400) if packed else data[:0x400]
+                        if not _rel_header_matches(head, mod_id, code_size):
+                            continue
+                    compression = None
+                    if packed:
+                        data, compression = lz.decompress(data), 'lz10'
                     if spec_file.lower().endswith('.rso'):
                         if stubs is None or not region.sel():
                             continue
                         exports = rso_link.sel_exports(open(region.sel(), 'rb').read(), open(region.base_dol(), 'rb').read())
-                        linked = rso_link.link(load(), base, bss, exports, stubs)
+                        linked = rso_link.link(data, base, bss, exports, stubs)
                     else:
-                        linked = rel_link.link(load(), base, bss)
+                        linked = rel_link.link(data, base, bss)
                     if f'{fnv1a64(linked.code_range()[2]):016x}' == code_hash:
-                        return spec_file
-                except (ValueError, struct.error, IndexError, KeyError):
+                        return spec_file, compression
+                except (ValueError, struct.error, IndexError, KeyError, OverflowError):
                     continue   # not this one (another format or layout)
-    return None
+    return None, None
 
 
 def save_entry(region, entry):

@@ -154,6 +154,40 @@ void Motion_Step(int chan, float dt)
 
 int Motion_GravityUnit(uint32_t) { return G; }
 
+// Games played with the Wii Remote held sideways and no Nunchuk (motion profile "sideways",
+// Super Paper Mario): the D-pad then points the other way round (the remote's "up" is the
+// screen's left) and there is no stick.
+bool Motion_Sideways()
+{
+    const GameInfo* game = Game_Current();
+    return game && strcmp(game->motionProfile, "sideways") == 0;
+}
+
+// Buttons of a sideways remote: the left stick and the D-pad give the direction on screen,
+// turned into the remote's own D-pad (held sideways, D-pad on the left: screen up = remote
+// right, screen right = remote down); the bindings' logical A/X/Y/B become 2/1/A/B (the usual
+// layout of sideways games: 2 jumps, 1 acts), Start/Back +/-, the stick clicks 1/2.
+static uint16_t SidewaysButtons(const GamepadState& p)
+{
+    bool up = (p.buttons & PAD_DPAD_UP) || p.ly > 0.5f, down = (p.buttons & PAD_DPAD_DOWN) || p.ly < -0.5f;
+    bool left = (p.buttons & PAD_DPAD_LEFT) || p.lx < -0.5f, right = (p.buttons & PAD_DPAD_RIGHT) || p.lx > 0.5f;
+    uint16_t b = 0;
+    if (up) b |= WPB_RIGHT;
+    if (down) b |= WPB_LEFT;
+    if (left) b |= WPB_UP;
+    if (right) b |= WPB_DOWN;
+    if (p.buttons & PAD_A) b |= WPB_TWO;
+    if (p.buttons & PAD_X) b |= WPB_ONE;
+    if (p.buttons & PAD_Y) b |= WPB_A;
+    if (p.buttons & PAD_B) b |= WPB_B;
+    if (p.buttons & PAD_START) b |= WPB_PLUS;
+    if (p.buttons & PAD_BACK) b |= WPB_MINUS;
+    if (p.buttons & PAD_HOME) b |= WPB_HOME;
+    if (p.buttons & PAD_LTHUMB) b |= WPB_ONE;
+    if (p.buttons & PAD_RTHUMB) b |= WPB_TWO;
+    return b;
+}
+
 void Motion_FillStatus(int chan, uint32_t st, bool connected)
 {
     State& s = s_state[chan & 3];
@@ -179,6 +213,8 @@ void Motion_FillStatus(int chan, uint32_t st, bool connected)
     if (p.buttons & PAD_DPAD_DOWN) b |= WPB_DOWN;
     if (p.buttons & PAD_DPAD_LEFT) b |= WPB_LEFT;
     if (p.buttons & PAD_DPAD_RIGHT) b |= WPB_RIGHT;
+    bool sideways = Motion_Sideways();
+    if (sideways) b = SidewaysButtons(p);
     Write16(st + 0x00, b);
 
     // gravity as seen by the tilted Remote (as Dolphin computes it): forward tilt moves
@@ -214,8 +250,9 @@ void Motion_FillStatus(int chan, uint32_t st, bool connected)
             Write8(o + 6, (uint8_t)i);
         }
     }
-    Write8(st + 0x28, 1);   // WPAD_DEV_FREESTYLE
+    Write8(st + 0x28, sideways ? 0 : 1);   // WPAD_DEV_CORE (remote alone) / WPAD_DEV_FREESTYLE (+ Nunchuk)
     Write8(st + 0x29, 0);
+    if (sideways) return;   // no Nunchuk
 
     // Nunchuk
     float nk = PulseShape(s.nunchuk);

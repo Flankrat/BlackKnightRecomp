@@ -1,0 +1,20 @@
+{
+    "_comment": "Super Paper Mario (Wii). USA only for now (R8PE01, Dec 1 2026): no symbol table; most code is in main.dol, the rest in files/rel/relF.bin, an LZ77-compressed .rel the game links at boot (the release's \"module\"; found by the program's own dump, tools/rel_dump.py). Played with the Wii Remote held sideways. See docs/adding-a-game.md.",
+    "title": "Super Paper Mario",
+    "console": "wii",
+    "core": "core_gc_wii",
+    "app_name": "SuperPaperMarioRecomp",
+    "app_title": "Super Paper Mario - Recompiled",
+    "release_names": "USA",
+    "gamebanana_id": 0,
+    "motion_profile": "sideways",
+    "input_actions": [ "Jump (Wii 2)", "Wii 1", "Wii B", "Wii A", "", "", "Pause menu (Wii +)", "Wii -",
+                       "Wii 1 (second button)", "Wii 2 (second button)", "", "" ],
+    "symbol_file": null,
+    "home_menu_rso": null,
+    "releases": [
+        { "game_id": "R8PE01", "name": "USA", "ns": "r8pe01",
+          "module": { "file": "files/rel/relF.bin", "compression": "lz10", "base": "80C16840", "bss": "80F32640",
+                      "code_hash": "0b1a1cbadfec463b" } }
+    ]
+}

@@ -6,6 +6,7 @@
 #include "../gx/video.h"
 #include "../input/gamepad.h"
 #include "../input/wiimote_real.h"
+#include "../input/motion.h"
 #include "mods_ui.h"
 #include "../version.h"
 #include "../platform/input.h"
@@ -183,9 +184,11 @@ const char* KeyActionLabel(int i)
     static const char* const kDpad[4] = { "D-pad up", "D-pad down", "D-pad left", "D-pad right" };
     static const char* const kGcStick[4] = { "Control stick up", "Control stick down", "Control stick left", "Control stick right" };
     static const char* const kNunchuk[4] = { "Nunchuk stick up", "Nunchuk stick down", "Nunchuk stick left", "Nunchuk stick right" };
+    static const char* const kMove[4] = { "Move up", "Move down", "Move left", "Move right" };
     if (i == 12) return gc ? "" : "Wii HOME button";
     if (i < 17) return kDpad[i - 13];
-    return gc ? kGcStick[i - 17] : kNunchuk[i - 17];
+    if (gc) return kGcStick[i - 17];
+    return Motion_Sideways() ? kMove[i - 17] : kNunchuk[i - 17];   // sideways: the D-pad moves
 }
 
 void InputTab(SettingsHost host)

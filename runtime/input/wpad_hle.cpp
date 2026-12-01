@@ -95,13 +95,14 @@ void CallGuest(PPCContext& ctx, uint8_t* base, uint32_t func, uint32_t r3, uint3
     ctx = saved;
 }
 
-// What is plugged into a (connected) remote: the emulated one always has a Nunchuk, a
-// real one has what the player plugged in (only the Nunchuk is passed on so far).
+// What is plugged into a (connected) remote: the emulated one has a Nunchuk unless the game
+// is played with the remote alone held sideways; a real one has what the player plugged in
+// (only the Nunchuk is passed on so far).
 uint32_t DeviceType(int chan)
 {
     if (Gamepad_Type(chan) == PadType::RealWiiRemote)
         return WiimoteReal_Extension(chan) == RealExt::Nunchuk ? WPAD_DEV_FREESTYLE : WPAD_DEV_CORE;
-    return WPAD_DEV_FREESTYLE;
+    return Motion_Sideways() ? WPAD_DEV_CORE : WPAD_DEV_FREESTYLE;
 }
 }   // namespace
 

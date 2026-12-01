@@ -96,9 +96,12 @@ def main():
     bss_sec = mem[hdr - MEM1 + 0x33]
     bss = secs_all[bss_sec][0] if bss_sec < len(secs_all) else 0
     code_hash = f'{fnv1a64(img):016x}'
-    found = find_module_file(region, hdr, bss, code_hash)
+    found, compression = find_module_file(region, hdr, bss, code_hash, mod_id=mod_id, code_size=len(img))
     if found:
-        save_entry(region, {'file': found, 'base': f'{hdr:08X}', 'bss': f'{bss:08X}', 'code_hash': code_hash})
+        entry = {'file': found, 'base': f'{hdr:08X}', 'bss': f'{bss:08X}', 'code_hash': code_hash}
+        if compression:
+            entry['compression'] = compression
+        save_entry(region, entry)
     else:
         print('recipe.json, this release: "module": { "file": "<path in the install>", '
               f'"base": "{hdr:08X}", "bss": "{bss:08X}", "code_hash": "{code_hash}" }}  (no file in the install '
