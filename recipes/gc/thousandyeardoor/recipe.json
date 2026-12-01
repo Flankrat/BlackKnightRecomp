@@ -1,5 +1,5 @@
 {
-    "_comment": "Paper Mario: The Thousand-Year Door (GameCube). USA only for now (G8ME01, Dec 1 2026): the first GameCube game. No symbol table; main.dol plus one .rel per area in files/rel/ that the game links while it runs. See docs/adding-a-game.md.",
+    "_comment": "Paper Mario: The Thousand-Year Door (GameCube). USA only for now (G8ME01, Dec 1 2026): the first GameCube game. No symbol table. main.dol plus one .rel per area in files/rel/, which the game links while it runs, each in turn at 805BA9A0 with its .bss in a buffer of main.dol at 803C8460 (the log's \"linked module id 4 at 805ba9a0\" line for dmo.rel). The entries come from tools/modules.py --rel-entries; each module is recompiled on its own and the runtime uses the one whose code is in memory. See docs/adding-a-game.md.",
     "title": "Paper Mario: The Thousand-Year Door",
     "console": "gc",
     "core": "core_gc_wii",
@@ -11,6 +11,37 @@
     "symbol_file": null,
     "home_menu_rso": null,
     "releases": [
-        { "game_id": "G8ME01", "name": "USA", "ns": "g8me01" }
+        { "game_id": "G8ME01", "name": "USA", "ns": "g8me01",
+          "modules": [
+            { "name": "aaa", "file": "files/rel/aaa.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "11a87c7f8d7fb384" },
+            { "name": "aji", "file": "files/rel/aji.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "754570f201fa2538" },
+            { "name": "bom", "file": "files/rel/bom.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "ba264e39f9d73c13" },
+            { "name": "dmo", "file": "files/rel/dmo.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "716fdff7994419fd" },
+            { "name": "dou", "file": "files/rel/dou.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "9e7823be51239680" },
+            { "name": "eki", "file": "files/rel/eki.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "848dbbacc22ca11c" },
+            { "name": "end", "file": "files/rel/end.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "5ca376c44e511a3b" },
+            { "name": "gon", "file": "files/rel/gon.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "aec227a7bf988c48" },
+            { "name": "gor", "file": "files/rel/gor.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "669250384278929d" },
+            { "name": "gra", "file": "files/rel/gra.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "6cef00c2ea715c34" },
+            { "name": "hei", "file": "files/rel/hei.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "c6bcde6f07eaafb5" },
+            { "name": "hom", "file": "files/rel/hom.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "70c8524166187a4f" },
+            { "name": "jin", "file": "files/rel/jin.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "2d54f276ce4a1463" },
+            { "name": "jon", "file": "files/rel/jon.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "b97e91328503edb6" },
+            { "name": "kpa", "file": "files/rel/kpa.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "0b184bf29de08657" },
+            { "name": "las", "file": "files/rel/las.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "38aade5fca6f9d10" },
+            { "name": "moo", "file": "files/rel/moo.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "93f5ccd3f44db8ac" },
+            { "name": "mri", "file": "files/rel/mri.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "84a93905f95f6707" },
+            { "name": "muj", "file": "files/rel/muj.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "fb939bb74e77092f" },
+            { "name": "nok", "file": "files/rel/nok.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "80ad37ea8fe112dc" },
+            { "name": "pik", "file": "files/rel/pik.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "62c726d76f8eb6ae" },
+            { "name": "rsh", "file": "files/rel/rsh.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "27afb0bfae8edc99" },
+            { "name": "sys", "file": "files/rel/sys.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "98246deeb82ae55d" },
+            { "name": "tik", "file": "files/rel/tik.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "f5aa703dc527cef9" },
+            { "name": "tou", "file": "files/rel/tou.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "001d166b7686166a" },
+            { "name": "tou2", "file": "files/rel/tou2.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "82316337150a4876" },
+            { "name": "usu", "file": "files/rel/usu.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "08ee7c4a5dcf2e2f" },
+            { "name": "win", "file": "files/rel/win.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "332bf8359d64cd0f" },
+            { "name": "yuu", "file": "files/rel/yuu.rel", "base": "805BA9A0", "bss": "803C8460", "code_hash": "02ec27386aaf18ee" }
+          ] }
     ]
 }

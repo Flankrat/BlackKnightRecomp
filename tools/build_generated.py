@@ -15,7 +15,8 @@ tools/game_config.py; tools/regions.py) (game/<id>/ or
 game/extracted/DATA, out/<id>/mem2_dump.bin). For each one: staging (tools/stage.py: a copy of the installed
 main.dol with the enabled Gecko codes baked in, out/<id>/staging/main.dol; the install is
 never changed; --gecko <game ID>=<file> adds a code file), function analysis (cached in
-out/<id>/functions.json, redone when the staged main.dol changes), the HOME menu module (tools/rso.py, when there is a MEM2 dump), a linked .rel module (tools/rel_dump.py, when there is a MEM1 dump),
+out/<id>/functions.json, redone when the staged main.dol changes), the HOME menu module (tools/rso.py, when there is a MEM2 dump), a linked .rel module (tools/rel_dump.py, when there is a MEM1 dump), the recipe's
+modules that take turns at one place (tools/modules.py, those not linked yet),
 the override scan of runtime/ (PPC_OVERRIDE), then code generation of all of them in one
 run into generated/ (tools/recomp.py: the functions the releases share are generated once;
 files are only rewritten when their content changes). With every release here it also
@@ -105,6 +106,15 @@ def all_addr_names():
     return names
 
 
+def modules_up_to_date(r, m):
+    """One of the release's "modules" is in out/<id>/modules/<name>/ with the recipe's hash."""
+    path = r.out('modules', m['name'], 'info.json')
+    if not os.path.exists(path):
+        return False
+    cur = json.load(open(path))
+    return cur.get('source') == 'recipe' and f'{cur.get("hash", 0):016x}' == m['code_hash'].lower()
+
+
 def main():
     present = [r for r in REGIONS if r.data_dir()]
     missing = [r for r in REGIONS if r not in present]
@@ -140,6 +150,10 @@ def main():
         # (MEM2, tools/rso.py) or a .rel module (MEM1, tools/rel_dump.py)
         info = r.out('rso_info.json')
         spec = r.module()
+        # several modules that take turns at one place (recipe "modules"): tools/modules.py
+        # links and analyses the ones that aren't in out/<id>/modules/ yet with their hash
+        if r.modules() and not all(modules_up_to_date(r, m) for m in r.modules()):
+            run(os.path.join(TOOLS, 'modules.py'), r.game_id)
         if spec:
             cur = json.load(open(info)) if os.path.exists(info) else {}
             if cur.get('source') != 'recipe' or f'{cur.get("hash", 0):016x}' != spec['code_hash'].lower():

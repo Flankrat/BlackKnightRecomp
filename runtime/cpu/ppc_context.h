@@ -83,6 +83,19 @@ struct PPCRegionCode
     uint32_t deltaCount;             // entries in deltas (<= PPC_MAX_DELTAS)
     uint32_t rsoTextBegin, rsoTextEnd;   // HOME menu module recompiled at its link address
     uint64_t rsoTextHash;                // (tools/rso.py), all 0 if not recompiled
+    // A game that links one of many modules at the same place (Thousand-Year Door: one
+    // .rel per area) has them here, each recompiled at its link address with its own
+    // functions; the runtime uses the one whose code is in memory (runtime/cpu/cpu.cpp).
+    const struct PPCModuleCode* modules;   // nullptr if none (code generated before these existed)
+    uint32_t moduleCount;
+};
+
+struct PPCModuleCode
+{
+    const char* name;                // e.g. "gor" (rel/gor.rel)
+    uint32_t textBegin, textEnd;     // its code once linked
+    uint64_t textHash;               // FNV-1a 64 of that code
+    const PPCFuncMapping* funcs;     // its functions, ends with { 0, nullptr }
 };
 
 #define PPC_EXTERN_FUNC(x) extern "C" void x(PPCContext& __restrict ctx, uint8_t* __restrict base)

@@ -7,7 +7,8 @@ The releases and file names come from the selected game's recipes/<console>/<gam
       an extracted disc (recomparch_install or DolphinTool "extract -g" output); game/extracted/DATA
       is used instead when it holds that release
   the release's "module" in recipe.json: a code module the game links at run time, linked
-      and recompiled at build time from the install (tools/modules.py)
+      and recompiled at build time from the install (tools/modules.py); or "modules": several
+      that take turns at the same place (one .rel per area), each recompiled on its own
   out/G/mem2_dump.bin, out/G/mem1_dump.bin (or out/module_dump/G/, where the program saves
       them by itself the first time it runs such code without a recompiled module)
       memory after the game linked a module that the recipe doesn't list yet (tools/rso.py,
@@ -25,11 +26,12 @@ from game_config import CONFIG, ROOT
 
 
 class Region:
-    def __init__(self, game_id, name, ns, module=None):
+    def __init__(self, game_id, name, ns, module=None, modules=None):
         self.game_id = game_id   # disc game ID, e.g. RENE8P
         self.name = name         # USA, Europe, Japan
         self.ns = ns             # name in the generated code, generated/ subdirectory
         self._module = module    # recipe "module" entry (tools/modules.py), or None
+        self._modules = modules or []   # recipe "modules" entries (each with a "name")
         self.title_id = 0x00010000_00000000 | int.from_bytes(game_id[:4].encode(), 'big')
 
     def data_dir(self):
@@ -75,6 +77,12 @@ class Region:
                 return json.load(fp)
         return None
 
+    def modules(self):
+        """The modules this release links one at a time at the same place (recipe "modules":
+        entries like "module"'s, each with a "name"), recompiled each on its own
+        (tools/modules.py writes them to out/<id>/modules/<name>/); [] if none."""
+        return self._modules
+
     def dump(self, name):
         """A memory dump (mem1_dump.bin / mem2_dump.bin) of this release: out/<id>/ (taken by
         hand), or out/module_dump/<id>/ (saved by the program itself when it ran code it
@@ -92,7 +100,7 @@ class Region:
 
 
 # The first release in recipe.json is the reference release (runtime addresses are written down for it)
-REGIONS = [Region(r['game_id'], r['name'], r['ns'], r.get('module')) for r in CONFIG['releases']]
+REGIONS = [Region(r['game_id'], r['name'], r['ns'], r.get('module'), r.get('modules')) for r in CONFIG['releases']]
 REFERENCE = REGIONS[0]
 
 

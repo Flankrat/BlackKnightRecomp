@@ -36,7 +36,7 @@ There is no default single game. Details:
 
 | File | What it holds | Used by |
 |---|---|---|
-| `recipe.json` | Title, console (`gc` or `wii`; the recipe lives in `recipes/<console>/`), core (`core_gc_wii`; recipes for cores this checkout doesn't have are skipped by CMake), standalone program name and title (`app_name`, `app_title`), release names ("USA, Europe or Japan"), GameBanana id, motion profile (`sword` or empty), disc symbol file, HOME menu module, releases (game ID, name, generated-code namespace, and a `module` the release links at run time: see "Code modules"), optional `input_actions` (the game's names for the 12 Wii Remote button bindings, shown in the settings), optional `gecko` (Gecko code files per game ID, see below) | CMake (the game table, `game_registry.cpp`), `tools/game_config.py`, `tools/regions.py` |
+| `recipe.json` | Title, console (`gc` or `wii`; the recipe lives in `recipes/<console>/`), core (`core_gc_wii`; recipes for cores this checkout doesn't have are skipped by CMake), standalone program name and title (`app_name`, `app_title`), release names ("USA, Europe or Japan"), GameBanana id, motion profile (`sword` or empty), disc symbol file, HOME menu module, releases (game ID, name, generated-code namespace, and a `module` the release links at run time, or several `modules` that take turns at one place: see "Code modules"), optional `input_actions` (the game's names for the 12 Wii Remote button bindings, shown in the settings), optional `gecko` (Gecko code files per game ID, see below) | CMake (the game table, `game_registry.cpp`), `tools/game_config.py`, `tools/regions.py` |
 | `game_addrs.txt` | Game addresses by name, written down for the reference (first) release | `tools/game_addrs.py` |
 | `game_addrs.inc` | Generated: every address in every release | runtime (`game_addrs.h`, `region.cpp`, `tas.cpp`), recompiler |
 | `sdk_names.txt` | SDK function names matched against Dolphin's signature database | `tools/build_generated.py` -> `tools/sigdb.py` |
@@ -137,6 +137,31 @@ which file in the install it is, inside `.cvm` archives too, by linking each can
 comparing the hash), saves it as `out/<game ID>/module.json` and uses it like a recipe
 entry from then on. That file holds addresses and a hash only, so it can be shared and
 pasted into the recipe for everyone.
+
+**Many modules taking turns at one place.** Thousand-Year Door links one `.rel` per area
+(29 in `files/rel/`), each in turn at the same address. The release lists them as
+`"modules"`: entries like `"module"`'s, each with a `"name"`. `tools/modules.py` links,
+checks and analyses each on its own into `out/<game ID>/modules/<name>/`, and each is
+recompiled with its own functions (`fn_<ns>_<name>_<address>`). The runtime knows which one
+is linked by the code in memory: after the game's module list changes, the first call into
+the modules' range hashes the candidates at that address and uses the one that matches
+(none matching: the interpreter). One memory dump, or the log's `linked module id ... at
+...` line (the program logs every module it sees linked), gives the load address and `.bss`
+of one module; when the game puts all of them there,
+`RECOMP_GAME=<game> python tools/modules.py --rel-entries <game ID> <base> <bss>` prints the
+entries for every `.rel` in `files/rel`. A module that turns out to be loaded elsewhere only
+runs in the interpreter (its hash doesn't match), so a wrong guess costs speed, not
+correctness.
+
+## GameCube games
+
+A GameCube disc is told apart by its header, and the runtime then looks like a GameCube to
+the game: the boot ROM's low-memory globals instead of IOS's, the DVD driven through the DI
+registers (`runtime/hw/di.cpp`), 16 MiB of ARAM behind the DSP, the GameCube version of the
+AX sound microcode (`runtime/audio/ax_gc.cpp`) and a memory card in slot A
+(`<nand folder>/memcard/<game ID>_A.raw`, formatted when new). A GameCube game reads its
+controllers through PAD (`PADRead` etc. in `game_addrs.txt`). Its main.dol starts at
+0x80003100. The disc is installed like a Wii disc (`recomparch_install`).
 
 ## Still Black Knight-specific (not yet per-game)
 

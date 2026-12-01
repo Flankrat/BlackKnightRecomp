@@ -48,6 +48,55 @@ static bool RsoVerified()
     return false;
 }
 
+// Modules that take turns at the same place (one .rel per area; PPCRegionCode::modules).
+// Which one is linked there is found from the code in memory: on the first call into the
+// modules' range after the game's module list changed (a module linked or unlinked), each
+// module covering the address is hashed against its recompiled image. The one that matches
+// is used until the list changes again; none matching means the interpreter runs it.
+struct SwapModule
+{
+    const PPCModuleCode* code;
+    std::vector<PPCFunc> table;   // by (address - textBegin) / 4
+    int state = 0;                // 0 unchecked, 1 in memory, -1 not in memory
+};
+static std::vector<SwapModule> s_mods;
+static uint32_t s_modsLo = 0, s_modsHi = 0;   // the range all of them cover
+static uint64_t s_modsListSig = 0;            // the module list when the states were worked out
+
+// The OS's list of linked modules (head at 0x800030C8): their headers and ids
+static uint64_t LinkedModulesSignature()
+{
+    uint64_t sig = 0x9E3779B97F4A7C15ull;
+    int guard = 0;
+    for (uint32_t m = Read32(0x800030C8); m >= 0x80000000 && m < 0x80000000 + MEM1_SIZE && guard < 64; m = Read32(m + 4), guard++)
+        sig = (sig ^ (((uint64_t)Read32(m) << 32) | m)) * 0x100000001B3ull;
+    return sig;
+}
+
+static PPCFunc SwapModuleLookup(uint32_t addr)
+{
+    uint64_t sig = LinkedModulesSignature();
+    if (sig != s_modsListSig)
+    {
+        s_modsListSig = sig;
+        for (auto& m : s_mods) m.state = 0;
+    }
+    for (auto& m : s_mods)
+    {
+        if (addr < m.code->textBegin || addr >= m.code->textEnd || m.state < 0) continue;
+        if (m.state == 0)
+        {
+            const uint8_t* p = g_base + m.code->textBegin;
+            uint64_t h = 0xCBF29CE484222325ull;
+            for (uint32_t i = 0; i < m.code->textEnd - m.code->textBegin; i++) h = (h ^ p[i]) * 0x100000001B3ull;
+            m.state = h == m.code->textHash ? 1 : -1;
+            if (m.state > 0) LOG_INFO("module {} is linked at {:08x}: using its recompiled code", m.code->name, m.code->textBegin);
+        }
+        if (m.state > 0) return m.table[(addr - m.code->textBegin) / 4];
+    }
+    return nullptr;
+}
+
 extern "C" volatile uint32_t g_ppcIrqPending = 0;
 extern "C" uint32_t g_cfgFrameRate = 30;
 // the release being played and its address offsets in the shared code (Region_Select)
@@ -73,6 +122,20 @@ void Cpu_Init()
         s_table[(m->guest - CODE_BEGIN) / 4] = m->host;
     }
     LOG_INFO("registered {} recompiled functions", n);
+    s_mods.clear();
+    for (uint32_t i = 0; code.modules && i < code.moduleCount; i++)
+    {
+        SwapModule sm;
+        sm.code = &code.modules[i];
+        sm.table.assign((sm.code->textEnd - sm.code->textBegin) / 4, nullptr);
+        for (const PPCFuncMapping* m = sm.code->funcs; m->host; m++)
+            sm.table[(m->guest - sm.code->textBegin) / 4] = m->host;
+        s_modsLo = i ? std::min(s_modsLo, sm.code->textBegin) : sm.code->textBegin;
+        s_modsHi = std::max(s_modsHi, sm.code->textEnd);
+        s_mods.push_back(std::move(sm));
+    }
+    if (!s_mods.empty())
+        LOG_INFO("{} recompiled modules the game links at run time ({:08x}-{:08x})", s_mods.size(), s_modsLo, s_modsHi);
     Timebase_Init();
 }
 
@@ -85,9 +148,34 @@ extern "C" PPCFunc ppc_lookup(uint32_t addr)
 {
     if (addr >= s_rsoBegin && addr < s_rsoEnd && !(addr & 3))
         return RsoVerified() ? s_rsoTable[(addr - s_rsoBegin) / 4] : nullptr;
+    if (addr >= s_modsLo && addr < s_modsHi && !(addr & 3))
+        return SwapModuleLookup(addr);
     if (addr < CODE_BEGIN || addr >= CODE_END || (addr & 3))
         return nullptr;
     return s_table[(addr - CODE_BEGIN) / 4];
+}
+
+// Logs every .rel module the game has linked (the OS's module list, head at 0x800030C8)
+// that wasn't logged before: its id, where its header and code sections are and its .bss
+// size. Where a game puts each module is what a recipe's module entry needs.
+static void LogLinkedModules()
+{
+    static std::unordered_map<uint64_t, bool> logged;   // (id, header address)
+    int guard = 0;
+    for (uint32_t m = Read32(0x800030C8); m >= 0x80000000 && m < 0x80000000 + MEM1_SIZE && guard < 64; m = Read32(m + 4), guard++)
+    {
+        uint32_t id = Read32(m);
+        if (logged[((uint64_t)id << 32) | m]) continue;
+        logged[((uint64_t)id << 32) | m] = true;
+        uint32_t n = Read32(m + 0x0C), info = Read32(m + 0x10);
+        std::string secs;
+        for (uint32_t i = 0; i < n && i < 32 && info >= 0x80000000; i++)
+        {
+            uint32_t off = Read32(info + 8 * i), size = Read32(info + 8 * i + 4);
+            if (size) secs += std::format(" {}:{:08x}+{:x}{}", i, off & ~1u, size, (off & 1) ? "x" : "");
+        }
+        LOG_INFO("linked module id {} at {:08x}, bss {:x}, sections{}", id, m, Read32(m + 0x20), secs);
+    }
 }
 
 // A release whose recipe has no "module" yet (e.g. a disc nobody has added) runs the code
@@ -174,10 +262,14 @@ extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
         }
         // linked module code (above main.dol in MEM1, or in MEM2) and no module recompiled
         // for this release: keep what the next build needs
-        if (s_rsoBegin == 0 && (addr >= 0x90000000 || (addr >= CODE_END && addr < 0x80000000 + MEM1_SIZE)))
+        if (s_rsoBegin == 0 && s_mods.empty() && (addr >= 0x90000000 || (addr >= CODE_END && addr < 0x80000000 + MEM1_SIZE)))
             SaveModuleDump(base, addr);
         static std::unordered_map<uint32_t, int> seen;
-        if (seen[addr]++ == 0) LOG_INFO("interpreting non-recompiled code at {:08x} (lr={:08x})", addr, ctx.lr);
+        if (seen[addr]++ == 0)
+        {
+            LOG_INFO("interpreting non-recompiled code at {:08x} (lr={:08x})", addr, ctx.lr);
+            LogLinkedModules();
+        }
         Interp_Run(ctx, base, addr);
         return;
     }

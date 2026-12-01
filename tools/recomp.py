@@ -10,6 +10,7 @@ PPC_OVERRIDE(NAME) (NAME from recipes/<console>/<game>/game_addrs.inc; the list 
 the body is emitted as fn_XXXXXXXX_impl, which the runtime calls as PPC_ORIGINAL(NAME), and
 fn_XXXXXXXX forwards to the runtime's ovr_NAME.
 """
+import copy
 import json
 import multiprocessing
 import os
@@ -799,7 +800,8 @@ def write_if_changed(path, text):
 
 
 class Release:
-    """One release's inputs: main.dol (and the HOME menu module), its functions, game addresses."""
+    """One release's inputs: main.dol (and the HOME menu module, or the modules that take turns
+    at one place), its functions, game addresses."""
 
     def __init__(self, region):
         self.region = region
@@ -825,6 +827,9 @@ class Release:
             self.rso_funcs = json.load(open(region.out('rso_functions.json')))
             self.funcs = self.funcs + self.rso_funcs
         self.starts = {f['start'] for f in self.funcs}
+        # Optional: modules that take turns at one place (recipe "modules", tools/modules.py),
+        # each recompiled on its own; their functions are keyed (module index, start)
+        self.mods = [ModuleUnit(self, i, m['name']) for i, m in enumerate(region.modules())]
         for a, n in self.overrides.items():
             if a not in self.starts:
                 sys.exit(f'{region.game_id}: override {n} ({a:08X}) is not a function start')
@@ -837,7 +842,38 @@ class Release:
         return self.names[a]
 
     def bodies(self):
-        return {f['start']: FuncGen(self, f).gen() for f in self.funcs}
+        out = {f['start']: FuncGen(self, f).gen() for f in self.funcs}
+        for m in self.mods:
+            out.update({(m.idx, f['start']): FuncGen(m, f).gen() for f in m.funcs})
+        return out
+
+
+class ModuleUnit:
+    """One of the modules a release links one at a time at the same place: its linked code
+    (out/<id>/modules/<name>/) seen together with main.dol, so its calls reach its own
+    functions first and main.dol's otherwise. Used by FuncGen in place of the Release."""
+
+    def __init__(self, rel, idx, name):
+        self.rel, self.idx, self.name = rel, idx, name
+        d = rel.region.out('modules', name)
+        if not os.path.exists(os.path.join(d, 'info.json')):
+            sys.exit(f'{rel.region.game_id}: module {name} is not linked yet (tools/modules.py)')
+        self.info = json.load(open(os.path.join(d, 'info.json')))
+        img = open(os.path.join(d, 'image.bin'), 'rb').read()
+        self.dol = copy.copy(rel.dol)
+        self.dol.sections = rel.dol.sections + [Section('text', 7, 0, self.info['text'], img)]
+        self.dol.text = [x for x in self.dol.sections if x.kind == 'text']
+        self.funcs = json.load(open(os.path.join(d, 'functions.json')))
+        self.starts = {f['start'] for f in self.funcs}
+        self.probes, self.patches = {}, {}
+        # the name in the generated code: a C identifier
+        self.cname = ''.join(c if c.isalnum() else '_' for c in name)
+
+    def is_func(self, a):
+        return a in self.starts or self.rel.is_func(a)
+
+    def fname(self, a):
+        return self.rel.names[(self.idx, a)] if a in self.starts else self.rel.names[a]
 
 
 def release_bodies(args):
@@ -900,6 +936,11 @@ class Generator:
             for f in rel.funcs:
                 if f['start'] not in taken[k]:
                     self.groups.append((f'fn_{rel.region.ns}_{f["start"]:08X}', {k: f['start']}))
+        # modules: one group per function, named after its release and module
+        for k, rel in enumerate(self.rels):
+            for m in rel.mods:
+                for f in m.funcs:
+                    self.groups.append((f'fn_{rel.region.ns}_{m.cname}_{f["start"]:08X}', {k: (m.idx, f['start'])}))
         for name, g in self.groups:
             for k, a in g.items():
                 self.rels[k].names[a] = name
@@ -1114,10 +1155,26 @@ class Generator:
         rso = rel.rso
         rso_init = (f'0x{rso["text"]:08X}u, 0x{rso["text"] + rso["size"]:08X}u, 0x{rso["hash"]:016X}ull'
                     if rso else '0, 0, 0')
-        m.append('// last three: the HOME menu module recompiled at its boot-time link address (tools/rso.py),\n'
-                 '// text begin, end and FNV-1a hash; used only once the module in memory matches\n'
+        # modules that take turns at one place: each one's functions, then the list
+        for mod in rel.mods:
+            m.append(f'// module {mod.name}\nstatic const PPCFuncMapping Module_{mod.cname}[] = {{\n')
+            for f in mod.funcs:
+                m.append(f'\t{{ 0x{f["start"]:08X}, {hosts[(mod.idx, f["start"])]} }},\n')
+            m.append('\t{ 0, nullptr }\n};\n\n')
+        if rel.mods:
+            m.append('// the modules: name, linked code begin, end, FNV-1a hash, functions\n'
+                     'static const PPCModuleCode Modules[] = {\n')
+            for mod in rel.mods:
+                i = mod.info
+                m.append(f'\t{{ "{mod.name}", 0x{i["text"]:08X}u, 0x{i["text"] + i["size"]:08X}u, '
+                         f'0x{i["hash"]:016X}ull, Module_{mod.cname} }},\n')
+            m.append('};\n\n')
+        mods_init = f'Modules, {len(rel.mods)}' if rel.mods else 'nullptr, 0'
+        m.append('// rso: the HOME menu module recompiled at its boot-time link address (tools/rso.py),\n'
+                 '// text begin, end and FNV-1a hash; used only once the module in memory matches.\n'
+                 '// Then the modules that take turns at one place.\n'
                  f'extern const PPCRegionCode Code = {{ "{gid}", {rel.index}, FuncMappings, Originals, '
-                 f'{len(rel.addrs)}, AddrNames, Addrs, Deltas, {len(self.deltas)}, {rso_init} }};\n\n'
+                 f'{len(rel.addrs)}, AddrNames, Addrs, Deltas, {len(self.deltas)}, {rso_init}, {mods_init} }};\n\n'
                  f'}}   // namespace {ns}\n')
         out(f'{ns}/ppc_func_mapping.cpp', ''.join(m))
 

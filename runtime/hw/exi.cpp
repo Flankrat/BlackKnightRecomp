@@ -4,7 +4,9 @@
 #include "hw.h"
 #include "../ios/disc.h"
 #include "../ios/ios.h"
+#include "../cpu/cpu.h"
 #include "../kernel/memory.h"
+#include "../kernel/scheduler.h"
 #include "../log.h"
 
 #include <algorithm>
@@ -227,23 +229,44 @@ struct MemoryCard : EXIDevice
         }
     }
 
-    // writes [off, off+len) of the card back to its file
+    // Writes [off, off+len) of the card back to its file. The file stays open and its
+    // buffer is flushed a moment later (FlushSoon): creating a save writes thousands of
+    // 128-byte pages, and opening the file for each one stalled the game for seconds.
+    FILE* fp = nullptr;
+    uint64_t dirtySince = 0;   // timebase of the first write not flushed yet (0: none)
+
     void Save(uint32_t off, uint32_t len)
     {
-        std::error_code ec;
-        std::filesystem::create_directories(file.parent_path(), ec);
-        FILE* f = nullptr;
-        if (_wfopen_s(&f, file.c_str(), L"r+b") || !f)
+        if (!fp)
         {
-            // first write: the whole card
-            if (_wfopen_s(&f, file.c_str(), L"wb") || !f) { LOG_ERROR("memory card: cannot write {}", file.string()); return; }
-            fwrite(data.data(), 1, kSize, f);
-            fclose(f);
-            return;
+            std::error_code ec;
+            std::filesystem::create_directories(file.parent_path(), ec);
+            if (_wfopen_s(&fp, file.c_str(), L"r+b") || !fp)
+            {
+                // first write: the whole card
+                if (_wfopen_s(&fp, file.c_str(), L"w+b") || !fp)
+                {
+                    fp = nullptr;
+                    LOG_ERROR("memory card: cannot write {}", file.string());
+                    return;
+                }
+                fwrite(data.data(), 1, kSize, fp);
+            }
         }
-        fseek(f, (long)off, SEEK_SET);
-        fwrite(data.data() + off, 1, len, f);
-        fclose(f);
+        fseek(fp, (long)off, SEEK_SET);
+        fwrite(data.data() + off, 1, len, fp);
+        if (!dirtySince) dirtySince = Timebase_Now() | 1;
+    }
+
+    // flushes the file half a second after the first unflushed write (runs on every
+    // scheduler pass, kernel/scheduler.h)
+    void FlushSoon()
+    {
+        if (fp && dirtySince && Timebase_Now() - dirtySince > TB_FREQ / 2)
+        {
+            fflush(fp);
+            dirtySince = 0;
+        }
     }
 
     void SetCS(bool selected) override
@@ -395,6 +418,7 @@ MemoryCard* CardA()
         s_cardOpened = true;
         std::string id((const char*)Disc_Header(), 6);
         s_cardA.Open(std::filesystem::path(IOS_NandRoot()) / "memcard" / (id + "_A.raw"));
+        Sched_AddPollHook([] { s_cardA.FlushSoon(); });
     }
     return &s_cardA;
 }
