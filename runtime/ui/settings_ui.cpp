@@ -1,6 +1,7 @@
 #include "settings_ui.h"
 #include "../platform/platform.h"
 #include "../config.h"
+#include "../game.h"
 #include "../game_addrs.h"
 #include "../gx/video.h"
 #include "../input/gamepad.h"
@@ -12,6 +13,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cstring>
 #include <format>
 #include <string>
 
@@ -113,10 +115,15 @@ void VideoTab(SettingsHost host)
     }
 
     ImGui::SeparatorText("Rendering");
-    const int fps[] = { 30, 60 };
-    const char* fpsNames[] = { "30 (original)", "60" };
-    if (Combo(host, "Frame rate", c.frameRate, fps, fpsNames, 2, true, "60 doubles the frame rate. Game speed stays the same."))
-        Changed(host, true);
+    // only games with a frame-rate patch (game_addrs.txt FrameRateTarget) can change it;
+    // shown while the game isn't known yet
+    if (!g_gameAddrs || GameAddr(GA::FrameRateTarget))
+    {
+        const int fps[] = { 30, 60 };
+        const char* fpsNames[] = { "30 (original)", "60" };
+        if (Combo(host, "Frame rate", c.frameRate, fps, fpsNames, 2, true, "60 doubles the frame rate. Game speed stays the same."))
+            Changed(host, true);
+    }
     const int scales[] = { 1, 2, 3, 4, 5, 6 };
     const char* scaleNames[] = { "1x (640 x 528)", "2x (1280 x 1056)", "3x (1920 x 1584)", "4x (2560 x 2112)", "5x (3200 x 2640)", "6x (3840 x 3168)" };
     if (Combo(host, "Internal resolution", c.internalScale, scales, scaleNames, 6, true, "Resolution the game is rendered at."))
@@ -125,18 +132,67 @@ void VideoTab(SettingsHost host)
     const char* anisNames[] = { "Off (as the game sets it)", "2x", "4x", "8x", "16x" };
     if (Combo(host, "Anisotropic filtering", c.anisotropy, anis, anisNames, 5, false, "Sharper textures at grazing angles."))
         Changed(host, false);
-    Check(host, "Compile shaders in the background", c.asyncShaders, false,
-          "Avoids hitches when new effects appear; an object may then show up a frame late.");
-    Check(host, "Graphics on a second CPU core", c.gpuThread, true, "Like Dolphin's dual core mode. Leave on unless debugging.");
     Check(host, "HD texture packs", c.texturePack, true,
           "Dolphin-format packs in textures/<game ID> (e.g. RENE8P) next to the game, game/textures or Dolphin's Load/Textures.");
+
+    // engine internals: the game's graphics are still Wii GPU commands translated as the
+    // game runs, so these exist, but nobody needs to change them to play
+    if (ImGui::CollapsingHeader("Advanced"))
+    {
+        Check(host, "Compile shaders in the background", c.asyncShaders, false,
+              "Avoids hitches when new effects appear; an object may then show up a frame late.");
+        Check(host, "Graphics on a second CPU core", c.gpuThread, true,
+              "Translates the game's graphics commands on their own thread. Leave on unless debugging.");
+    }
+}
+
+// ---------------------------------------------------------------- binding names
+// The 12 bindings (Config::bind) drive the logical buttons A, X, B, Y, RB, LB, Start, Back,
+// LS, RS, RT, LT (input/gamepad.cpp). What that is to the game depends on player 1's
+// controller type: GameCube buttons (input/pad_status.cpp) or Wii Remote + Nunchuk actions
+// (input/motion.cpp). "" = the binding does nothing there, and its row is hidden.
+
+// player 1 is a GameCube controller
+bool BindingsAsGameCube() { return Gamepad_Type(0) == PadType::GameCube; }
+
+// games with sword motion: X, Y, RT, LT make gestures (motion.cpp); otherwise they do nothing
+bool HasSwordMotion()
+{
+    const GameInfo* g = Game_Current();
+    return g && strcmp(g->motionProfile, "sword") == 0;
+}
+
+const char* ActionLabel(int i)
+{
+    static const char* const kGameCube[12] = { "GameCube A", "GameCube X", "GameCube B", "GameCube Y", "GameCube Z", "",
+                                               "GameCube Start", "", "", "", "GameCube R (trigger)", "GameCube L (trigger)" };
+    static const char* const kWii[12] = { "Wii A", "Swing the Remote", "Wii B", "Shake the Nunchuk", "Nunchuk Z", "Nunchuk C",
+                                          "Wii +", "Wii -", "Wii 1", "Wii 2", "Thrust the Remote forward", "Pull the Remote back" };
+    if (BindingsAsGameCube()) return kGameCube[i];
+    const GameInfo* g = Game_Current();
+    if (g && g->inputActions) return g->inputActions[i];
+    bool gesture = i == 1 || i == 3 || i == 10 || i == 11;
+    return (gesture && !HasSwordMotion()) ? "" : kWii[i];
+}
+
+// the 21 keyboard rows (Config::keys): the 12 above, HOME, the D-pad, the movement stick
+const char* KeyActionLabel(int i)
+{
+    if (i < 12) return ActionLabel(i);
+    bool gc = BindingsAsGameCube();
+    static const char* const kDpad[4] = { "D-pad up", "D-pad down", "D-pad left", "D-pad right" };
+    static const char* const kGcStick[4] = { "Control stick up", "Control stick down", "Control stick left", "Control stick right" };
+    static const char* const kNunchuk[4] = { "Nunchuk stick up", "Nunchuk stick down", "Nunchuk stick left", "Nunchuk stick right" };
+    if (i == 12) return gc ? "" : "Wii HOME button";
+    if (i < 17) return kDpad[i - 13];
+    return gc ? kGcStick[i - 17] : kNunchuk[i - 17];
 }
 
 void InputTab(SettingsHost host)
 {
     Config& c = g_config;
     ImGui::SeparatorText("Controller");
-    Check(host, "Rumble", c.rumble, false, "Vibrate the controller where the Wii Remote would rumble.");
+    Check(host, "Rumble", c.rumble, false, "Vibrate the controller when the game rumbles.");
     // what each PC controller is to the game (Gamepad_Type): one device each
     static const int types[] = { 0, 1, 2, 3, 4 };
     const char* autoName = (g_gameAddrs && GameAddr(GA::PADRead)) ? "Auto (GameCube controller)" : "Auto (Wii Remote + Nunchuk)";
@@ -158,13 +214,12 @@ void InputTab(SettingsHost host)
     if (anyReal)
         ImGui::TextDisabled("Real Wii Remotes connected: %d. Pair them in the system's Bluetooth settings (press 1+2, "
                             "or the red sync button) or use a DolphinBar in mode 4.", WiimoteReal_Count());
-    ImGui::TextDisabled("View (Back) opens these settings. View + Start is the Wii HOME button.");
+    ImGui::TextDisabled(BindingsAsGameCube() ? "View (Back) opens these settings."
+                                             : "View (Back) opens these settings. View + Start is the Wii HOME button.");
 
     ImGui::SeparatorText("Button bindings");
-    static const char* actions[12] = { "Jump / homing attack (Wii A)", "Slash (swing the Remote)", "Soul Surge (Wii B)",
-                                       "Shake Nunchuk", "Guard / talk (Z)", "Nunchuk C", "Pause (Wii +)",
-                                       "Wii - (unused by the game)", "Wii 1", "Wii 2", "Thrust Remote forward",
-                                       "Pull Remote back" };
+    ImGui::TextDisabled(BindingsAsGameCube() ? "Names for player 1's GameCube controller; rows the GameCube controller doesn't have are hidden."
+                                             : "Names for player 1's Wii Remote + Nunchuk. Real Wii Remotes use their own buttons.");
     static const std::string buttons[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "START", "BACK",
                                            "LS", "RS", "UP", "DOWN", "LEFT", "RIGHT", "NONE" };
     static const char* names[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Start", "View (Back, also opens settings)",
@@ -172,10 +227,12 @@ void InputTab(SettingsHost host)
                                    "D-pad right", "None" };
     for (int i = 0; i < 12; i++)
     {
+        const char* label = ActionLabel(i);
+        if (!*label) continue;   // does nothing for this controller type / game
         ImGui::PushID(i);
         std::string v = c.bind[i];
         for (char& ch : v) ch = (char)toupper((unsigned char)ch);
-        if (Combo(host, actions[i], v, buttons, names, 17, false, "Controller button for this Wii action."))
+        if (Combo(host, label, v, buttons, names, 17, false, "Controller button for this action."))
         {
             c.bind[i] = v;
             Changed(host, false);
@@ -190,11 +247,6 @@ void InputTab(SettingsHost host)
     }
 
     ImGui::SeparatorText("Keyboard and mouse");
-    static const char* keyActions[21] = { "Jump / homing attack (Wii A)", "Slash (swing the Remote)", "Soul Surge (Wii B)",
-                                          "Shake Nunchuk", "Guard / talk (Z)", "Nunchuk C", "Pause (Wii +)", "Wii -",
-                                          "Wii 1", "Wii 2", "Thrust Remote forward", "Pull Remote back", "Wii HOME button",
-                                          "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Move forward",
-                                          "Move back", "Move left", "Move right" };
     if (s_capture >= 0)
     {
         // waiting for a key: wait until everything is released (the click on "Set"), then
@@ -222,11 +274,13 @@ void InputTab(SettingsHost host)
     {
         for (int i = 0; i < 21; i++)
         {
+            const char* label = KeyActionLabel(i);
+            if (!*label) continue;   // does nothing for this controller type / game
             ImGui::PushID(100 + i);
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(keyActions[i]);
+            ImGui::TextUnformatted(label);
             ImGui::TableNextColumn();
             if (s_capture == i)
                 ImGui::TextColored(ImGui::GetStyle().Colors[ImGuiCol_CheckMark], "Press a key or mouse button (Esc cancels)");
@@ -252,14 +306,21 @@ void InputTab(SettingsHost host)
         for (int i = 0; i < 21; i++) c.keys[i] = defaults.keys[i];
         Changed(host, false);
     }
-    ImGui::TextDisabled("F1 opens the settings, F11 toggles fullscreen; the mouse also moves the Wii Remote pointer.");
+    ImGui::TextDisabled(BindingsAsGameCube() ? "F1 opens the settings, F11 toggles fullscreen."
+                                             : "F1 opens the settings, F11 toggles fullscreen; the mouse also moves the Wii Remote pointer.");
 }
 
 void AudioTab(SettingsHost host)
 {
     ImGui::SeparatorText("Audio");
-    Check(host, "Wii Remote speaker sounds", g_config.remoteSpeaker, false,
-          "Play the sounds the game sends to the Wii Remote speaker through the PC.");
+    // only meaningful for a game with Wii Remote speaker sounds and an emulated remote
+    bool emulatedRemote = false;
+    for (int i = 0; i < 4; i++) emulatedRemote |= Gamepad_Type(i) == PadType::WiiRemote;
+    if ((!g_gameAddrs || GameAddr(GA::WPADSendStreamData)) && emulatedRemote)
+        Check(host, "Wii Remote speaker sounds", g_config.remoteSpeaker, false,
+              "Play the sounds the game sends to the Wii Remote speaker through the PC.");
+    else
+        ImGui::TextDisabled("Nothing to set: no player uses an emulated Wii Remote with a speaker.");
 }
 
 void SystemTab(SettingsHost host)

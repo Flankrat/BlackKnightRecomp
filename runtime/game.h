@@ -17,6 +17,9 @@ struct GameInfo
     // region names a mod's mod.ini may give instead of a game ID: { name, game ID }
     const std::pair<const char*, const char*>* modRegions;
     size_t modRegionCount;
+    // the game's names for the 12 Wii Remote button bindings (recipe.json "input_actions",
+    // order of Config::bind), shown in the settings; null: the buttons' own names
+    const char* const* inputActions;
 };
 
 extern const GameInfo* const kGames[];   // every game in this exe

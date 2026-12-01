@@ -8,6 +8,9 @@
     "release_names": "USA, Europe or Japan",
     "gamebanana_id": 6511,
     "motion_profile": "sword",
+    "input_actions": [ "Jump / homing attack (Wii A)", "Slash (swing the Remote)", "Soul Surge (Wii B)",
+                       "Shake Nunchuk", "Guard / talk (Z)", "Nunchuk C", "Pause (Wii +)",
+                       "Wii - (unused by the game)", "Wii 1", "Wii 2", "Thrust Remote forward", "Pull Remote back" ],
     "symbol_file": "files/BLACKKNIGHT.sel",
     "home_menu_rso": "files/hbm_part.rso",
     "releases": [
