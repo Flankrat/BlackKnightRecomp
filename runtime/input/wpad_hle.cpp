@@ -1,12 +1,14 @@
 // High-level replacement for the WPAD library (Wii Remote over Bluetooth).
 //
 // The Bluetooth stack is never started. Instead the WPAD API functions that KPAD
-// and the game use are replaced: a Wii Remote + Nunchuk is reported on channel 0
-// and its samples are synthesised from the host gamepad (see motion.cpp).
+// and the game use are replaced: for each player set to a Wii Remote, a Wii Remote +
+// Nunchuk is reported with samples synthesised from the PC controller (motion.cpp), or
+// taken from a real Wii Remote the engine drives itself (wiimote_real.cpp).
 #include "../config.h"
 #include "../audio/audio_out.h"
 #include "gamepad.h"
 #include "motion.h"
+#include "wiimote_real.h"
 #include "../kernel/memory.h"
 #include "../cpu/cpu.h"
 #include "../log.h"
@@ -14,6 +16,7 @@
 #include "../platform/input.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <deque>
 
 namespace
@@ -38,7 +41,7 @@ struct Chan
     uint32_t connectCb = 0;
     uint32_t extensionCb = 0;
     bool reported = false;      // connection state last reported to the game
-    bool extNotified = false;
+    uint32_t reportedExt = 0;   // extension last reported to the game (WPAD_DEV_CORE: none)
     uint32_t dataFormat = 5;   // WPAD_FMT_FREESTYLE_ACC_DPD
     bool motor = false;
     bool speaker = false;       // WPADControlSpeaker ON .. OFF
@@ -64,7 +67,12 @@ std::deque<PendingCb> s_pending;
 // extra remotes in single-player menus) until a button on that controller is pressed.
 bool Connected(int chan)
 {
-    if (chan < 0 || chan >= 4 || !Gamepad_IsConnected(chan)) return false;
+    if (chan < 0 || chan >= 4) return false;
+    PadType type = Gamepad_Type(chan);
+    // a real remote is there while it answers (input/wiimote_real.cpp)
+    if (type == PadType::RealWiiRemote) return WiimoteReal_IsConnected(chan);
+    // a controller set to be a GameCube controller is not also a Wii Remote
+    if (type != PadType::WiiRemote || !Gamepad_IsConnected(chan)) return false;
     Chan& ch = s_chan[chan];
     if (ch.dropped)
     {
@@ -86,6 +94,15 @@ void CallGuest(PPCContext& ctx, uint8_t* base, uint32_t func, uint32_t r3, uint3
     ppc_call_indirect(ctx, base, func);   // may live in the interpreted HOME menu module
     ctx = saved;
 }
+
+// What is plugged into a (connected) remote: the emulated one always has a Nunchuk, a
+// real one has what the player plugged in (only the Nunchuk is passed on so far).
+uint32_t DeviceType(int chan)
+{
+    if (Gamepad_Type(chan) == PadType::RealWiiRemote)
+        return WiimoteReal_Extension(chan) == RealExt::Nunchuk ? WPAD_DEV_FREESTYLE : WPAD_DEV_CORE;
+    return WPAD_DEV_FREESTYLE;
+}
 }   // namespace
 
 // Runs pending connection callbacks and feeds samples to KPAD's sampling callback.
@@ -101,14 +118,16 @@ void WPAD_Pump(PPCContext& ctx, uint8_t* base)
         {
             ch.reported = conn;
             LOG_INFO("WPAD: controller {} {}", c, conn ? "connected" : "disconnected");
-            if (!conn) ch.extNotified = false;
+            if (!conn) ch.reportedExt = WPAD_DEV_CORE;
             CallGuest(ctx, base, ch.connectCb, c, conn ? (uint32_t)WPAD_ERR_NONE : (uint32_t)WPAD_ERR_NO_CONTROLLER);
         }
-        if (conn && ch.extensionCb && !ch.extNotified)
+        // extension plugged in or pulled out (the emulated remote always has a Nunchuk)
+        uint32_t ext = conn ? DeviceType(c) : (uint32_t)WPAD_DEV_CORE;
+        if (conn && ch.extensionCb && ext != ch.reportedExt)
         {
-            ch.extNotified = true;
-            LOG_INFO("WPAD: reporting Nunchuk on controller {}", c);
-            CallGuest(ctx, base, ch.extensionCb, c, WPAD_DEV_FREESTYLE);
+            ch.reportedExt = ext;
+            LOG_INFO("WPAD: controller {}: {}", c, ext == WPAD_DEV_FREESTYLE ? "Nunchuk attached" : "no extension");
+            CallGuest(ctx, base, ch.extensionCb, c, ext);
         }
     }
     while (!s_pending.empty())
@@ -130,7 +149,7 @@ void WPAD_Pump(PPCContext& ctx, uint8_t* base)
         while (ch.lastSampleTb + period <= now && n < 16)
         {
             ch.lastSampleTb += period;
-            Motion_Step(c, 1.0f / 200.0f);
+            if (Gamepad_Type(c) != PadType::RealWiiRemote) Motion_Step(c, 1.0f / 200.0f);   // emulated motion
             CallGuest(ctx, base, ch.samplingCb, c, 0);
             n++;
         }
@@ -162,7 +181,7 @@ PPC_OVERRIDE(WPADProbe)
         ctx.r[3] = (uint32_t)WPAD_ERR_NO_CONTROLLER;
         return;
     }
-    if (typePtr) Write32(typePtr, WPAD_DEV_FREESTYLE);
+    if (typePtr) Write32(typePtr, DeviceType(chan));
     ctx.r[3] = WPAD_ERR_NONE;
 }
 
@@ -191,7 +210,7 @@ PPC_OVERRIDE(WPADSetExtensionCallback)
     int chan = (int)ctx.r[3] & 3;
     uint32_t old = s_chan[chan].extensionCb;
     s_chan[chan].extensionCb = ctx.r[4];
-    s_chan[chan].extNotified = false;
+    s_chan[chan].reportedExt = WPAD_DEV_CORE;   // report the extension again
     ctx.r[3] = old;
 }
 
@@ -201,7 +220,11 @@ PPC_OVERRIDE(WPADRead)
     int chan = (int)ctx.r[3];
     uint32_t st = ctx.r[4];
     if (chan < 0 || chan > 3 || !st) return;
-    Motion_FillStatus(chan, st, Connected(chan));
+    // a real remote's latest sample, else the one synthesised from the PC controller
+    if (Gamepad_Type(chan) == PadType::RealWiiRemote)
+        WiimoteReal_FillStatus(chan, st, Motion_GravityUnit(0));
+    else
+        Motion_FillStatus(chan, st, Connected(chan));
 }
 
 // void WPADGetAccGravityUnit(s32 chan, u32 type, WPADAcc* acc)
@@ -230,7 +253,11 @@ PPC_OVERRIDE(WPADControlMotor)
     if (s_chan[chan].motor != on)
     {
         s_chan[chan].motor = on;
-        Pad_SetRumble(chan, on ? 30000 : 0, on ? 20000 : 0);
+        // a real remote rumbles itself; otherwise the PC controller does
+        if (Gamepad_Type(chan) == PadType::RealWiiRemote)
+            WiimoteReal_SetRumble(chan, on);
+        else
+            Pad_SetRumble(chan, on ? 30000 : 0, on ? 20000 : 0);
     }
 }
 
@@ -243,6 +270,8 @@ void WPAD_CheckRumble()
     {
         for (auto& c : s_chan) c.motor = false;
         Gamepad_StopRumble();
+        for (int c = 0; c < 4; c++)
+            if (Gamepad_Type(c) == PadType::RealWiiRemote) WiimoteReal_SetRumble(c, false);
     }
 }
 
@@ -364,7 +393,25 @@ PPC_OVERRIDE(WPADGetRadioSensitivity) { ctx.r[3] = 100; }
 PPC_OVERRIDE(KPADReadCore)
 {
     WPAD_Pump(ctx, base);
+    // BKR_LOGKPAD=1: log what KPAD hands the game (sample count and the held buttons, the
+    // first word of each KPADStatus), whenever it changes. For checking a game's KPAD
+    // version against the emulated samples.
+    static const bool logKpad = getenv("BKR_LOGKPAD") != nullptr;
+    uint32_t chan = ctx.r[3], buf = ctx.r[4];
     PPC_ORIGINAL(KPADReadCore);
+    if (logKpad && chan < 4)
+    {
+        static int32_t lastN[4] = { -99, -99, -99, -99 };
+        static uint32_t lastHold[4] = {};
+        int32_t n = (int32_t)ctx.r[3];
+        uint32_t hold = (n > 0 && buf) ? Read32(buf) : 0;
+        if (n != lastN[chan] || hold != lastHold[chan])
+        {
+            LOG_INFO("KPAD: chan {} read {} -> hold {:08x}", chan, n, hold);
+            lastN[chan] = n;
+            lastHold[chan] = hold;
+        }
+    }
 }
 
 // s32 WPADSetDataFormat(s32 chan, u32 fmt)

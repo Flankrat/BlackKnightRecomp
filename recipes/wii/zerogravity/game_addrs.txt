@@ -21,8 +21,7 @@
 # r13 = 80610900.
 #
 # Still to find by hand: the frame-rate constant and test probes (lap timer, rings, air
-# gauge, player position). Zero Gravity also reads the Wii Remote; the WPAD/KPAD entries
-# Black Knight has only matter if its Wii Remote schemes are supported.
+# gauge, player position).
 
 # ---------------------------------------------------------------- OS (runtime/kernel)
 OSSaveContext            func 80052F18
@@ -35,16 +34,57 @@ OSFatal                  func 80055364
 VIGetRetraceCount        func 80067FE4
 OSExceptionTable         data 8060A820   pointer to the exception handler table (r13 - 24800)
 
-# ---------------------------------------------------------------- WPAD (runtime/input/wpad_hle.cpp)
-# Zero Gravity's WPAD library is older than Black Knight's; only WPADInit and WPADGetStatus
-# are replaced so far, which keeps the Bluetooth stack (WUD) from starting (the real WPADInit
-# waits in WUDInit forever: there is no Bluetooth hardware). Both found next to Black Knight's
-# layout: WPADInit (same shape: OSRegisterShutdownFunction once, then WUDInit at 800B1200) is
-# followed by five one-instruction stubs in the same order in both games; the 4th forwards to
-# WUDRegisterAllocator in both, the 5th is WPADGetStatus. The other WPAD functions still run
-# as the game's own code and see no Wii Remote.
+# ---------------------------------------------------------------- WPAD/KPAD (runtime/input/wpad_hle.cpp)
+# Zero Gravity's WPAD library is older than Black Knight's (its banner string says
+# "RVL_SDK - WPAD release build: May 17 2007"), so most functions don't match Black Knight's
+# code. Replacing them all keeps the Bluetooth stack (WUD) from starting (the real WPADInit
+# waits in WUDInit forever: there is no Bluetooth hardware) and reports an emulated Wii
+# Remote + Nunchuk. How each was found:
+# - WPADInit (same shape as Black Knight's: OSRegisterShutdownFunction once, then WUDInit at
+#   800B1200) is followed by five one-instruction stubs in the same order in both games; the
+#   5th is WPADGetStatus.
+# - Exact code matches with Black Knight (tools: sdk_crossmatch.py): GetRadioSensitivity,
+#   GetAccGravityUnit, Probe, GetInfoAsync, ControlMotor, EnableMotor, IsMotorEnabled,
+#   ControlSpeaker, CanSendStreamData, SendStreamData.
+# - The three Set*Callback functions print their own names ("WPADSetSamplingCallback()\n" ...).
+#   Each stores the callback in the channel block (pointers at 804D2C10): sampling +2216,
+#   connect +2212, extension +2208.
+# - KPAD (800E4000-800E7000, 2007 version, no callback registration in KPADInit): KPADInit
+#   800E59AC calls WPADInit, waits for WPADGetStatus == 3, then GetSensorBarPosition
+#   (800A4660, compared with 1: not GetSpeakerVolume) and ControlMotor per channel. KPADRead
+#   800E5294 calls WPADProbe and sets the sampling callback 800E5E24 on every read. That
+#   callback reads with WPADRead (800A6190) into its 16-entry ring (56-byte entries at +272),
+#   keeps WPADGetDataFormat (800A5A5C, reads +2232) beside each entry, asks WPADIsDpdEnabled
+#   (800A81A8, returns +2104) and switches with WPADControlDpd(chan, cmd, cb) (800A821C) and
+#   WPADSetDataFormat (800A5AA4, writes +2232).
+# - WPADGetSpeakerVolume 800A7D50 and WPADIsSpeakerEnabled 800A66F0 (8 callers in the game's
+#   speaker code) are the remaining candidates of the earlier partial matches.
+# - KPADReadCore is KPADRead here: the override pumps WPAD (connection/extension callbacks,
+#   ~200 Hz samples) before the game's KPAD read runs, as Black Knight's does.
+# Not found / not needed: WPADDisconnect, WPADControlExtension.
 WPADInit                 func 800A45B4
 WPADGetStatus            func 800A4618
+WPADGetRadioSensitivity  func 800A461C
+WPADGetAccGravityUnit    func 800A56D8
+WPADProbe                func 800A5898
+WPADSetSamplingCallback  func 800A5924
+WPADSetConnectCallback   func 800A598C
+WPADSetExtensionCallback func 800A59F4
+WPADGetDataFormat        func 800A5A5C
+WPADSetDataFormat        func 800A5AA4
+WPADGetInfoAsync         func 800A5BA8
+WPADControlMotor         func 800A5DC8
+WPADEnableMotor          func 800A5E94
+WPADIsMotorEnabled       func 800A5EC8
+WPADRead                 func 800A6190
+WPADIsSpeakerEnabled     func 800A66F0
+WPADControlSpeaker       func 800A6734
+WPADGetSpeakerVolume     func 800A7D50
+WPADCanSendStreamData    func 800A7F0C
+WPADSendStreamData       func 800A7F90
+WPADIsDpdEnabled         func 800A81A8
+WPADControlDpd           func 800A821C
+KPADReadCore             func 800E5294   KPADRead (2007 KPAD)
 
 # ---------------------------------------------------------------- PAD (runtime/input/pad_hle.cpp)
 PADInit                  func 8006B220

@@ -15,6 +15,17 @@ namespace
 bool s_motor[4] = {};   // rumble state per port, as the game set it
 }
 
+PadType Gamepad_Type(int index)
+{
+    int t = g_config.controllerType[index & 3];
+    if (t == 1) return PadType::GameCube;
+    if (t == 2) return PadType::WiiRemote;
+    if (t == 3) return PadType::RealWiiRemote;
+    if (t == 4) return PadType::None;
+    // auto: the game's own controller if it reads GameCube controllers at all
+    return (g_gameAddrs && GameAddr(GA::PADRead)) ? PadType::GameCube : PadType::WiiRemote;
+}
+
 // BOOL PADInit(void): nothing to set up
 PPC_OVERRIDE(PADInit)
 {
@@ -32,7 +43,8 @@ PPC_OVERRIDE(PADRead)
     for (int chan = 0; chan < 4; chan++)
     {
         GamepadState pad;
-        bool connected = Gamepad_IsConnected(chan);
+        // only controllers set to (or defaulting to) GameCube are plugged into a port
+        bool connected = Gamepad_IsConnected(chan) && Gamepad_Type(chan) == PadType::GameCube;
         if (connected) Gamepad_Poll(chan, pad);
         uint8_t raw[PADST_SIZE];
         PadStatus_Fill(pad, connected, raw);

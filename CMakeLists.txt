@@ -195,6 +195,17 @@ if(WIN32 OR LINUX)
 
     include(cmake/mod_deps.cmake)
 
+    # recomparch_wiimote_test: checks the real Wii Remote report decoding against made-up
+    # reports, without a remote (tools/wiimote_test)
+    add_executable(recomparch_wiimote_test tools/wiimote_test/main.cpp runtime/input/wiimote_report.cpp)
+    target_include_directories(recomparch_wiimote_test PRIVATE runtime)
+    if(MSVC_FRONTEND)
+        target_compile_options(recomparch_wiimote_test PRIVATE /EHsc /utf-8)
+    endif()
+    set_target_properties(recomparch_wiimote_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
+
     # recomparch_pad_test: checks the GameCube controller status of the PAD HLE (tools/pad_test)
     add_executable(recomparch_pad_test tools/pad_test/main.cpp runtime/input/pad_status.cpp)
     target_include_directories(recomparch_pad_test PRIVATE runtime)
@@ -442,7 +453,8 @@ add_custom_target(bkr_version
 target_sources(RecompArch PRIVATE ${BKR_VERSION_CPP})
 add_dependencies(RecompArch bkr_version)
 if(WIN32)
-    target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json winhttp windowscodecs bcrypt d3d11 dxgi d3dcompiler xinput winmm ole32 uuid shell32 xaudio2 dbghelp)
+    # hid + setupapi: real Wii Remotes (runtime/platform/win32/hid.cpp)
+    target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json winhttp windowscodecs bcrypt d3d11 dxgi d3dcompiler xinput winmm ole32 uuid shell32 xaudio2 dbghelp hid setupapi)
 else()
     target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json SDL3::SDL3 dxvk vkd3d_shader pthread dl)
 endif()

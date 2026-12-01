@@ -1,8 +1,10 @@
 #include "settings_ui.h"
 #include "../platform/platform.h"
 #include "../config.h"
+#include "../game_addrs.h"
 #include "../gx/video.h"
 #include "../input/gamepad.h"
+#include "../input/wiimote_real.h"
 #include "mods_ui.h"
 #include "../version.h"
 #include "../platform/input.h"
@@ -135,6 +137,27 @@ void InputTab(SettingsHost host)
     Config& c = g_config;
     ImGui::SeparatorText("Controller");
     Check(host, "Rumble", c.rumble, false, "Vibrate the controller where the Wii Remote would rumble.");
+    // what each PC controller is to the game (Gamepad_Type): one device each
+    static const int types[] = { 0, 1, 2, 3, 4 };
+    const char* autoName = (g_gameAddrs && GameAddr(GA::PADRead)) ? "Auto (GameCube controller)" : "Auto (Wii Remote + Nunchuk)";
+    const char* typeNames[] = { autoName, "GameCube controller", "Wii Remote + Nunchuk (emulated)", "Real Wii Remote", "None" };
+    bool anyReal = false;
+    for (int i = 0; i < 4; i++)
+    {
+        ImGui::PushID(100 + i);
+        std::string label = std::format("Player {} controller", i + 1);
+        if (Combo(host, label.c_str(), c.controllerType[i], types, typeNames, 5, false,
+                  "What this controller is to the game. GameCube: the game's GameCube controller controls "
+                  "(only in games that support one). Wii Remote (emulated): a Wii Remote with Nunchuk made from "
+                  "this controller, motion from the sticks. Real Wii Remote: an actual remote, paired in the "
+                  "system's Bluetooth settings or through a DolphinBar. None: the game doesn't see this player."))
+            Changed(host, false);
+        anyReal |= c.controllerType[i] == 3;
+        ImGui::PopID();
+    }
+    if (anyReal)
+        ImGui::TextDisabled("Real Wii Remotes connected: %d. Pair them in the system's Bluetooth settings (press 1+2, "
+                            "or the red sync button) or use a DolphinBar in mode 4.", WiimoteReal_Count());
     ImGui::TextDisabled("View (Back) opens these settings. View + Start is the Wii HOME button.");
 
     ImGui::SeparatorText("Button bindings");

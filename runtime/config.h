@@ -27,6 +27,12 @@ struct Config
     // [Input]
     bool rumble = true;
     bool remoteSpeaker = true;   // play Wii Remote speaker sounds on the PC
+    // what each PC controller (player 1-4) is to the game: 0 auto (a GameCube controller
+    // in games that read one, else a Wii Remote + Nunchuk), 1 GameCube controller,
+    // 2 Wii Remote + Nunchuk emulated from this controller, 3 a real Wii Remote
+    // (input/wiimote_real.cpp), 4 none (the game sees no controller for this player).
+    // One device each, so a controller never counts as two players.
+    int controllerType[4] = { 0, 0, 0, 0 };
     // button bindings, action -> controller button name (A, B, X, Y, LB, RB, LT, RT,
     // START, BACK, LS, RS, UP, DOWN, LEFT, RIGHT or NONE); see config.cpp for actions.
     // Wii "-" is unbound by default: the game does not use it, and BACK (the View button)
@@ -48,6 +54,7 @@ struct Config
 
 extern Config g_config;
 
+extern const char* const kControllerTypes[5];   // config.ini names of Config::controllerType
 extern const char* const kBindActions[12];
 extern const char* const kKeyActions[21];   // config.ini names of Config::keys
 

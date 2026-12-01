@@ -1,0 +1,396 @@
+// Real Wii Remotes over HID. See wiimote_real.h; report layouts in wiimote_report.cpp.
+//
+// A manager thread (started the first time a player is set to Real Wii Remote) looks for
+// remotes once a second while fewer are open than such players, and opens new ones. Each
+// open remote gets a thread that sets it up and then reads its reports, keeping the latest
+// sample; the game's WPADRead (wpad_hle.cpp) copies that sample. Rumble and the player
+// LEDs are sent from the remote's thread when they change.
+#include "wiimote_real.h"
+#include "wiimote_report.h"
+#include "gamepad.h"
+#include "../kernel/memory.h"
+#include "../log.h"
+#include "../platform/hid.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <thread>
+#include <vector>
+
+using namespace wiimote;
+
+namespace
+{
+struct Remote
+{
+    std::string path;
+    HidDevice* dev = nullptr;
+    std::thread thread;
+    std::atomic<bool> ready{ false };   // set up and reporting
+    std::atomic<bool> dead{ false };    // stopped answering: the manager drops it
+    std::atomic<int> player{ -1 };      // assigned player (LEDs), -1 none
+    std::atomic<bool> rumble{ false };
+    std::atomic<int> ext{ (int)RealExt::None };
+    // last sample and calibration (read by the game thread)
+    std::mutex m;
+    Sample sample;
+    Calibration cal;
+    NunchukCalibration ncal;
+    // sent state (remote thread only)
+    int sentPlayer = -2;
+    bool sentRumble = false;
+};
+
+std::mutex s_lock;                                  // guards s_remotes
+std::vector<std::shared_ptr<Remote>> s_remotes;     // in the order they were found
+std::once_flag s_started;
+
+// ---------------------------------------------------------------- remote thread
+bool Send(Remote& r, const uint8_t* data, size_t len)
+{
+    if (Hid_Write(r.dev, data, len)) return true;
+    r.dead = true;
+    return false;
+}
+
+void Handle(Remote& r, const uint8_t* rep, int len);
+
+// Sends a report and waits (up to 1 s) for the reply of type `want`, handling the data
+// reports that arrive meanwhile. `reply` gets the reply (22 bytes).
+bool Request(Remote& r, const uint8_t* out, size_t len, uint8_t want, uint8_t* reply)
+{
+    if (!Send(r, out, len)) return false;
+    auto end = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    uint8_t buf[32];
+    while (std::chrono::steady_clock::now() < end)
+    {
+        int n = Hid_Read(r.dev, buf, sizeof(buf), 100);
+        if (n < 0) { r.dead = true; return false; }
+        if (n == 0) continue;
+        if (buf[0] == want)
+        {
+            if (reply) memcpy(reply, buf, std::min<size_t>(n, 22));
+            return true;
+        }
+        Handle(r, buf, n);
+    }
+    return false;
+}
+
+bool WriteMem(Remote& r, uint8_t space, uint32_t addr, std::initializer_list<uint8_t> data)
+{
+    uint8_t out[22], ack[22];
+    std::vector<uint8_t> d(data);
+    size_t len = BuildWrite(out, space, addr, d.data(), (uint8_t)d.size(), r.rumble);
+    return Request(r, out, len, IN_ACK, ack) && ack[4] == 0;   // byte 4: error code
+}
+
+bool ReadMem(Remote& r, uint8_t space, uint32_t addr, uint16_t size, uint8_t* data)
+{
+    uint8_t out[8], reply[22];
+    size_t len = BuildRead(out, space, addr, size, r.rumble);
+    if (!Request(r, out, len, IN_READ_DATA, reply)) return false;
+    if (reply[3] & 0x0F) return false;   // error nibble (7: no such memory, 8: no extension)
+    memcpy(data, reply + 6, size);
+    return true;
+}
+
+// Sets the extension up unencrypted and reads which one it is and its calibration.
+void SetUpExtension(Remote& r)
+{
+    r.ext = (int)RealExt::None;
+    if (!WriteMem(r, SPACE_REGISTER, 0xA400F0, { 0x55 }) || !WriteMem(r, SPACE_REGISTER, 0xA400FB, { 0x00 }))
+        return;
+    uint8_t id[6];
+    if (!ReadMem(r, SPACE_REGISTER, 0xA400FA, 6, id)) return;
+    Ext e = ParseExtensionId(id);
+    if (e == Ext::Nunchuk)
+    {
+        uint8_t c[16];
+        if (ReadMem(r, SPACE_REGISTER, 0xA40020, 16, c))
+        {
+            std::lock_guard<std::mutex> g(r.m);
+            r.ncal = ParseNunchukCalibration(c);
+        }
+        r.ext = (int)RealExt::Nunchuk;
+        LOG_INFO("Wii Remote: Nunchuk connected");
+    }
+    else if (e != Ext::None)
+    {
+        r.ext = (int)RealExt::Other;
+        LOG_INFO("Wii Remote: extension {:02x}{:02x} connected (not supported yet; reported as no extension)", id[4], id[5]);
+    }
+}
+
+void SetReportMode(Remote& r)
+{
+    uint8_t out[4];
+    Send(r, out, BuildReportMode(out, IN_CORE_ACC_IR10_EXT6, r.rumble));
+}
+
+// The remote's set-up, as a Wii does it.
+bool SetUp(Remote& r)
+{
+    uint8_t out[22], rep[22];
+    // status: whether an extension is plugged in
+    if (!Request(r, out, BuildStatusRequest(out, false), IN_STATUS, rep)) return false;
+    bool ext = false;
+    uint8_t battery = 0;
+    ParseStatus(rep, 22, ext, battery);
+    // accelerometer calibration from the EEPROM
+    uint8_t eeprom[10];
+    if (ReadMem(r, SPACE_EEPROM, 0x0016, 10, eeprom))
+    {
+        std::lock_guard<std::mutex> g(r.m);
+        r.cal = ParseCalibration(eeprom);
+    }
+    // IR camera: pixel clock and logic on, then the register sequence from WiiBrew with
+    // the Wii's sensitivity level 3 and basic mode (the one report 0x37 carries)
+    Send(r, out, BuildEnable(out, OUT_IR_PIXEL_CLOCK, true, false));
+    Send(r, out, BuildEnable(out, OUT_IR_LOGIC, true, false));
+    bool ir = WriteMem(r, SPACE_REGISTER, 0xB00030, { 0x08 }) &&
+              WriteMem(r, SPACE_REGISTER, 0xB00000, { 0x02, 0x00, 0x00, 0x71, 0x01, 0x00, 0xAA, 0x00, 0x64 }) &&
+              WriteMem(r, SPACE_REGISTER, 0xB0001A, { 0x63, 0x03 }) && WriteMem(r, SPACE_REGISTER, 0xB00033, { 0x01 }) &&
+              WriteMem(r, SPACE_REGISTER, 0xB00030, { 0x08 });
+    if (!ir) LOG_WARN("Wii Remote: IR camera set-up failed; pointing won't work");
+    if (ext) SetUpExtension(r);
+    SetReportMode(r);
+    LOG_INFO("Wii Remote ready (battery {}%)", battery * 100 / 200);
+    return !r.dead;
+}
+
+void Handle(Remote& r, const uint8_t* rep, int len)
+{
+    if (rep[0] == IN_STATUS)
+    {
+        // an extension was plugged in or pulled out; the remote also stops its data
+        // reports until the mode is set again
+        bool ext = false;
+        uint8_t battery = 0;
+        if (ParseStatus(rep, (size_t)len, ext, battery))
+        {
+            if (ext) SetUpExtension(r);
+            else if (r.ext != (int)RealExt::None)
+            {
+                r.ext = (int)RealExt::None;
+                LOG_INFO("Wii Remote: extension removed");
+            }
+            SetReportMode(r);
+        }
+        return;
+    }
+    Sample s;
+    if (ParseData(rep, (size_t)len, s))
+    {
+        std::lock_guard<std::mutex> g(r.m);
+        r.sample = s;
+    }
+}
+
+void RemoteThread(std::shared_ptr<Remote> rp)
+{
+    Remote& r = *rp;
+    if (!SetUp(r))
+    {
+        LOG_WARN("Wii Remote at {} didn't answer the set-up", r.path);
+        r.dead = true;
+        return;
+    }
+    r.ready = true;
+    uint8_t buf[32], out[4];
+    while (!r.dead)
+    {
+        int n = Hid_Read(r.dev, buf, sizeof(buf), 50);
+        if (n < 0) break;
+        if (n > 0) Handle(r, buf, n);
+        // LEDs show the player number; rumble rides along in every report
+        int p = r.player;
+        bool rumble = r.rumble;
+        if (p != r.sentPlayer)
+        {
+            r.sentPlayer = p;
+            Send(r, out, BuildLeds(out, p < 0 ? 0 : p, rumble));
+            r.sentRumble = rumble;
+        }
+        if (rumble != r.sentRumble)
+        {
+            r.sentRumble = rumble;
+            Send(r, out, BuildRumble(out, rumble));
+        }
+    }
+    r.ready = false;
+    r.dead = true;
+    LOG_INFO("Wii Remote disconnected");
+}
+
+// ---------------------------------------------------------------- manager
+int WantedRemotes(int* playerOfRemote)
+{
+    // the n-th player set to Real Wii Remote uses the n-th remote
+    int n = 0;
+    for (int c = 0; c < 4; c++)
+        if (Gamepad_Type(c) == PadType::RealWiiRemote)
+        {
+            if (playerOfRemote) playerOfRemote[n] = c;
+            n++;
+        }
+    return n;
+}
+
+void ManagerThread()
+{
+    std::set<std::string> failed;   // paths that didn't answer, retried after a while
+    int tick = 0;
+    for (;;)
+    {
+        int playerOf[4] = { -1, -1, -1, -1 };
+        int wanted = WantedRemotes(playerOf);
+        {
+            std::lock_guard<std::mutex> g(s_lock);
+            // drop remotes that stopped answering
+            for (auto it = s_remotes.begin(); it != s_remotes.end();)
+            {
+                if ((*it)->dead)
+                {
+                    if ((*it)->thread.joinable()) (*it)->thread.join();
+                    Hid_Close((*it)->dev);
+                    it = s_remotes.erase(it);
+                }
+                else ++it;
+            }
+            for (size_t i = 0; i < s_remotes.size(); i++) s_remotes[i]->player = i < 4 ? playerOf[i] : -1;
+        }
+        if (++tick % 10 == 0) failed.clear();
+        size_t open;
+        {
+            std::lock_guard<std::mutex> g(s_lock);
+            open = s_remotes.size();
+        }
+        if ((int)open < wanted)
+        {
+            for (const HidDeviceInfo& d : Hid_Enumerate(kVendor, 0))
+            {
+                if (d.product != kProductOld && d.product != kProductTR) continue;
+                if (failed.count(d.path)) continue;
+                bool known = false;
+                {
+                    std::lock_guard<std::mutex> g(s_lock);
+                    for (auto& r : s_remotes) known |= r->path == d.path;
+                }
+                if (known) continue;
+                HidDevice* dev = Hid_Open(d.path);
+                if (!dev)
+                {
+                    failed.insert(d.path);
+                    continue;
+                }
+                auto r = std::make_shared<Remote>();
+                r->path = d.path;
+                r->dev = dev;
+                LOG_INFO("Wii Remote found: {} ({:04x}:{:04x})", d.name.empty() ? "unnamed" : d.name, d.vendor, d.product);
+                std::lock_guard<std::mutex> g(s_lock);
+                r->thread = std::thread(RemoteThread, r);
+                s_remotes.push_back(r);
+                if ((int)s_remotes.size() >= wanted) break;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
+}
+
+void EnsureStarted()
+{
+    std::call_once(s_started, [] { std::thread(ManagerThread).detach(); });
+}
+
+// The remote assigned to a player, if connected and set up.
+std::shared_ptr<Remote> RemoteFor(int chan)
+{
+    EnsureStarted();
+    if (chan < 0 || chan > 3 || Gamepad_Type(chan) != PadType::RealWiiRemote) return nullptr;
+    int idx = 0;
+    for (int c = 0; c < chan; c++)
+        if (Gamepad_Type(c) == PadType::RealWiiRemote) idx++;
+    std::lock_guard<std::mutex> g(s_lock);
+    if (idx >= (int)s_remotes.size()) return nullptr;
+    auto r = s_remotes[idx];
+    return (r->ready && !r->dead) ? r : nullptr;
+}
+}   // namespace
+
+bool WiimoteReal_IsConnected(int chan) { return RemoteFor(chan) != nullptr; }
+
+RealExt WiimoteReal_Extension(int chan)
+{
+    auto r = RemoteFor(chan);
+    return r ? (RealExt)r->ext.load() : RealExt::None;
+}
+
+void WiimoteReal_SetRumble(int chan, bool on)
+{
+    if (auto r = RemoteFor(chan)) r->rumble = on;
+}
+
+int WiimoteReal_Count()
+{
+    EnsureStarted();
+    std::lock_guard<std::mutex> g(s_lock);
+    int n = 0;
+    for (auto& r : s_remotes) n += r->ready ? 1 : 0;
+    return n;
+}
+
+void WiimoteReal_FillStatus(int chan, uint32_t st, int gravityUnit)
+{
+    auto r = RemoteFor(chan);
+    memset(GuestPtr(st), 0, 0x36);
+    if (!r)
+    {
+        Write8(st + 0x28, 253);           // WPAD_DEV_NOT_FOUND
+        Write8(st + 0x29, (uint8_t)-1);   // WPAD_ERR_NO_CONTROLLER
+        return;
+    }
+    Sample s;
+    Calibration cal;
+    NunchukCalibration ncal;
+    {
+        std::lock_guard<std::mutex> g(r->m);
+        s = r->sample;
+        cal = r->cal;
+        ncal = r->ncal;
+    }
+    bool nunchuk = r->ext == (int)RealExt::Nunchuk && s.hasExtData;
+    uint16_t buttons = s.buttons | (nunchuk ? NunchukButtons(s.ext) : 0);
+    Write16(st + 0x00, buttons);
+    int16_t acc[3];
+    ToWpadAcc(s.acc, cal.zero, cal.one, gravityUnit, acc);
+    for (int i = 0; i < 3; i++) Write16(st + 0x02 + 2 * i, (uint16_t)acc[i]);
+    // IR dots in camera counts, like WPAD; the ones the camera doesn't see stay zero
+    for (int i = 0; i < 4; i++)
+        if (s.ir[i].Valid())
+        {
+            uint32_t o = st + 0x08 + i * 8;
+            Write16(o + 0, s.ir[i].x);
+            Write16(o + 2, s.ir[i].y);
+            Write16(o + 4, 3);   // size: basic mode doesn't report one
+            Write8(o + 6, (uint8_t)i);
+        }
+    Write8(st + 0x28, nunchuk ? 1 : 0);   // WPAD_DEV_FREESTYLE / WPAD_DEV_CORE
+    Write8(st + 0x29, 0);                 // WPAD_ERR_NONE
+    if (nunchuk)
+    {
+        uint16_t raw[3];
+        NunchukAcc(s.ext, raw);
+        int16_t nacc[3];
+        ToWpadAcc(raw, ncal.zero, ncal.one, gravityUnit, nacc);
+        for (int i = 0; i < 3; i++) Write16(st + 0x2A + 2 * i, (uint16_t)nacc[i]);
+        int8_t stick[2];
+        NunchukStick(s.ext, ncal, stick);
+        Write8(st + 0x30, (uint8_t)stick[0]);
+        Write8(st + 0x31, (uint8_t)stick[1]);
+    }
+}

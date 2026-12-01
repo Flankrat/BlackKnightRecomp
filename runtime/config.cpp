@@ -42,6 +42,7 @@ static std::string FromStored(const std::string& v)
 }
 
 // order matches Config::bind
+const char* const kControllerTypes[5] = { "auto", "gamecube", "wiiremote", "realwiiremote", "none" };
 const char* const kBindActions[12] = { "jump", "slash", "wii_b", "shake_nunchuk", "guard", "nunchuk_c",
                                        "plus", "minus", "button_1", "button_2", "thrust", "pull_back" };
 
@@ -86,6 +87,11 @@ std::string Config_Text(const Config& c)
     s += std::format("rumble = {}\n", Bool(c.rumble));
     s += "; play sounds the game sends to the Wii Remote speaker\n";
     s += std::format("remote_speaker = {}\n", Bool(c.remoteSpeaker));
+    s += "; what each controller is to the game: auto (GameCube controller where the game\n";
+    s += "; supports one, else Wii Remote), gamecube, wiiremote (Wii Remote + Nunchuk emulated\n";
+    s += "; from this controller), realwiiremote (a real Wii Remote: Bluetooth or DolphinBar) or none\n";
+    for (int i = 0; i < 4; i++)
+        s += std::format("controller{} = {}\n", i + 1, kControllerTypes[std::clamp(c.controllerType[i], 0, 4)]);
     s += "; controller bindings: A B X Y LB RB LT RT START BACK LS RS UP DOWN LEFT RIGHT NONE\n";
     s += "; (BACK, the View button, opens the settings overlay; Back+Start together is HOME;\n";
     s += ";  the right stick also flicks slashes)\n";
@@ -205,6 +211,10 @@ void Config_Load(const std::string& path)
         {
             if (key == "rumble") c.rumble = ParseBool(val);
             if (key == "remote_speaker") c.remoteSpeaker = ParseBool(val);
+            for (int i = 0; i < 4; i++)
+                if (key == std::format("controller{}", i + 1))
+                    for (int t = 0; t < 5; t++)
+                        if (val == kControllerTypes[t]) c.controllerType[i] = t;
             for (int i = 0; i < 12; i++)
                 if (key == kBindActions[i]) c.bind[i] = val;
         }

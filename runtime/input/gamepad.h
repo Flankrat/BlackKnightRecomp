@@ -24,6 +24,16 @@ enum : uint16_t
 
 void Gamepad_Poll(int index, GamepadState& out);
 bool Gamepad_IsConnected(int index);
+
+// What controller `index` (player 1-4 = 0-3) is to the game, with "auto" resolved:
+// a GameCube controller in games that read one (their game_addrs.txt lists PADRead),
+// else a Wii Remote + Nunchuk. Each PC controller is exactly one of the two, so a game
+// that reads both (Zero Gravity) doesn't see one controller as two players.
+// WiiRemote: emulated from this PC controller; RealWiiRemote: a real remote takes the
+// player's place (input/wiimote_real.cpp). None: the game sees nothing for this player
+// (the controller stays usable for the settings).
+enum class PadType { GameCube, WiiRemote, RealWiiRemote, None };
+PadType Gamepad_Type(int index);
 bool Gamepad_RumbleAllowed();   // a person is playing: no input script, window focused
 void Gamepad_StopRumble();      // all motors off
 void Gamepad_ReloadBindings();  // config.ini bindings changed (settings UI)
