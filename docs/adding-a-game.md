@@ -113,9 +113,20 @@ install by itself:
    stops if the result doesn't hash to `code_hash`. The memory dump can go.
 
 `python tools/rel_link.py <module.rel> <base> <bss> --verify <mem1_dump.bin>` compares the
-build-time link with the dump section by section. Only `.rel` modules linked against
-`main.dol` are handled so far; Black Knight's HOME menu module (`.rso`, linked by symbol
-name) still comes from a MEM2 dump (`BKR_DUMPMEM2=1`, `tools/rso.py`).
+build-time link with the dump section by section.
+
+`.rso` modules (Black Knight's HOME menu, `files/hbm_part.rso`) link by symbol name against
+the disc's symbol table (`symbol_file`, a `.sel`), and live in MEM2: take the dump with
+`BKR_DUMPMEM2=1` (written to `mem2_dump.bin`), copy it to `out/<game ID>/mem2_dump.bin` and
+run `tools/rso.py <game ID>`, which prints the entry. It has one more value, `stubs`: calls
+from MEM2 can't reach `main.dol` directly, so the game writes a 24-byte jump stub per
+exported symbol into a block below the module (`tools/rso_link.py` explains the layout).
+`python tools/rso_link.py <module.rso> <base> <bss> <stubs> <.sel> <main.dol> --verify
+<mem2_dump.bin>` checks it.
+
+A release without a `"module"` while another release of the same game has one gets a
+warning from `tools/build_generated.py`: it surely links the same module, which would then
+be interpreted.
 
 ## Still Black Knight-specific (not yet per-game)
 

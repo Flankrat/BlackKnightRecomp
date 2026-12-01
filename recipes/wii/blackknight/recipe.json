@@ -17,7 +17,9 @@
         {
             "game_id": "RENE8P",
             "name": "USA",
-            "ns": "rene8p"
+            "ns": "rene8p",
+            "module": { "file": "files/hbm_part.rso", "base": "900022E0", "bss": "91754BE0", "stubs": "90000860",
+                        "code_hash": "e9637ac0aa999d25" }
         },
         {
             "game_id": "RENP8P",

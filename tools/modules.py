@@ -11,7 +11,12 @@ Image2.cvm). A release's recipe entry names it and records where the game puts i
               "base": "808A4C00", "bss": "80C0D380",    where the game loads it / its .bss
               "code_hash": "bfa520b79f719296" }         FNV-1a 64 of the linked code
 
-This links it the way the game does (tools/rel_link.py), checks the hash (a mismatch stops
+A .rel module is linked against main.dol by module number (tools/rel_link.py). An .rso
+module (Black Knight's HOME menu, files/hbm_part.rso) is linked by symbol name against the
+disc's symbol table (recipe symbol_file, the static .sel module) and also needs "stubs":
+where the game puts its jump stubs to main.dol (tools/rso_link.py).
+
+This links it the way the game does, checks the hash (a mismatch stops
 the build: the result would not be what the game runs), runs the function analysis and
 writes out/<id>/rso_image.bin, rso_functions.json, rso_info.json for tools/recomp.py. The
 runtime uses the recompiled module only once the code in memory has that hash
@@ -32,6 +37,7 @@ from dol import Section                                          # noqa: E402
 from analyze import Analyzer, cross_targets, data_code_pointers   # noqa: E402
 from rso import Image, fnv1a64                                    # noqa: E402
 import rel_link                                                   # noqa: E402
+import rso_link                                                   # noqa: E402
 import cvm                                                        # noqa: E402
 
 
@@ -75,8 +81,16 @@ def main():
     spec = region.module()
     if not spec:
         sys.exit(f'{region.game_id}: the recipe lists no module')
-    rel = read_module(region, spec)
-    linked = rel_link.link(rel, int(spec['base'], 16), int(spec['bss'], 16))
+    raw = read_module(region, spec)
+    base, bss = int(spec['base'], 16), int(spec['bss'], 16)
+    if spec['file'].lower().endswith('.rso'):
+        # imports by name from the disc's symbol table (.sel) and main.dol's sections
+        if not region.sel() or not os.path.exists(region.sel()):
+            sys.exit(f'{region.game_id}: an .rso module needs the disc symbol table (recipe symbol_file)')
+        exports = rso_link.sel_exports(open(region.sel(), 'rb').read(), open(region.base_dol(), 'rb').read())
+        linked = rso_link.link(raw, base, bss, exports, int(spec['stubs'], 16))
+    else:
+        linked = rel_link.link(raw, base, bss)
     begin, end, img = linked.code_range()
     got = f'{fnv1a64(img):016x}'
     if got != spec['code_hash'].lower():

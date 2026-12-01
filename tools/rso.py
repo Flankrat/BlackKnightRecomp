@@ -12,6 +12,10 @@ module in it, runs the normal function analysis over its text and writes, to out
   rso_functions.json  function list (same format as functions.json)
 
   python tools/rso.py GAMEID      (tools/build_generated.py runs it when there is a dump)
+
+It also prints the release's "module" entry for recipe.json (base, bss, stubs, code_hash):
+with that, every build links the module from the disc itself (tools/modules.py,
+tools/rso_link.py) and the dump is no longer needed.
 """
 import json
 import os
@@ -63,6 +67,44 @@ class Image:
         return struct.unpack(f'>{n}I', sec.data[:n * 4])
 
 
+def print_recipe_entry(region, rso, mem, load_base, img):
+    """Works out where the game put the .bss and the jump stubs, and prints the recipe entry."""
+    import rso_link
+
+    def r16(a):
+        return struct.unpack_from('>H', mem, a - DUMP_BASE)[0]
+
+    nsec, secoff = struct.unpack_from('>II', rso, 8)
+    bss_index = next(i for i in range(nsec) if struct.unpack_from('>II', rso, secoff + 8 * i)[0] == 0
+                     and struct.unpack_from('>II', rso, secoff + 8 * i)[1])
+    int_off, int_size, ext_off, ext_size = struct.unpack_from('>IIII', rso, 0x30)
+    rels = [struct.unpack_from('>III', rso, int_off + 12 * k) for k in range(int_size // 12)]
+    # the .bss: a lis/addi (HA/LO) pair pointing into it, read back from memory
+    bss = None
+    for (at, info, add), (at2, info2, add2) in zip(rels, rels[1:]):
+        if info == (bss_index << 8 | 6) and info2 == (bss_index << 8 | 4) and add == add2:
+            lo = r16(load_base + at2)
+            bss = ((r16(load_base + at) << 16) + (lo - 0x10000 if lo & 0x8000 else lo) - add) & 0xFFFFFFFF
+            break
+    # the stubs: where the first call to an import goes, minus its export's place in the table
+    exports = rso_link.sel_exports(open(region.sel(), 'rb').read(), open(region.base_dol(), 'rb').read())
+    imp_off, _imp_size, imp_names = struct.unpack_from('>III', rso, 0x4C)
+    stubs = None
+    for k in range(ext_size // 12):
+        at, info, add = struct.unpack_from('>III', rso, ext_off + 12 * k)
+        if info & 0xFF == 10:   # R_PPC_REL24
+            w = struct.unpack_from('>I', mem, load_base + at - DUMP_BASE)[0]
+            li = w & 0x03FFFFFC
+            target = (load_base + at + (li - 0x04000000 if li & 0x02000000 else li)) & 0xFFFFFFFF
+            name_off = struct.unpack_from('>I', rso, imp_off + 12 * (info >> 8))[0]
+            name = rso[imp_names + name_off:rso.index(b'\0', imp_names + name_off)].decode()
+            stubs = target - rso_link.STUB_SIZE * exports[name][1]
+            break
+    print('recipe.json, this release: "module": { "file": "<path in the install>", '
+          f'"base": "{load_base:08X}", "bss": "{bss or 0:08X}", "stubs": "{stubs or 0:08X}", '
+          f'"code_hash": "{fnv1a64(img):016x}" }}')
+
+
 def main():
     region = by_id(sys.argv[1])
     rso = open(region.rso(), 'rb').read()
@@ -99,6 +141,7 @@ def main():
         an.starts |= extra
     funcs = [f for f in funcs if text_addr <= f.start < text_addr + text_size]
     print(f'{len(funcs)} functions')
+    print_recipe_entry(region, rso, mem, load_base, img)
     open(region.out('rso_image.bin'), 'wb').write(img)
     json.dump([f.to_json() for f in funcs], open(region.out('rso_functions.json'), 'w'))
     json.dump({'text': text_addr, 'size': text_size, 'hash': fnv1a64(img),

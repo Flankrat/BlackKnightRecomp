@@ -43,6 +43,54 @@ class LinkedModule:
         return begin, end, bytes(img)
 
 
+def apply_reloc(sec, pos, typ, S, P):
+    """Applies one relocation of type `typ` at byte `pos` of section `sec` ([addr, size,
+    exec, data]): S is the target address, P the address being patched."""
+    data, size = sec[3], sec[1]
+
+    def put(value, width):
+        if data is None or not 0 <= pos <= size - width:
+            raise ValueError(f'relocation outside its section at +{pos:#x}')
+        struct.pack_into({4: '>I', 2: '>H'}[width], data, pos, value & (0xFFFFFFFF if width == 4 else 0xFFFF))
+
+    def word():
+        return struct.unpack_from('>I', data, pos)[0]
+
+    if typ == R_PPC_ADDR32:
+        put(S, 4)
+    elif typ == R_PPC_ADDR24:
+        put((word() & ~0x03FFFFFC) | (S & 0x03FFFFFC), 4)
+    elif typ in (R_PPC_ADDR16, R_PPC_ADDR16_LO):
+        put(S, 2)
+    elif typ == R_PPC_ADDR16_HI:
+        put(S >> 16, 2)
+    elif typ == R_PPC_ADDR16_HA:
+        put((S >> 16) + (1 if S & 0x8000 else 0), 2)
+    elif typ in (R_PPC_ADDR14, R_PPC_ADDR14_BRTAKEN, R_PPC_ADDR14_BRNTAKEN):
+        put((word() & ~0xFFFC) | (S & 0xFFFC), 4)
+    elif typ == R_PPC_REL24:
+        put((word() & ~0x03FFFFFC) | ((S - P) & 0x03FFFFFC), 4)
+    elif typ in (R_PPC_REL14, R_PPC_REL14_BRTAKEN, R_PPC_REL14_BRNTAKEN):
+        put((word() & ~0xFFFC) | ((S - P) & 0xFFFC), 4)
+    elif typ != R_DOLPHIN_NOP:
+        raise ValueError(f'unknown relocation type {typ}')
+
+
+def verify(m, dump, dump_base):
+    """Compares a linked module with a memory dump starting at dump_base; prints per
+    section and returns 0 if the code matches (data may change once the game runs)."""
+    ok = True
+    for i, a, s, x, d in m.sections:
+        if d is None or not s or a - dump_base + s > len(dump):
+            continue
+        mem = dump[a - dump_base:a - dump_base + s]
+        diff = [o for o in range(0, s, 4) if mem[o:o + 4] != d[o:o + 4]]
+        print(f'section {i}: {"identical" if not diff else f"{len(diff)} words differ, first at {a + diff[0]:08x}"}')
+        ok &= not (x and diff)
+    print('code matches the dump' if ok else 'CODE DIFFERS from the dump')
+    return 0 if ok else 1
+
+
 def link(rel, base, bss):
     """Links the .rel file `rel` (bytes) loaded at `base`, its .bss at `bss`."""
     (mod_id, _next, _prev, nsec, secoff, _name, _namesz, version, bss_size, _reloff, impoff,
@@ -63,15 +111,6 @@ def link(rel, base, bss):
         secs.append([a, size, execu, data])
         addr[i] = a
 
-    def write(sec, pos, value, width):
-        a, size, _, data = secs[sec]
-        if data is None or not 0 <= pos <= size - width:
-            raise ValueError(f'relocation outside section {sec} at +{pos:#x}')
-        struct.pack_into({4: '>I', 2: '>H'}[width], data, pos, value & (0xFFFFFFFF if width == 4 else 0xFFFF))
-
-    def read32(sec, pos):
-        return struct.unpack_from('>I', secs[sec][3], pos)[0]
-
     for k in range(impsize // 8):
         imp_id, rel_off = struct.unpack_from('>II', rel, impoff + 8 * k)
         if imp_id not in (0, mod_id):
@@ -91,27 +130,7 @@ def link(rel, base, bss):
                 continue
             # target: an absolute address in main.dol, or a section of the module itself
             S = addend if imp_id == 0 else (addr[rsec] + addend) & 0xFFFFFFFF
-            P = secs[sec][0] + pos
-            if typ == R_PPC_ADDR32:
-                write(sec, pos, S, 4)
-            elif typ == R_PPC_ADDR24:
-                write(sec, pos, (read32(sec, pos) & ~0x03FFFFFC) | (S & 0x03FFFFFC), 4)
-            elif typ == R_PPC_ADDR16:
-                write(sec, pos, S, 2)
-            elif typ == R_PPC_ADDR16_LO:
-                write(sec, pos, S, 2)
-            elif typ == R_PPC_ADDR16_HI:
-                write(sec, pos, S >> 16, 2)
-            elif typ == R_PPC_ADDR16_HA:
-                write(sec, pos, (S >> 16) + (1 if S & 0x8000 else 0), 2)
-            elif typ in (R_PPC_ADDR14, R_PPC_ADDR14_BRTAKEN, R_PPC_ADDR14_BRNTAKEN):
-                write(sec, pos, (read32(sec, pos) & ~0xFFFC) | (S & 0xFFFC), 4)
-            elif typ == R_PPC_REL24:
-                write(sec, pos, (read32(sec, pos) & ~0x03FFFFFC) | ((S - P) & 0x03FFFFFC), 4)
-            elif typ in (R_PPC_REL14, R_PPC_REL14_BRTAKEN, R_PPC_REL14_BRNTAKEN):
-                write(sec, pos, (read32(sec, pos) & ~0xFFFC) | ((S - P) & 0xFFFC), 4)
-            else:
-                raise ValueError(f'unknown relocation type {typ}')
+            apply_reloc(secs[sec], pos, typ, S, secs[sec][0] + pos)
     return LinkedModule(mod_id, [(i, a, s, x, d) for i, (a, s, x, d) in enumerate(secs)])
 
 
@@ -134,18 +153,7 @@ def main(argv):
     begin, end, img = m.code_range()
     print(f'module {m.id}: code {begin:08x}-{end:08x}, hash {fnv1a64(img):016x}')
     if '--verify' in argv:
-        dump = open(argv[argv.index('--verify') + 1], 'rb').read()
-        ok = True
-        for i, a, s, x, d in m.sections:
-            if d is None or not s:
-                continue
-            mem = dump[a - 0x80000000:a - 0x80000000 + s]
-            diff = [o for o in range(0, s, 4) if mem[o:o + 4] != d[o:o + 4]]
-            # code must match exactly; data may have changed since the game started using it
-            print(f'section {i}: {"identical" if not diff else f"{len(diff)} words differ, first at {a + diff[0]:08x}"}')
-            ok &= not (x and diff)
-        print('code matches the dump' if ok else 'CODE DIFFERS from the dump')
-        return 0 if ok else 1
+        return verify(m, open(argv[argv.index('--verify') + 1], 'rb').read(), 0x80000000)
     return 0
 
 

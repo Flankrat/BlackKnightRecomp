@@ -149,6 +149,11 @@ def main():
                 dump = r.out(dump_name)
                 if os.path.exists(dump) and (not os.path.exists(info) or os.path.getmtime(info) < os.path.getmtime(dump)):
                     run(os.path.join(TOOLS, tool), r.game_id)
+            # another release of this game has a module: this one surely does too, and
+            # without its recipe entry it runs in the interpreter (slow)
+            if not os.path.exists(info) and any(o.module() for o in REGIONS):
+                print(f'WARNING: {r.game_id} ({r.name}) has no "module" in recipe.json: its run-time '
+                      'linked code will be interpreted (slow). See docs/adding-a-game.md, "Code modules".')
     if REFERENCE in analyzed:
         # SDK names: rematch with a given totaldb.dsy, else the recorded names
         run(os.path.join(TOOLS, 'sigdb.py'), REFERENCE.dol(), REFERENCE.out('functions.json'),
