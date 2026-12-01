@@ -60,11 +60,24 @@ plain `$Name` lists; binary `.gct`) come from the recipe,
 and from `--gecko RS9E8P=path/to/codes.ini` on the `build_generated.py` / `stage.py`
 command line. Only writes into the game's code (`.text`: `00`/`02`/`04`/`06` writes and
 `C6` branch writes outside if-blocks) are baked in. The others are listed in
-`out/<game ID>/staging/staged.json` and printed as warnings, not applied: writes into
-data memory, conditionals and pointer codes need the every-frame code handling at run time
-(not written yet), and `C0`/`C2` assembly needs the injected PowerPC recompiled (not
-supported yet). `python tools/gecko.py <codes> --dol main.dol` shows how a code file
-would be sorted without building anything. Tests: `python -m unittest discover -s tools/tests`.
+`out/<game ID>/staging/staged.json` and printed, not baked in: writes into data memory,
+conditionals and pointer codes have to run every frame, which the program does itself (see
+"Gecko codes at run time" below), and `C0`/`C2` assembly needs the injected PowerPC
+recompiled (not supported yet). `python tools/gecko.py <codes> --dol main.dol` shows how a
+code file would be sorted without building anything. Tests:
+`python -m unittest discover -s tools/tests`.
+
+### Gecko codes at run time
+
+The program loads `gecko/<game ID>.ini` (Dolphin game INI: only `[Gecko_Enabled]` codes),
+`.txt` (plain list) or `.gct` next to the exe and runs the codes at the start of every frame
+(`runtime/gecko/gecko_engine.cpp`, called from the VI), like a console's code handler. It
+runs writes (`00`/`02`/`04`/`06`/`08`, base address or pointer), if-blocks (`20`-`2E`,
+`30`-`3E`, `DE` pointer range check, `E0`/`E2`), and the plain base address / pointer codes
+(`40`/`42`/`48`/`4A` without options, `58010000` pointer in pointer). Writes into the game's
+own code are skipped (the recompiled code doesn't read its instructions from memory: bake
+those in at build time); other code types turn off only that code. Everything skipped is
+logged once in the program's log. Tests: `recomparch_gecko_test`.
 
 ## Adding a game (outline)
 

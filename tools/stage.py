@@ -95,8 +95,8 @@ def report(region, info):
     patched = 'unchanged copy of the install' if info['staged_sha1'] == info['base_sha1'] else f'{n} baked writes'
     print(f'{region.game_id}: staged main.dol ({patched})')
     for r in info['runtime']:
-        print(f'  warning: {r["code"]}: {r["lines"][0]}: {r["reason"]} - runs only once code handling '
-              'at run time exists (not applied)')
+        print(f'  note: {r["code"]}: {r["lines"][0]}: {r["reason"]} - not baked in; it runs every frame '
+              'when its code file is gecko/<game ID>.ini next to the program (runtime/gecko)')
     for u in info['unsupported']:
         print(f'  warning: {u["code"]}: {u["reason"]} (not applied)')
 

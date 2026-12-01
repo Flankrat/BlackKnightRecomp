@@ -220,6 +220,18 @@ if(WIN32 OR LINUX)
                                                   RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
                                                   RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
 
+    # recomparch_gecko_test: runs the Gecko code engine on a made-up memory (tools/gecko_test)
+    add_executable(recomparch_gecko_test tools/gecko_test/main.cpp runtime/gecko/gecko_engine.cpp)
+    target_include_directories(recomparch_gecko_test PRIVATE runtime)
+    if(MSVC_FRONTEND)
+        target_compile_options(recomparch_gecko_test PRIVATE /EHsc /utf-8 /std:c++latest)
+    else()
+        target_link_options(recomparch_gecko_test PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
+    set_target_properties(recomparch_gecko_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
+
     # recomparch_mods_test: checks the mod overlay of the disc layer on a synthetic disc (tools/mods_test)
     if(WIN32)
         set(BKR_PLATFORM_DIR runtime/platform/win32)

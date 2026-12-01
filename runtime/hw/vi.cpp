@@ -2,6 +2,7 @@
 #include "hw.h"
 #include "../cpu/cpu.h"
 #include "../kernel/scheduler.h"
+#include "../gecko/gecko.h"
 #include "../log.h"
 
 static uint16_t s_regs[0x80];   // 0x100 bytes of 16-bit registers
@@ -95,6 +96,8 @@ static void OnEvent(uint64_t absHl, int64_t)
     uint32_t hl = (uint32_t)(absHl % total);
     if (hl == 0 || hl == total / 2)
         g_viFieldCount++;
+    if (hl == 0)
+        Gecko_RunFrame();   // Gecko codes run once per frame, at its start (runtime/gecko)
     for (int i = 0; i < 4; i++)
     {
         if (TargetHalfLine(i) == hl)

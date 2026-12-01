@@ -13,6 +13,7 @@
 #include "ios/disc.h"
 #include "ios/ios.h"
 #include "mods/mods.h"
+#include "gecko/gecko.h"
 #include "region.h"
 #include "platform/platform.h"
 
@@ -192,6 +193,7 @@ int main(int argc, char** argv)
         if (!Region_Select(gameId, error)) FATAL("Cannot start the game: {}", error);
     }
     Mods_SetLoaded(Mods_Scan(Mods_Roots(g_config.modsDir), g_config.mods, gameId));
+    Gecko_Init(gameId, dataDir);   // gecko/<game ID>.ini/.txt/.gct next to the exe, if any
     { extern void SettingsUI_SetRelease(const std::string&, const std::string&); SettingsUI_SetRelease(gameId, dataDir); }
     s_dataDir = dataDir;
     s_isoPath = isoPath;

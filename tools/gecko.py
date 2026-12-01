@@ -20,8 +20,10 @@ game's state, so they are runtime codes too. Inserted assembly (C0/C2) needs the
 PowerPC recompiled as extra functions; that is not supported yet ("unsupported").
 
 The runtime and unsupported codes are listed in the result (tools/stage.py writes them to
-out/<id>/staging/staged.json) so they are never silently dropped; running runtime codes
-every frame is a later step.
+out/<id>/staging/staged.json) so they are never silently dropped. The program itself runs
+runtime codes every frame from gecko/<game ID>.ini/.txt/.gct next to the exe
+(runtime/gecko/gecko_engine.cpp); the same file can hold both kinds, since the program
+skips writes into the game's code and this tool bakes them in.
 
 Code types handled (first byte, "po" = pointer variants 0x10 higher):
   00/02/04 8/16/32-bit write (00 and 02 with a repeat count), 06 string write  -> baked when

@@ -309,6 +309,15 @@ level to use it instead.
 * `BlackKnightRecomp.log` lists the files each mod replaces and warns when two enabled mods
   replace the same file (the one higher in the load order wins).
 
+**Gecko codes** (cheats and small tweaks): put the game's codes in `gecko/<game ID>.ini`
+next to the executable (for example `gecko/RENE8P.ini`; a Dolphin game settings file works
+as it is: only the codes listed under `[Gecko_Enabled]` run), or as a plain list
+(`gecko/<game ID>.txt`: a `$Name` line, then the code lines) or a `.gct` file. They run at
+the start of every frame, like on a console. Codes that change the game's own instructions
+and assembly codes (`C0`/`C2`) don't work this way: the first can be built into the game
+(see [docs/adding-a-game.md](docs/adding-a-game.md)), the second are not supported yet; the
+log names every code that was skipped and why.
+
 ## Testing
 
 * `tools/smoke_test.ps1 [-Fps60]`: boots into mission 1 with a scripted input run and

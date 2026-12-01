@@ -634,7 +634,10 @@ InstallResult ModInstall_Archive(const fs::path& archive, const InstallSource& s
         res.message = std::format("{} is a Riivolution patch, which the PC version does not support; it was not installed.", label);
         return res;
     }
-    if (!cheats.empty()) res.notes.push_back(std::format("Skipped cheat/patch codes ({}): the PC version cannot use them.", FileName(cheats[0])));
+    if (!cheats.empty())
+        res.notes.push_back(std::format("Skipped cheat/patch codes ({}): not installed as a mod. Gecko codes work when put "
+                                        "in gecko\\<game ID>.ini next to the program (see the README).",
+                                        FileName(cheats[0])));
     if (!dolphin.empty()) res.notes.push_back(std::format("Skipped Dolphin settings ({}): use the game's own settings instead.", FileName(dolphin[0])));
 
     // mirror roots nested in another one (an "Additional Files" folder holding an
