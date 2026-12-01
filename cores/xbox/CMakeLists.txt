@@ -1,17 +1,21 @@
+# SPDX-License-Identifier: MIT (cores/xbox/LICENSE)
 # RecompArch: the original Xbox core (recipes whose "core" is core_xbox).
 #
 # Built on xboxrecomp (github.com/sp00nznet/xboxrecomp, MIT; its APU library is from xemu,
 # LGPL-2.1-or-later): its Python pipeline turns a game's default.xbe (x86) into C, and its
 # runtime libraries supply the Xbox kernel, D3D8 on D3D11, DirectSound, the APU and input.
-# Its own CMake project, like cores/x360; it builds with MSVC.
+# Its own CMake project, like cores/x360; it builds with clang-cl (MSVC's cl works but can be
+# very slow on the generated code).
 #
-#   cmake -S cores/xbox -B cores/xbox/out/build -G Ninja -DXBOXRECOMP_DIR=<xboxrecomp clone>
+#   python cores/xbox/generate.py <game> --toolkit <xboxrecomp clone>
+#   cmake -S cores/xbox -B cores/xbox/out/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+#         -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DXBOXRECOMP_DIR=<xboxrecomp clone>
 #   cmake --build cores/xbox/out/build
 #
-# For now it builds recomparch_xbox_check (the toolkit's libraries build and link here,
-# without any game). A game's program comes with its disc: the pipeline's output and the
-# game's main.c, following xboxrecomp's templates/new-game (docs/adding-a-game.md, "Original
-# Xbox games").
+# recomparch_xbox_check is always built (the toolkit's libraries build and link here,
+# without any game). Every recipe with "core": "core_xbox" whose recompiled code exists
+# (cores/xbox/generate.py <game>) gets its program (cores/xbox/game.cmake), built into
+# out/cores/xbox/ where RecompArch's launcher starts it.
 cmake_minimum_required(VERSION 3.20)
 project(RecompArchXbox C CXX)
 
@@ -24,21 +28,44 @@ if(NOT XBOXRECOMP_DIR OR NOT EXISTS "${XBOXRECOMP_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "XBOXRECOMP_DIR must point at a clone of github.com/sp00nznet/xboxrecomp (v0.18.0 is known to build)")
 endif()
 
+set(RECOMP_GAMES "" CACHE STRING "Xbox games to build (recipe folder names, ;-separated); empty: every one with recompiled code")
+set(RECOMP_XBOX_OUT_DIR "${RECOMPARCH_ROOT}/out/cores/xbox" CACHE PATH "Folder the games' programs are built into")
+
 add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX)
+# The generated C is best compiled with clang-cl (Visual Studio's "C++ Clang Compiler for
+# Windows"): MSVC's optimizer can run for half an hour or more on a single generated file
+# (it did on Sonic Riders' DirectSound code), which clang-cl compiles in seconds.
+if(MSVC AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    message(WARNING "cores/xbox: building with MSVC's cl; some generated files can take very long. "
+                    "Configure with -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl instead.")
+endif()
+
+# the licences the games' programs need next to them; tools/package.ps1 ships the folder
+configure_file("${XBOXRECOMP_DIR}/LICENSE" "${RECOMP_XBOX_OUT_DIR}/licenses/xboxrecomp-LICENSE.txt" COPYONLY)
+if(EXISTS "${XBOXRECOMP_DIR}/LICENSES/LGPL-2.1.txt")
+    configure_file("${XBOXRECOMP_DIR}/LICENSES/LGPL-2.1.txt" "${RECOMP_XBOX_OUT_DIR}/licenses/xemu-apu-LGPL-2.1.txt" COPYONLY)
+endif()
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${RECOMP_XBOX_OUT_DIR}/licenses/RecompArch-xbox-LICENSE.txt" COPYONLY)
 add_subdirectory("${XBOXRECOMP_DIR}" xboxrecomp)
 
 # No game needed: the toolkit's libraries build and link with this project
 add_executable(recomparch_xbox_check selftest/main.c)
 target_link_libraries(recomparch_xbox_check PRIVATE xbox_kernel)
 
-# the recipes of this core (games are added once they have a disc and a pipeline run)
+include(game.cmake)
+
+# the recipes of this core
 file(GLOB recipes CONFIGURE_DEPENDS "${RECOMPARCH_ROOT}/recipes/*/*/recipe.json")
 foreach(json ${recipes})
     file(READ "${json}" j)
     string(JSON core ERROR_VARIABLE no_core GET "${j}" core)
-    if(NOT no_core AND core STREQUAL "core_xbox")
-        get_filename_component(dir "${json}" DIRECTORY)
-        get_filename_component(game "${dir}" NAME)
-        message(STATUS "Xbox game ${game}: recipe found; its program is not set up yet (needs the disc)")
+    if(no_core OR NOT core STREQUAL "core_xbox")
+        continue()
     endif()
+    get_filename_component(dir "${json}" DIRECTORY)
+    get_filename_component(game "${dir}" NAME)
+    if(RECOMP_GAMES AND NOT game IN_LIST RECOMP_GAMES)
+        continue()
+    endif()
+    recomparch_xbox_game("${dir}")
 endforeach()

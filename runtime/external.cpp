@@ -56,7 +56,13 @@ std::vector<std::string> External_Args(const GameInfo& game, const fs::path& dat
             a.push_back("--app.root=" + std::string(r.begin(), r.end()));
         }
     }
-    // core_xbox (xboxrecomp): no command line yet; it runs in the game's folder (External_Run)
+    else
+    {
+        // core_xbox (cores/xbox/host/main.c): the game's folder; the xboxrecomp runtime has
+        // no settings on its command line
+        a.push_back("--game");
+        a.push_back(dataDir);
+    }
     return a;
 }
 

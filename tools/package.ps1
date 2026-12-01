@@ -9,18 +9,28 @@
 # config.ini inside the folder are stored relative to it, so the folder can be copied or
 # moved to another PC. On first run the exe asks for the player's disc image and installs
 # the data into game/.
-param([string]$App = "")
+# A game of another core (Xbox 360, Xbox) also gets its own program: the folder's exe is the
+# launcher (that game's standalone build) and the program, built by cores/x360 or cores/xbox
+# into out/cores/<console>/, goes to cores/<console>/ inside the folder with its libraries
+# and licences, where the launcher starts it.
+# For the developer's own folders (tools/package_all.ps1):
+#   -LinkGameData  game/<release id> in the folder links (NTFS junction) to the repo's
+#                  installed game/<release id> instead of being installed again
+#   -CopySaves     copies out/nand (saves, memory cards) into the folder if it has none yet
+#   -From          the build's output folder (default out; RECOMP_OUT_DIR of the build)
+param([string]$App = "", [switch]$LinkGameData, [switch]$CopySaves, [string]$From = "")
 $root = Split-Path $PSScriptRoot
+$outDir = if ($From) { (Resolve-Path $From).Path } else { Join-Path $root "out" }
 if (-not $App) {
     # newest program in out/ (not the helper tools or the instrumented _counts build)
-    $pick = Get-ChildItem (Join-Path $root "out") -Filter *.exe -ErrorAction SilentlyContinue |
+    $pick = Get-ChildItem $outDir -Filter *.exe -ErrorAction SilentlyContinue |
         Where-Object { $_.BaseName -notlike 'recomparch_*' -and $_.BaseName -notlike '*_counts' } |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $pick) { throw "build first (cmake --build --preset windows-clang)" }
     $App = $pick.BaseName
 }
 $dist = Join-Path $root "dist\$App"
-$exe = Join-Path $root "out\$App.exe"
+$exe = Join-Path $outDir "$App.exe"
 if (-not (Test-Path $exe)) { throw "out\$App.exe does not exist: build it first (RECOMP_GAMES picks the program)" }
 "packaging $App"
 New-Item -ItemType Directory -Force $dist | Out-Null
@@ -30,7 +40,40 @@ Copy-Item (Join-Path $root "README.md") $dist -Force
 Copy-Item (Join-Path $root "LICENSE") $dist -Force   # GPL-2.0: the licence travels with the binary
 # licences of the libraries built into the exe (collected by the build)
 New-Item -ItemType Directory -Force (Join-Path $dist "licenses") | Out-Null
-Copy-Item -Force (Join-Path $root "out\licenses\*") (Join-Path $dist "licenses")
+Copy-Item -Force (Join-Path $outDir "licenses\*") (Join-Path $dist "licenses")
+# the game's recipe (by app_name): its core and releases
+$recipe = $null
+foreach ($j in Get-ChildItem (Join-Path $root "recipes\*\*\recipe.json")) {
+    $r = Get-Content $j.FullName -Raw | ConvertFrom-Json
+    if ($r.app_name -eq $App) { $recipe = $r }
+}
+# another core's game: its program and everything next to it (libraries, licences)
+if ($recipe -and $recipe.core -in @("core_x360", "core_xbox")) {
+    $console = $recipe.console
+    $progDir = Join-Path $root "out\cores\$console"
+    if (-not (Test-Path (Join-Path $progDir "$App.exe"))) { throw "out\cores\$console\$App.exe does not exist: build cores\$console first" }
+    $to = Join-Path $dist "cores\$console"
+    New-Item -ItemType Directory -Force $to | Out-Null
+    Copy-Item (Join-Path $progDir "$App.exe") $to -Force
+    Get-ChildItem $progDir -Filter *.dll | Copy-Item -Destination $to -Force
+    if (Test-Path (Join-Path $progDir "licenses")) { Copy-Item (Join-Path $progDir "licenses") $to -Recurse -Force }
+    "  + cores\$console\$App.exe"
+}
+if ($LinkGameData -and $recipe) {
+    foreach ($rel in $recipe.releases) {
+        $id = if ($rel.game_id) { $rel.game_id } else { $rel.id }
+        $src = Join-Path $root "game\$id"
+        $link = Join-Path $dist "game\$id"
+        if ((Test-Path $src) -and -not (Test-Path $link)) {
+            New-Item -ItemType Junction -Path $link -Target $src | Out-Null
+            "  + game\$id -> $src"
+        }
+    }
+}
+if ($CopySaves -and -not ($recipe -and $recipe.core -in @("core_x360", "core_xbox")) -and (Test-Path (Join-Path $root "out\nand")) -and -not (Test-Path (Join-Path $dist "nand"))) {
+    Copy-Item (Join-Path $root "out\nand") (Join-Path $dist "nand") -Recurse
+    "  + nand (saves copied from out\nand)"
+}
 # Ship a precompiled shader cache: the GX states recorded in data/shadercache (plus any the
 # development build has seen in out/shadercache), compiled here with Microsoft's HLSL
 # compiler. A fresh install then does not compile on first play, and under Wine/Proton the
@@ -49,7 +92,8 @@ foreach ($k in "vs_keys.bin", "ps_keys.bin") {
 if ($LASTEXITCODE -ne 0) { throw "shader precompilation failed" }
 @"
 You don't need to put anything here. Start $App.exe and select your own disc image
-(ISO, RVZ, WIA or WBFS) in the file dialog, wherever it is on your PC. The launcher
+(ISO, RVZ, WIA or WBFS; for an Xbox or Xbox 360 game an ISO, or the default.xex /
+default.xbe of the extracted game folder) in the file dialog, wherever it is on your PC. The launcher
 installs the game data into this folder (game\<game ID>\); the image is not needed afterwards.
 
 This whole program folder is portable: the game data, saves, settings and mods all stay

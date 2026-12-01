@@ -215,14 +215,37 @@ LICENSE files) and must never take code from `runtime/` or `tools/`.
 Built on [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) (MIT; its APU library from
 xemu is LGPL-2.1-or-later): a Python pipeline (Python 3.10+ with `capstone`) turns a game's
 `default.xbe` (x86) into C, and its runtime libraries supply the Xbox kernel, D3D8 on D3D11,
-DirectSound, the APU and input. `cores/xbox` is its own CMake project (MSVC):
-`cmake -S cores/xbox -B cores/xbox/out/build -G Ninja -DXBOXRECOMP_DIR=<xboxrecomp clone>`.
-Version 0.18.0 is known to build. So far it builds `recomparch_xbox_check` (the toolkit's
-libraries link). The launcher already installs original Xbox discs the same way (ISO or
-`default.xbe`; the title ID comes from the XBE certificate) and starts
-`cores/xbox/<app_name>` in the game's folder; a game's program is set up when its disc is dumped, following xboxrecomp's
-`docs/GETTING_STARTED.md` and `templates/new-game` (extract the XBE with `extract-xiso`,
-run the pipeline, add the game's `main.c`).
+DirectSound, the APU and input. Version 0.18.0 is the one this was set up with.
+
+1. Install the game from the launcher or with `out/recomparch_install <image> game/<release id>`
+   (an ISO of the disc or the extracted folder's `default.xbe`; the title ID comes from the
+   XBE certificate and picks the release by its `title_id`).
+2. The recipe, `recipes/xbox/<game>/recipe.json`: `"core": "core_xbox"`, `app_name`,
+   `releases` (`id`, `name`, `title_id`) and `extra_sections`: the code sections besides
+   `.text` that the pipeline must translate too. The XDK libraries a game links statically
+   are sections of their own (`D3D`, `DSOUND`, `XGRPH`, `XPP`, ...); the pipeline's
+   disassembler names the ones calls go into ("Add it with --extra-sections ..."). Optional
+   `hooks/*.c`: the game's own replacement functions.
+3. `python cores/xbox/generate.py <game> --toolkit <xboxrecomp clone>` runs the pipeline on
+   the installed XBE (parser, disassembler, function identification, calling conventions,
+   recompiler) and writes the C to `out/xbox/<game>/gen/`. It is the game's own code, so it
+   never goes into the repo. Sonic Riders: 7,244 functions, 1.2 million lines, under two
+   minutes.
+4. Build with clang-cl (MSVC's optimizer ran for over 25 minutes on one generated file
+   without finishing; clang-cl compiles it in seconds):
+
+   ```
+   cmake -S cores/xbox -B cores/xbox/out/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DXBOXRECOMP_DIR=<xboxrecomp clone>
+   cmake --build cores/xbox/out/build
+   ```
+   (from a Developer PowerShell; clang-cl is Visual Studio's "C++ Clang Compiler for
+   Windows"). The program, `out/cores/xbox/<app_name>.exe`, is the game's host
+   (`cores/xbox/host/main.c`, xboxrecomp's template with the game folder from `--game
+   <folder>`) linked with the generated code and the toolkit's libraries; it logs to
+   `<app_name>.log` next to itself (`RECOMP_CONSOLE=1` shows a console instead).
+5. Start it from the launcher (Play passes `--game <install>`), or directly. Bringing a
+   game up is iterative from here: xboxrecomp's `docs/GETTING_STARTED.md` (steps 7 to 9)
+   describes reading the log and adding overrides.
 
 ## Still Black Knight-specific (not yet per-game)
 

@@ -208,7 +208,9 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     bool external = st.status == DataStatus::Ok && Game_IsExternal(cur);
     if (external)
     {
-        ImGui::TextDisabled("Runs in its own program (%s), started with the settings from here.", cur->program);
+        ImGui::TextDisabled(strcmp(cur->core, "core_x360") == 0 ? "Runs in its own program (%s), started with the settings from here."
+                                                                : "Runs in its own program (%s).",
+                            cur->program);
     }
     else if (st.status == DataStatus::Ok)
     {
@@ -274,8 +276,10 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
 
     ImGui::Spacing();
     ImGui::SeparatorText("Controls");
-    if (external)
+    if (external && strcmp(cur->core, "core_x360") == 0)
         ImGui::TextDisabled("In game: F4 opens the game's own settings (controls, more graphics options).");
+    else if (external)
+        ImGui::TextDisabled("Controllers work like an Xbox controller.");
     else
         ImGui::TextDisabled("In game: View (Back) or F1 opens the settings. View + Start is the Wii HOME button.");
 }

@@ -41,6 +41,16 @@ else()
     find_package(rexglue 0.12 REQUIRED CONFIG)
 endif()
 
+# the licences the games' programs need next to them (the SDK's third-party ones, ReXGlue's
+# notice, and this core's MIT licence); tools/package.ps1 ships the folder with each game
+if(REXSDK_PREFIX AND EXISTS "${REXSDK_PREFIX}/licenses")
+    file(COPY "${REXSDK_PREFIX}/licenses/" DESTINATION "${RECOMP_X360_OUT_DIR}/licenses")
+    if(EXISTS "${REXSDK_PREFIX}/bin/rexglue-NOTICE.txt")
+        file(COPY "${REXSDK_PREFIX}/bin/rexglue-NOTICE.txt" DESTINATION "${RECOMP_X360_OUT_DIR}/licenses")
+    endif()
+endif()
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${RECOMP_X360_OUT_DIR}/licenses/RecompArch-x360-LICENSE.txt" COPYONLY)
+
 # No game needed: the compiler and the SDK work
 add_executable(recomparch_x360_check selftest/main.cpp)
 target_link_libraries(recomparch_x360_check PRIVATE rex::sdk)

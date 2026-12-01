@@ -36,6 +36,9 @@ endif()
 set(RECOMP_GAMES "" CACHE STRING "Games to build in (recipe folder names, ;-separated); empty: all of them")
 set(RECOMP_APP_NAME "" CACHE STRING "Name of the exe, log file and data folder (empty: automatic)")
 set(RECOMP_APP_TITLE "" CACHE STRING "Title of the launcher window (empty: automatic)")
+# where the programs and tools are built (tools/package_all.ps1 builds each game's program
+# in its own folder, so the development build's out/ isn't overwritten)
+set(RECOMP_OUT_DIR "${CMAKE_SOURCE_DIR}/out" CACHE PATH "Folder the programs and tools are built into")
 set(RECOMP_SUPPORTED_CORES core_gc_wii)
 set(RECOMP_EXTERNAL_CORES core_x360 core_xbox)
 file(GLOB ALL_RECIPES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/recipes/*/*/recipe.json)
@@ -242,9 +245,9 @@ if(WIN32 OR LINUX)
     if(MSVC_FRONTEND)
         target_compile_options(recomparch_install PRIVATE /EHsc /utf-8)
     endif()
-    set_target_properties(recomparch_install PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
-                                                 RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
-                                                 RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
+    set_target_properties(recomparch_install PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
+                                                 RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
+                                                 RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
 
     include(cmake/mod_deps.cmake)
 
@@ -255,9 +258,9 @@ if(WIN32 OR LINUX)
     if(MSVC_FRONTEND)
         target_compile_options(recomparch_wiimote_test PRIVATE /EHsc /utf-8)
     endif()
-    set_target_properties(recomparch_wiimote_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
-                                                  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
-                                                  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
+    set_target_properties(recomparch_wiimote_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
 
     # recomparch_pad_test: checks the GameCube controller status of the PAD HLE (tools/pad_test)
     add_executable(recomparch_pad_test tools/pad_test/main.cpp runtime/input/pad_status.cpp)
@@ -265,9 +268,9 @@ if(WIN32 OR LINUX)
     if(MSVC_FRONTEND)
         target_compile_options(recomparch_pad_test PRIVATE /EHsc /utf-8)
     endif()
-    set_target_properties(recomparch_pad_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
-                                                  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
-                                                  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
+    set_target_properties(recomparch_pad_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
 
     # recomparch_config_test: checks that config.ini paths keep the program folder portable
     # (relative inside the folder, tools/config_test)
@@ -280,9 +283,9 @@ if(WIN32 OR LINUX)
         target_compile_options(recomparch_config_test PRIVATE -include ${CMAKE_SOURCE_DIR}/runtime/platform/compat.h)
         target_link_options(recomparch_config_test PRIVATE -static-libstdc++ -static-libgcc)
     endif()
-    set_target_properties(recomparch_config_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
-                                                  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
-                                                  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
+    set_target_properties(recomparch_config_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
 
     # recomparch_gecko_test: runs the Gecko code engine on a made-up memory (tools/gecko_test)
     add_executable(recomparch_gecko_test tools/gecko_test/main.cpp runtime/gecko/gecko_engine.cpp)
@@ -292,9 +295,9 @@ if(WIN32 OR LINUX)
     else()
         target_link_options(recomparch_gecko_test PRIVATE -static-libstdc++ -static-libgcc)
     endif()
-    set_target_properties(recomparch_gecko_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
-                                                  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
-                                                  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
+    set_target_properties(recomparch_gecko_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
 
     # recomparch_mods_test: checks the mod overlay of the disc layer on a synthetic disc (tools/mods_test)
     if(WIN32)
@@ -320,9 +323,9 @@ if(WIN32 OR LINUX)
     if(MSVC_FRONTEND)
         target_compile_options(recomparch_mods_test PRIVATE /EHsc /std:c++latest /utf-8)
     endif()
-    set_target_properties(recomparch_mods_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
-                                                   RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
-                                                   RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
+    set_target_properties(recomparch_mods_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
+                                                   RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
+                                                   RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
 endif()
 
 # ---------------------------------------------------------------- SDL3
@@ -533,9 +536,9 @@ else()
 endif()
 # the scripts in tools/ and the shader cache expect the game in out/
 set_target_properties(RecompArch PROPERTIES OUTPUT_NAME ${APP_NAME}
-                                                   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
-                                                   RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
-                                                   RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
+                                                   RUNTIME_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
+                                                   RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
+                                                   RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
 if(BKR_CALL_COUNTS)
     set_target_properties(RecompArch PROPERTIES OUTPUT_NAME ${APP_NAME}_counts)
 endif()
@@ -546,14 +549,14 @@ file(DOWNLOAD https://raw.githubusercontent.com/encounter/nod/v2.0.0-alpha.12/LI
 file(DOWNLOAD https://raw.githubusercontent.com/nlohmann/json/v3.12.0/LICENSE.MIT ${BKR_LICENSES}/nlohmann-json-LICENSE.MIT.txt
      EXPECTED_HASH SHA256=46a65cffd1ea955132d95a8dd921640714a8d6b537d2e4e482d31145ae95b603)
 add_custom_command(TARGET RecompArch POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_SOURCE_DIR}/out/licenses
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${RECOMP_OUT_DIR}/licenses
     COMMAND ${CMAKE_COMMAND} -E copy ${BKR_LICENSES}/nod-LICENSE-MIT.txt ${BKR_LICENSES}/nlohmann-json-LICENSE.MIT.txt
-            ${CMAKE_SOURCE_DIR}/out/licenses/
-    COMMAND ${CMAKE_COMMAND} -E copy ${sdl3_SOURCE_DIR}/LICENSE.txt ${CMAKE_SOURCE_DIR}/out/licenses/SDL3-LICENSE.txt
-    COMMAND ${CMAKE_COMMAND} -E copy ${imgui_SOURCE_DIR}/LICENSE.txt ${CMAKE_SOURCE_DIR}/out/licenses/imgui-LICENSE.txt
-    COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/libarchive/src/bkr_libarchive/COPYING ${CMAKE_SOURCE_DIR}/out/licenses/libarchive-COPYING.txt
-    COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/zlib/src/bkr_zlib/LICENSE ${CMAKE_SOURCE_DIR}/out/licenses/zlib-LICENSE.txt
-    COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/xz/src/bkr_lzma/COPYING.0BSD ${CMAKE_SOURCE_DIR}/out/licenses/liblzma-COPYING.0BSD.txt
+            ${RECOMP_OUT_DIR}/licenses/
+    COMMAND ${CMAKE_COMMAND} -E copy ${sdl3_SOURCE_DIR}/LICENSE.txt ${RECOMP_OUT_DIR}/licenses/SDL3-LICENSE.txt
+    COMMAND ${CMAKE_COMMAND} -E copy ${imgui_SOURCE_DIR}/LICENSE.txt ${RECOMP_OUT_DIR}/licenses/imgui-LICENSE.txt
+    COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/libarchive/src/bkr_libarchive/COPYING ${RECOMP_OUT_DIR}/licenses/libarchive-COPYING.txt
+    COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/zlib/src/bkr_zlib/LICENSE ${RECOMP_OUT_DIR}/licenses/zlib-LICENSE.txt
+    COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/xz/src/bkr_lzma/COPYING.0BSD ${RECOMP_OUT_DIR}/licenses/liblzma-COPYING.0BSD.txt
     VERBATIM)
 if(WIN32)
     target_compile_definitions(RecompArch PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)

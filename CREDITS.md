@@ -43,7 +43,9 @@ installs them and starts their program (runtime/external.cpp) but never links an
 code. ReXGlue's runtime contains Apache-2.0 code (glslang), which can't be combined with
 GPL-2.0-only code in one executable. RecompArch's own files of the Xbox 360 core,
 `cores/x360/` and `recipes/x360/`, are under the MIT licence (the LICENSE file in each)
-instead of the GPL-2.0-only licence of the rest of RecompArch.
+instead of the GPL-2.0-only licence of the rest of RecompArch. `cores/xbox/` is MIT too:
+its host program (`cores/xbox/host/main.c`) is based on xboxrecomp's MIT-licensed
+`templates/new-game` (its licence is in `cores/xbox/LICENSE-xboxrecomp`).
 
 The launcher's reader of Xbox and Xbox 360 discs (runtime/install/xbox_disc.cpp: the XDVDFS
 file system, XEX2 and XBE headers for the title ID) is written for RecompArch from public

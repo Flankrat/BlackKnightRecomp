@@ -1,5 +1,5 @@
 {
-    "_comment": "Sonic Free Riders (Xbox 360, Kinect). Not dumped yet (Dec 1 2026): the release's title_id (hex; empty: the installer takes any Xbox 360 disc as this release, for bringing the game up) and everything game-specific come with the dump. The release id is the install folder, game/<id>/. The Xbox 360 core builds it (cores/x360, ReXGlue SDK). The controls are Kinect only: the plan is to replace the game's own pose/gesture results (lean, crouch, jump, boost) with a gamepad's, in hooks/.",
+    "_comment": "Sonic Free Riders (Xbox 360, Kinect). USA/Europe disc (title 5345084D, dumped Dec 1 2026). The release id is the install folder, game/<id>/. The Xbox 360 core builds it (cores/x360, ReXGlue SDK). The controls are Kinect only: the plan is to replace the game's own pose/gesture results (lean, crouch, jump, boost) with a gamepad's, in hooks/.",
     "title": "Sonic Free Riders",
     "console": "x360",
     "core": "core_x360",
@@ -7,6 +7,6 @@
     "app_title": "Sonic Free Riders - Recompiled",
     "release_names": "USA",
     "releases": [
-        { "id": "FREERIDERS_USA", "name": "USA", "title_id": "" }
+        { "id": "FREERIDERS_USA", "name": "USA", "title_id": "5345084D" }
     ]
 }

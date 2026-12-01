@@ -1,0 +1,71 @@
+<#
+.SYNOPSIS
+Builds and packages every game as its own self-contained folder, dist\<program>\, with the
+game's own exe at the top.
+
+.DESCRIPTION
+Usage (from any PowerShell window; Visual Studio 2022 or newer with the C++ workload):
+  powershell -ExecutionPolicy Bypass -File tools\package_all.ps1 [-Games <game>,<game>] [-Help]
+
+  -Games  recipe folder names (e.g. zerogravity,freeriders); default: every game that can be
+          built here
+  -Help   shows this text
+
+For each recipe (recipes\<console>\<game>\recipe.json):
+  GameCube / Wii: needs its recompiled code (generated\<game>\, tools\build_generated.py).
+  Xbox 360 / Xbox: needs its program, built by cores\x360 or cores\xbox into
+                   out\cores\<console>\; the folder's exe is then that game's launcher.
+the game's standalone program is built in build\pkg-<game>\ (MSVC, RelWithDebInfo; its exe in
+build\pkg-<game>\out\, so the development build's out\ isn't touched) and
+tools\package.ps1 -App <program> -LinkGameData -CopySaves puts it into dist\<program>\:
+the exe, its shader cache and licences, the installed game data linked from the repo's
+game\<release id>\ (no second copy), and the saves from out\nand if the folder has none.
+Games that can't be built yet are listed and skipped. Each build's log is in
+build\pkg-<game>\package.log. Exit code 1 if any game failed.
+#>
+param([string[]]$Games = @(), [switch]$Help)
+if ($Help) { Get-Help $MyInvocation.MyCommand.Path -Detailed; exit 0 }
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+# "a,b" arrives as one string through powershell -File: split it
+$Games = @($Games | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+
+# the MSVC x64 developer environment (cl, link, Windows SDK, VS's CMake and Ninja)
+if (-not $env:VSCMD_VER) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $vsDir = & $vswhere -latest -products * -version '[17.0,)' `
+        -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+    if (-not $vsDir) { Write-Host 'Visual Studio 2022 or newer with the C++ workload is required'; exit 1 }
+    Import-Module (Join-Path $vsDir 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+    Enter-VsDevShell -VsInstallPath $vsDir -SkipAutomaticLocation -Arch amd64 -HostArch amd64 -DevCmdArguments '-no_logo' | Out-Null
+}
+
+$failed = @()
+foreach ($json in Get-ChildItem (Join-Path $root 'recipes\*\*\recipe.json') | Sort-Object FullName) {
+    $game = $json.Directory.Name
+    if ($Games.Count -and $game -notin $Games) { continue }
+    $r = Get-Content $json.FullName -Raw | ConvertFrom-Json
+    $app = $r.app_name
+    # what this game needs before its folder can be made
+    if ($r.core -eq 'core_gc_wii') {
+        if (-not (Test-Path (Join-Path $root "generated\$game\sources.cmake"))) {
+            "skip $game ($app): no recompiled code yet (python tools\build_generated.py with the game installed)"; continue
+        }
+    } elseif ($r.core -in @('core_x360', 'core_xbox')) {
+        if (-not (Test-Path (Join-Path $root "out\cores\$($r.console)\$app.exe"))) {
+            "skip $game ($app): its program isn't built (cores\$($r.console), docs\adding-a-game.md)"; continue
+        }
+    } else { "skip $game ($app): core $($r.core) isn't supported"; continue }
+
+    "== $game -> dist\$app"
+    $bin = Join-Path $root "build\pkg-$game"
+    New-Item -ItemType Directory -Force $bin | Out-Null
+    $log = Join-Path $bin 'package.log'
+    # cmd does the redirection: the log gets the tools' own bytes, and stderr isn't an error
+    cmd /d /c "cmake -S `"$root`" -B `"$bin`" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DRECOMP_GAMES=$game -DRECOMP_APP_NAME= -DRECOMP_APP_TITLE= `"-DRECOMP_OUT_DIR=$bin\out`" > `"$log`" 2>&1 && cmake --build `"$bin`" >> `"$log`" 2>&1"
+    if ($LASTEXITCODE -ne 0) { "   build FAILED (log: $log)"; $failed += $game; continue }
+    & powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'package.ps1') -App $app -From (Join-Path $bin 'out') -LinkGameData -CopySaves
+    if ($LASTEXITCODE -ne 0) { "   packaging FAILED"; $failed += $game }
+}
+if ($failed.Count) { "failed: $($failed -join ', ')"; exit 1 }
+"done: the game folders are in $(Join-Path $root 'dist')"

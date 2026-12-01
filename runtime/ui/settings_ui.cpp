@@ -429,6 +429,12 @@ float HelpHeight() { return ImGui::GetTextLineHeightWithSpacing() * 3; }
 void SettingsUI_Draw(SettingsHost host)
 {
     s_help = nullptr;
+    // an original Xbox game's program takes no settings from here yet
+    if (ExternalGame() && strcmp(Game_Current()->core, "core_xbox") == 0)
+    {
+        ImGui::TextDisabled("%s's program has no settings here yet.", Game_Current()->title);
+        return;
+    }
     if (ImGui::BeginTabBar("settings"))
     {
         struct Tab { const char* name; void (*draw)(SettingsHost); };

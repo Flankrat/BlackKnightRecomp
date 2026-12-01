@@ -1,12 +1,13 @@
 {
-    "_comment": "Sonic Riders (original Xbox). Not dumped yet (Dec 1 2026): the release's title_id (hex; empty: the installer takes any Xbox disc as this release) and everything game-specific come with the dump. The release id is the install folder, game/<id>/. Built by the original Xbox core (cores/xbox, xboxrecomp).",
+    "_comment": "Sonic Riders (original Xbox), USA (title 53450087, dumped Dec 1 2026; XBE built 2006-02-03 from XboxSonicR.exe, XDK 5849). Built by the original Xbox core (cores/xbox, xboxrecomp): cores/xbox/generate.py turns the installed default.xbe into C. extra_sections: the XDK libraries the game links statically (D3D8, DirectSound, XGraphics, XPP and PSFD00), swept by the pipeline besides .text.",
     "title": "Sonic Riders",
     "console": "xbox",
     "core": "core_xbox",
     "app_name": "SonicRidersXboxRecomp",
     "app_title": "Sonic Riders (Xbox) - Recompiled",
     "release_names": "USA",
+    "extra_sections": ["D3D", "DSOUND", "PSFD00", "XGRPH", "XPP"],
     "releases": [
-        { "id": "SONICRIDERS_USA", "name": "USA", "title_id": "" }
+        { "id": "SONICRIDERS_USA", "name": "USA", "title_id": "53450087" }
     ]
 }
