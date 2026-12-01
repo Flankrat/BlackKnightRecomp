@@ -273,6 +273,7 @@ void HW_Init()
     EXI_Init();
     DSP_Init();
     SI_Init();
+    DI_Init();
     IPC_Init();
     GX_Init();
 }

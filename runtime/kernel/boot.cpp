@@ -1,6 +1,7 @@
-// HLE of the Wii boot path (IOS memory setup + BS2 + apploader effects).
+// HLE of the boot path (IOS memory setup + BS2 + apploader effects): Wii, or GameCube.
 #include "boot.h"
 #include "memory.h"
+#include "../hw/hw.h"
 #include "../ios/disc.h"
 #include "../log.h"
 
@@ -25,10 +26,38 @@ static std::vector<uint8_t> LoadHostFile(const std::string& p)
 
 static inline uint32_t BE32(const uint8_t* p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
 
+static uint32_t LoadDolAndFst(const std::string& dataDir, uint32_t fstTop);
+
+// The globals a GameCube's boot ROM (IPL) and apploader leave in low memory (Dolphin's
+// EmulatedBS2_GC, YAGCD). A GameCube game's OS reads these instead of the Wii's IOS values.
+static void SetupGameCubeGlobals()
+{
+    const uint32_t L = 0x80000000;
+    Write32(L | 0x0020, 0x0D15EA5E);   // booted by the IPL
+    Write32(L | 0x0024, 0x00000001);   // boot info version
+    Write32(L | 0x0028, MEM1_SIZE);    // physical memory size
+    Write32(L | 0x002C, 0x00000003);   // console type: retail (production board)
+    Write32(L | 0x00CC, 0);            // TV mode: NTSC (the OS switches to the game's mode itself)
+    Write32(L | 0x00D0, 0x01000000);   // ARAM size: 16 MiB, no expansion
+    Write32(L | 0x00F0, MEM1_SIZE);    // simulated memory size
+    // Clock speeds. The game derives its timer rate from the bus speed (OS_BUS_CLOCK / 4),
+    // and the runtime's timebase runs at the Wii's rate (TB_FREQ, cpu/cpu.h), so the Wii's
+    // bus speed keeps the game's time right even though a GameCube's bus is slower.
+    Write32(L | 0x00F8, 0x0E7BE2C0);
+    Write32(L | 0x00FC, 0x2B73A840);
+    Write16(L | 0x30E0, 0);            // no buttons held at boot (PAD, reset handling)
+}
+
 uint32_t Boot_Setup(const std::string& dataDir)
 {
     const uint32_t L = 0x80000000;
     memset(GuestPtr(L), 0, 0x4000);
+    if (g_isGameCube)
+    {
+        SetupGameCubeGlobals();
+        memcpy(GuestPtr(L), Disc_Header(), 0x20);   // disc id
+        return LoadDolAndFst(dataDir, 0x81800000);   // the FST goes at the very top of MEM1
+    }
 
     // --- IOS55 memory values
     Write32(L | 0x3100, MEM1_SIZE);
@@ -89,8 +118,15 @@ uint32_t Boot_Setup(const std::string& dataDir)
     // disc id
     memcpy(GuestPtr(L), Disc_Header(), 0x20);
     memcpy(GuestPtr(L | 0x3180), Disc_Header(), 4);
+    // below the IOS-reserved top of MEM1
+    return LoadDolAndFst(dataDir, 0x817FEC60);
+}
 
-    // --- apploader: load the DOL
+// What the apploader does: loads main.dol, clears its BSS, and puts the FST and BI2 at the
+// top of the game's memory (fstTop: the end of the area); returns the DOL entry point.
+static uint32_t LoadDolAndFst(const std::string& dataDir, uint32_t fstTop)
+{
+    const uint32_t L = 0x80000000;
     std::vector<uint8_t> dol = LoadHostFile(dataDir + "/sys/main.dol");
     if (dol.size() < 0x100) { LOG_ERROR("main.dol missing"); return 0; }
     for (int i = 0; i < 18; i++)
@@ -120,17 +156,17 @@ uint32_t Boot_Setup(const std::string& dataDir)
     const std::vector<uint8_t>& fst = Disc_Fst();   // with the mods' files (ios/disc.h)
     std::vector<uint8_t> bi2 = LoadHostFile(dataDir + "/sys/bi2.bin");
     const uint8_t* hdr = Disc_Header();
-    uint32_t fstMax = BE32(hdr + 0x42C) << 2;
+    uint32_t fstMax = BE32(hdr + 0x42C) << (g_isGameCube ? 0 : 2);   // a byte count on GameCube
     if (fstMax < fst.size()) fstMax = (uint32_t)fst.size();
-    uint32_t fstAddr = (0x817FEC60 - fstMax) & ~0x1Fu;
+    uint32_t fstAddr = (fstTop - fstMax) & ~0x1Fu;
     memcpy(GuestPtr(fstAddr), fst.data(), fst.size());
     Write32(L | 0x0038, fstAddr);
     Write32(L | 0x003C, fstMax);
     uint32_t bi2Addr = (fstAddr - 0x2000) & ~0x1Fu;
     if (!bi2.empty()) memcpy(GuestPtr(bi2Addr), bi2.data(), std::min<size_t>(bi2.size(), 0x2000));
     Write32(L | 0x00F4, bi2Addr);
-    Write32(L | 0x0034, bi2Addr);
-    Write32(L | 0x3110, bi2Addr);
+    Write32(L | 0x0034, bi2Addr);   // arena high: the game's heap ends below BI2
+    if (!g_isGameCube) Write32(L | 0x3110, bi2Addr);
 
     LOG_INFO("boot: DOL entry {:08x}, FST at {:08x} ({} bytes), arena hi {:08x}", entry, fstAddr, fst.size(), bi2Addr);
     return entry;

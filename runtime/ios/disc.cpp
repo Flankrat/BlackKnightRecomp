@@ -2,6 +2,7 @@
 #include "../log.h"
 #include "../mods/mods.h"
 #include "../tas/tas.h"
+#include "../hw/hw.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -22,6 +23,8 @@ struct Extent
     std::filesystem::path host;   // empty: the patched FST in memory (s_fst)
     std::string path;             // host file as text (open-file cache key, TAS file conditions)
 };
+
+bool g_isGameCube = false;   // hw/hw.h; set by Disc_Open, which knows first
 
 static std::vector<Extent> s_extents;   // sorted by offset
 static std::vector<uint8_t> s_fst;      // fst.bin with the mods' files patched in
@@ -126,8 +129,12 @@ bool Disc_Open(const std::string& dataDir, const std::string& isoPath, const std
         LOG_ERROR("cannot read fst.bin");
         return false;
     }
-    uint64_t dolOff = (uint64_t)BE32(&boot[0x420]) << 2;
-    uint64_t fstOff = (uint64_t)BE32(&boot[0x424]) << 2;
+    // a GameCube disc (magic at 0x1C) has no partitions, and its offsets (boot.bin, FST)
+    // are byte offsets; a Wii partition stores them divided by 4
+    g_isGameCube = BE32(&boot[0x1C]) == 0xC2339F3D;
+    const int shift = g_isGameCube ? 0 : 2;
+    uint64_t dolOff = (uint64_t)BE32(&boot[0x420]) << shift;
+    uint64_t fstOff = (uint64_t)BE32(&boot[0x424]) << shift;
     AddExtent(0, 0x440, sys + "boot.bin");
     AddExtent(0x440, 0x2000, sys + "bi2.bin");
     {
@@ -161,7 +168,7 @@ bool Disc_Open(const std::string& dataDir, const std::string& isoPath, const std
         if (isDir)
             dirStack.push_back({ BE32(e + 8), rel });
         else
-            files.push_back({ i, rel, (uint64_t)BE32(e + 4) << 2, BE32(e + 8) });
+            files.push_back({ i, rel, (uint64_t)BE32(e + 4) << shift, BE32(e + 8) });
     }
 
     // Mods: a replaced file is read from the mod. A file that is not larger keeps its place
@@ -191,7 +198,7 @@ bool Disc_Open(const std::string& dataDir, const std::string& isoPath, const std
             off = end;
             end = align(end + size);
         }
-        if ((off >> 2) > 0xFFFFFFFFull)
+        if ((off >> shift) > 0xFFFFFFFFull)
         {
             LOG_WARN("mods: no room for {} on the disc, using the original", f.rel);
             AddExtent(f.offset, f.size, dataDir + "/files/" + f.rel);
@@ -201,7 +208,7 @@ bool Disc_Open(const std::string& dataDir, const std::string& isoPath, const std
         AddExtent(off, size, o->second.host, std::string(u8.begin(), u8.end()));
         s_modFiles[Lower(f.rel)] = o->second.host;
         uint8_t* e = fst.data() + f.entry * 12;
-        PutBE32(e + 4, (uint32_t)(off >> 2));
+        PutBE32(e + 4, (uint32_t)(off >> shift));
         PutBE32(e + 8, size);
     }
     s_fst = std::move(fst);
@@ -209,7 +216,9 @@ bool Disc_Open(const std::string& dataDir, const std::string& isoPath, const std
 
     // Find the data partition offset (partition table at 0x40000)
     FILE* iso = nullptr;
-    if (!fopen_s(&iso, s_rawPath.c_str(), "rb") && iso)
+    if (g_isGameCube)
+        s_partitionOffset = 0;   // the whole disc is the game's data
+    else if (!fopen_s(&iso, s_rawPath.c_str(), "rb") && iso)
     {
         uint8_t pt[0x20];
         _fseeki64(iso, 0x40000, SEEK_SET);

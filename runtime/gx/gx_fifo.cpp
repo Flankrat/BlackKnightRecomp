@@ -149,8 +149,14 @@ uint16_t CP_Read16(uint32_t off)
     if (off == 0x00 || (off >= 0x30 && off <= 0x3A)) GX_SyncGPU();
     switch (off)
     {
-    case 0x00:   // status: FIFO empty, GP idle for commands/reads
-        return 0x0001 | 0x0004 | 0x0008 | 0x0010 | ((s_cpRegs[1] & 0) ? 0 : 0) | 0x000C;
+    case 0x00:
+        // status: the FIFO is empty (under the low watermark, bit 1) and the GP is idle for
+        // reads and commands (bits 2, 3). Not over the high watermark (bit 0) and no
+        // breakpoint hit (bit 4): a game whose hang check sees "over the high watermark"
+        // with a read pointer that never moves (ours equals the write pointer) decides
+        // the GP has hung (Thousand-Year Door's DEMO library did, and its diagnosis
+        // overflowed a thread stack)
+        return 0x0002 | 0x0004 | 0x0008;
     case 0x02: return s_cpRegs[1];
     case 0x20: return (uint16_t)s_cpFifoBase;
     case 0x22: return (uint16_t)(s_cpFifoBase >> 16);

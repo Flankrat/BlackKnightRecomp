@@ -9,6 +9,7 @@
 #include "../log.h"
 
 #include <deque>
+#include <vector>
 
 // ------------------------------------------------------------------ mail handler
 struct Mail { uint32_t value; bool interrupt; };
@@ -205,6 +206,14 @@ static void HandleMail(uint32_t mail)
 }
 
 // ------------------------------------------------------------------ ARAM / AI DMA
+// a GameCube's audio RAM, made on first use (Wii games never touch it)
+uint8_t* DSP_ARAM()
+{
+    static std::vector<uint8_t> aram;
+    if (aram.empty()) aram.resize(kAramSize);
+    return aram.data();
+}
+
 static uint32_t s_aramMM, s_aramAR, s_aramCount;
 static uint16_t s_aramSize, s_aramMode, s_aramRefresh;
 static uint32_t s_aiDmaStart;      // physical
@@ -332,7 +341,26 @@ void DSP_Write16(uint32_t off, uint16_t v)
     case 0x28: s_aramCount = (s_aramCount & 0xFFFF) | ((uint32_t)v << 16); break;
     case 0x2A:
         s_aramCount = (s_aramCount & 0xFFFF0000) | (v & ~31u);
-        // ARAM DMA completes instantly (Wii has no ARAM; nothing to copy)
+        // ARAM DMA completes instantly. A Wii has no ARAM (nothing to copy); a GameCube has
+        // 16 MiB, which the game fills with sound data and reads back. Bit 31 of the count
+        // is the direction: 0 = main memory to ARAM, 1 = ARAM to main memory. Addresses
+        // past 16 MiB wrap, as on a console without the expansion (the OS's size check).
+        if (g_isGameCube)
+        {
+            uint8_t* aram = DSP_ARAM();
+            uint32_t len = s_aramCount & 0x7FFFFFFF;
+            bool toMain = s_aramCount >> 31;
+            for (uint32_t i = 0; i < len; i++)
+            {
+                uint8_t* a = aram + ((s_aramAR + i) & (kAramSize - 1));
+                uint8_t* m = PhysPtr(s_aramMM + i);
+                if (toMain) *m = *a;
+                else *a = *m;
+            }
+            s_aramMM += len;
+            s_aramAR += len;
+            s_aramCount &= 0x80000000;
+        }
         s_control |= CTL_ARAM;
         UpdateInterrupts();
         break;

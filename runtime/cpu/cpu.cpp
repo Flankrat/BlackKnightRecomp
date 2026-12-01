@@ -18,7 +18,7 @@
 #include <unordered_map>
 #include <vector>
 
-static constexpr uint32_t CODE_BEGIN = 0x80004000;
+static constexpr uint32_t CODE_BEGIN = 0x80003000;   // GameCube DOLs start at 0x80003100, Wii ones at 0x80004000
 static constexpr uint32_t CODE_END = 0x80700000;
 static std::vector<PPCFunc> s_table;
 

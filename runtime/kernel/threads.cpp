@@ -127,7 +127,14 @@ PPC_OVERRIDE(OSLoadContext)
     uint32_t oc = ctx.r[3];
     GuestThread* self = g_curThread;
     if (self->irqDepth > 0 && oc == self->irqContext[self->irqDepth - 1])
+    {
+        // returning from the exception: the real OSLoadContext clears the context's
+        // "saved by an exception" flag. Left set, the OS's scheduler would later skip
+        // OSSaveContext for this thread (it takes the flag to mean the registers are
+        // already saved) and the thread's fiber would lose its context.
+        Write16(oc + 0x1A2, Read16(oc + 0x1A2) & ~2);
         longjmp(*self->irqJmp[self->irqDepth - 1], 1);
+    }
 
     GuestThread* target;
     auto it = s_byContext.find(oc);
@@ -186,6 +193,14 @@ static void TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc)
         FATAL("exception nesting too deep");
 
     PPCContext saved = ctx;
+    // the OS's current context is this thread's: a thread interrupted before it ever went
+    // through OSSaveContext (a GameCube game's main thread can be) is bound to it here, so
+    // a later OSLoadContext of it resumes this fiber instead of starting a new one
+    if (!s_byContext.count(context))
+    {
+        s_byContext[context] = t;
+        t->osContext = context;
+    }
     SaveCtxToGuest(ctx, context, ctx.lr);
     Write16(context + 0x1A2, Read16(context + 0x1A2) | 2);
 

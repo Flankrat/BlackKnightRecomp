@@ -1,0 +1,16 @@
+{
+    "_comment": "Paper Mario: The Thousand-Year Door (GameCube). USA only for now (G8ME01, Dec 1 2026): the first GameCube game. No symbol table; main.dol plus one .rel per area in files/rel/ that the game links while it runs. See docs/adding-a-game.md.",
+    "title": "Paper Mario: The Thousand-Year Door",
+    "console": "gc",
+    "core": "core_gc_wii",
+    "app_name": "ThousandYearDoorRecomp",
+    "app_title": "Paper Mario: The Thousand-Year Door - Recompiled",
+    "release_names": "USA",
+    "gamebanana_id": 0,
+    "motion_profile": "",
+    "symbol_file": null,
+    "home_menu_rso": null,
+    "releases": [
+        { "game_id": "G8ME01", "name": "USA", "ns": "g8me01" }
+    ]
+}

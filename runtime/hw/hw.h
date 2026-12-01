@@ -22,6 +22,12 @@ enum : uint32_t
     INT_CAUSE_RST_BUTTON = 0x10000,
 };
 
+// The game is a GameCube game (set by Disc_Open from the disc header's GameCube magic).
+// Changes what the hardware looks like: the boot globals (kernel/boot.cpp), the disc
+// read directly through the DI registers instead of IOS (hw/di.cpp), and 16 MiB of ARAM
+// behind the DSP (hw/dsp.cpp, audio/ax.cpp).
+extern bool g_isGameCube;
+
 void HW_Init();
 bool HW_PIInterruptPending();
 void PI_SetInterrupt(uint32_t cause, bool set);
@@ -71,6 +77,7 @@ void VI_Init();
 void EXI_Init();
 void DSP_Init();
 void SI_Init();
+void DI_Init();
 void IPC_Init();
 void GX_Init();
 
