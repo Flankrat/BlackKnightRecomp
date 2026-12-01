@@ -12,6 +12,7 @@
 #include <deque>
 #include <condition_variable>
 #include <atomic>
+#include <cmath>
 #include <mutex>
 #include <d3d11_1.h>
 #include <filesystem>
@@ -1493,6 +1494,69 @@ static void SetEFBTarget()
 // ------------------------------------------------------------------ flush
 static uint32_t s_drawCalls = 0;
 
+// ------------------------------------------------------------------ bounding box
+// The pixel engine keeps a rectangle around every pixel drawn since the game last reset it
+// (BP 0x55/0x56, GXClearBoundingBox); the game reads it back from PE 0x10-0x16
+// (GXReadBoundingBox). Paper Mario: The Thousand-Year Door draws a model off screen, reads
+// the rectangle and copies just that part of the EFB to a texture (offscreen entries: the
+// Rogueport boat that flips around). The rectangle here is the screen bounds of the
+// batches' vertices, clipped to the scissor box: a little larger than the drawn pixels can
+// be, which only copies a bit more. Like Dolphin, reading it stops the tracking until the
+// next reset. Written on the GX thread, read on the CPU thread (after a draw sync).
+static std::atomic<bool> s_bboxActive{ false };
+static std::atomic<int> s_bbox[4] = { 0x3FF, 0, 0x3FF, 0 };   // left, right, top, bottom
+
+static void BBoxReset(uint32_t reg, uint32_t v)
+{
+    int i = reg == 0x55 ? 0 : 2;   // 0x55: left/right, 0x56: top/bottom
+    s_bbox[i] = (int)(v & 0x3FF);
+    s_bbox[i + 1] = (int)((v >> 10) & 0x3FF);
+    s_bboxActive = true;
+}
+
+static void BBoxGrow(int& v, int x, bool isMax)
+{
+    if (isMax ? x > v : x < v) v = x;
+}
+
+// widens the rectangle by the batch in s_verts (screen = viewport math of GX:
+// xOrig - offset + ndc * wd, yOrig - offset + ndc * ht), clipped to the scissor box
+static void BBoxAddBatch(float xOrig, float yOrig, float wd, float ht, float xoff, float yoff, int sx0, int sy0, int sx1, int sy1)
+{
+    const uint32_t* pp = &g_gx.xfregs[XF_PROJECTION];
+    bool ortho = g_gx.xfregs[XF_PROJECTION + 6] != 0;
+    float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+    bool behind = false;
+    for (auto& v : s_verts)
+    {
+        uint32_t m = (v.mtx[0] & 0xFF) * 4;
+        float e[3];
+        for (int r = 0; r < 3; r++)
+            e[r] = XFFloat(m + r * 4) * v.pos[0] + XFFloat(m + r * 4 + 1) * v.pos[1] + XFFloat(m + r * 4 + 2) * v.pos[2] + XFFloat(m + r * 4 + 3);
+        float w = ortho ? 1.0f : -e[2];
+        if (w <= 1e-6f) { behind = true; continue; }   // crosses the eye plane: any part of the screen
+        float cx = AsFloat(pp[0]) * e[0] + (ortho ? AsFloat(pp[1]) : AsFloat(pp[1]) * e[2]);
+        float cy = AsFloat(pp[2]) * e[1] + (ortho ? AsFloat(pp[3]) : AsFloat(pp[3]) * e[2]);
+        float sx = xOrig - xoff + cx / w * wd, sy = yOrig - yoff + cy / w * ht;
+        x0 = std::min(x0, sx); x1 = std::max(x1, sx); y0 = std::min(y0, sy); y1 = std::max(y1, sy);
+    }
+    if (behind) { x0 = (float)sx0; y0 = (float)sy0; x1 = (float)sx1; y1 = (float)sy1; }
+    if (x0 > x1 || y0 > y1) return;
+    int l = std::max(sx0, (int)std::floor(x0)), r = std::min(sx1 - 1, (int)std::ceil(x1));
+    int t = std::max(sy0, (int)std::floor(y0)), b = std::min(sy1 - 1, (int)std::ceil(y1));
+    if (l > r || t > b) return;   // nothing inside the scissor box
+    int cur[4] = { s_bbox[0], s_bbox[1], s_bbox[2], s_bbox[3] };
+    BBoxGrow(cur[0], l, false); BBoxGrow(cur[1], r, true); BBoxGrow(cur[2], t, false); BBoxGrow(cur[3], b, true);
+    for (int i = 0; i < 4; i++) s_bbox[i] = cur[i];
+}
+
+// PE 0x10 left, 0x12 right, 0x14 top, 0x16 bottom (CPU thread)
+uint16_t Render_ReadBBox(uint32_t peOffset)
+{
+    s_bboxActive = false;
+    return (uint16_t)s_bbox[((peOffset - 0x10) / 2) & 3];
+}
+
 void Render_Flush();
 static void Flush()
 {
@@ -1566,6 +1630,8 @@ static void Flush()
     if (sr.right < sr.left) sr.right = sr.left;
     if (sr.bottom < sr.top) sr.bottom = sr.top;
     g_ctx->RSSetScissorRects(1, &sr);
+    if (s_bboxActive)   // the game is measuring what it draws (GXClearBoundingBox)
+        BBoxAddBatch(xOrig, yOrig, wd, ht, xoff, yoff, std::max(0, sx0), std::max(0, sy0), std::min(EFB_W, sx1), std::min(EFB_H, sy1));
 
     VSConstants vc;
     FillVSConstants(vc, &flipX, &flipY);
@@ -1850,6 +1916,11 @@ void Render_OnBP(uint32_t reg, uint32_t oldValue, uint32_t newValue)
     if (reg == 0x52)
     {
         DoEFBCopy();
+        return;
+    }
+    if (reg == 0x55 || reg == 0x56)   // bounding box reset (GXClearBoundingBox)
+    {
+        BBoxReset(reg, newValue);
         return;
     }
     if (reg == 0x65)   // TLUT load

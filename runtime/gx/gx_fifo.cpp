@@ -109,8 +109,13 @@ uint16_t PE_Read16(uint32_t off)
         return (s_peIntCtrl & 3) | (s_peTokenInt ? 4 : 0) | (s_peFinishInt ? 8 : 0);
     case 0x0E:
         return s_peToken;
+    case 0x10: case 0x12: case 0x14: case 0x16:   // bounding box left/right/top/bottom
+    {
+        extern uint16_t Render_ReadBBox(uint32_t peOffset);
+        return Render_ReadBBox(off);
+    }
     default:
-        if (off >= 0x10 && off < 0x30) return 0;   // perf counters
+        if (off >= 0x18 && off < 0x30) return 0;   // perf counters
         return s_peRegs[(off / 2) & 0x3F];
     }
 }
@@ -281,7 +286,8 @@ static void LoadBP(uint32_t word)
     uint32_t old = g_gx.bp[reg];
     uint32_t nv = (old & ~mask) | (val & mask);
     // pending geometry must be drawn with the state it was submitted under
-    if (nv != old || reg == 0x52 || reg == 0x65 || (reg >= 0xE0 && reg <= 0xE7))
+    // (0x55/0x56 reset the bounding box: geometry drawn before must not count toward the new one)
+    if (nv != old || reg == 0x52 || reg == 0x55 || reg == 0x56 || reg == 0x65 || (reg >= 0xE0 && reg <= 0xE7))
         Render_Flush();
     g_gx.bp[reg] = nv;
     switch (reg)
