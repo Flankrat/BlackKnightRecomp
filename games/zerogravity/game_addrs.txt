@@ -12,3 +12,13 @@
 # the frame-rate constant and the test probes (lap timer, rings, air gauge, player position).
 # Zero Gravity reads the Wii Remote too; the WPAD/KPAD entries Black Knight has only matter
 # if its Wii Remote schemes are supported.
+#
+# ???????? marks an address not found yet: the names are listed so the runtime's overrides
+# compile; tools/game_addrs.py refuses to run until each has its real address.
+
+# ---------------------------------------------------------------- PAD (runtime/input/pad_hle.cpp)
+PADInit                  func ????????   not found yet
+PADRead                  func ????????   not found yet
+PADReset                 func ????????   not found yet
+PADRecalibrate           func ????????   not found yet
+PADControlMotor          func ????????   not found yet

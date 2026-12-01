@@ -81,6 +81,9 @@ jobs:
       - name: bkr_mods_test
         run: out/bkr_mods_test
 
+      - name: bkr_pad_test
+        run: out/bkr_pad_test
+
       # With nothing installed the exe must stop with "Game data not installed" (exit 1)
       - name: Start-up smoke test (Windows)
         if: runner.os == 'Windows'

@@ -22,6 +22,10 @@ OUT = game_file('game_addrs.inc')   # generated, included by runtime/game_addrs.
 KINDS = {'func': 'FUNC', 'code': 'CODE', 'data': 'DATA'}
 
 
+def name_of(parts):
+    return parts[0]
+
+
 def read_list():
     rows = []
     for ln in open(SRC, encoding='utf-8'):
@@ -29,6 +33,9 @@ def read_list():
         if not ln:
             continue
         parts = ln.split(None, 3)
+        if parts[2].startswith('?'):
+            # listed so the runtime compiles, but its address is still to be found
+            sys.exit(f'{name_of(parts)}: address not found yet (???????? in {os.path.relpath(SRC, ROOT)})')
         name, kind, addr = parts[0], parts[1], int(parts[2], 16)
         if kind not in KINDS:
             sys.exit(f'{name}: unknown kind {kind}')

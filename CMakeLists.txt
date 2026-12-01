@@ -174,6 +174,16 @@ if(WIN32 OR LINUX)
 
     include(cmake/mod_deps.cmake)
 
+    # bkr_pad_test: checks the GameCube controller status of the PAD HLE (tools/pad_test)
+    add_executable(bkr_pad_test tools/pad_test/main.cpp runtime/input/pad_status.cpp)
+    target_include_directories(bkr_pad_test PRIVATE runtime)
+    if(MSVC_FRONTEND)
+        target_compile_options(bkr_pad_test PRIVATE /EHsc /utf-8)
+    endif()
+    set_target_properties(bkr_pad_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
+                                                  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
+
     # bkr_mods_test: checks the mod overlay of the disc layer on a synthetic disc (tools/mods_test)
     if(WIN32)
         set(BKR_PLATFORM_DIR runtime/platform/win32)

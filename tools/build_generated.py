@@ -86,6 +86,17 @@ def all_games():
     return sorted(d for d in os.listdir(games) if os.path.exists(os.path.join(games, d, 'game.json')))
 
 
+def all_addr_names():
+    """Every name in every game's game_addrs.txt (the runtime's GA enum is their union)."""
+    names = []
+    for g in all_games():
+        for ln in open(os.path.join(ROOT, 'games', g, 'game_addrs.txt'), encoding='utf-8'):
+            ln = ln.split('#', 1)[0].split()
+            if ln:
+                names.append(ln[0])
+    return names
+
+
 def main():
     present = [r for r in REGIONS if r.data_dir()]
     missing = [r for r in REGIONS if r not in present]
@@ -120,11 +131,15 @@ def main():
     if not missing:
         run(os.path.join(TOOLS, 'game_addrs.py'))
 
-    ovr = scan_overrides()
-    known = {name for name, kind, _ in load_inc() if kind == 'func'}
-    unknown = [n for n in ovr if n not in known]
+    # the runtime overrides functions of every game; this game's code only forwards the ones
+    # it has (Zero Gravity has no Wii Remote sword code, Black Knight no GameCube pad)
+    ovr_all = scan_overrides()
+    names_everywhere = set(all_addr_names())
+    unknown = [n for n in ovr_all if n not in names_everywhere]
     if unknown:
-        sys.exit('PPC_OVERRIDE of names that are no func in games/<game>/game_addrs.txt: ' + ', '.join(unknown))
+        sys.exit('PPC_OVERRIDE of names that no games/<game>/game_addrs.txt lists: ' + ', '.join(unknown))
+    known = {name for name, kind, _ in load_inc() if kind == 'func'}
+    ovr = [n for n in ovr_all if n in known]
     print(f'{len(ovr)} runtime overrides')
     for r in present:
         with open(r.out('overrides.txt'), 'w') as fp:

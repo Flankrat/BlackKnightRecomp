@@ -1,0 +1,61 @@
+// High-level replacement for the GameCube controller library (PAD), for games that read
+// GameCube controllers (Sonic Riders: Zero Gravity). The serial interface stays without
+// devices (runtime/hw/si.cpp); instead the PAD API functions are replaced: a controller is
+// reported in port 1 for every connected host gamepad, with its state from pad_status.cpp.
+// A game whose game_addrs.txt doesn't list these functions never calls them.
+#include "pad_status.h"
+#include "../config.h"
+#include "../game_addrs.h"
+#include "../kernel/memory.h"
+#include "../log.h"
+#include "../platform/input.h"
+
+namespace
+{
+bool s_motor[4] = {};   // rumble state per port, as the game set it
+}
+
+// BOOL PADInit(void): nothing to set up
+PPC_OVERRIDE(PADInit)
+{
+    static bool logged = false;
+    if (!logged) { logged = true; LOG_INFO("PAD: GameCube controllers come from the host gamepads"); }
+    ctx.r[3] = 1;
+}
+
+// u32 PADRead(PADStatus status[4]): fills all four ports; returns a bit per port that
+// answered (port 1 = 0x80000000)
+PPC_OVERRIDE(PADRead)
+{
+    uint32_t st = ctx.r[3];
+    uint32_t answered = 0;
+    for (int chan = 0; chan < 4; chan++)
+    {
+        GamepadState pad;
+        bool connected = Gamepad_IsConnected(chan);
+        if (connected) Gamepad_Poll(chan, pad);
+        uint8_t raw[PADST_SIZE];
+        PadStatus_Fill(pad, connected, raw);
+        if (st)
+            for (uint32_t i = 0; i < PADST_SIZE; i++) Write8(st + chan * PADST_SIZE + i, raw[i]);
+        if (connected) answered |= 0x80000000u >> chan;
+    }
+    ctx.r[3] = answered;
+}
+
+// BOOL PADReset(u32 mask) / BOOL PADRecalibrate(u32 mask): nothing to reset
+PPC_OVERRIDE(PADReset) { ctx.r[3] = 1; }
+PPC_OVERRIDE(PADRecalibrate) { ctx.r[3] = 1; }
+
+// void PADControlMotor(s32 chan, u32 command): 0 stop, 1 rumble, 2 hard stop
+PPC_OVERRIDE(PADControlMotor)
+{
+    int chan = (int)ctx.r[3];
+    if (chan < 0 || chan > 3) return;
+    bool on = ctx.r[4] == 1 && g_config.rumble && Gamepad_RumbleAllowed();
+    if (s_motor[chan] != on)
+    {
+        s_motor[chan] = on;
+        Pad_SetRumble(chan, on ? 30000 : 0, on ? 20000 : 0);
+    }
+}
