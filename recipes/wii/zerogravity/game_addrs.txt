@@ -35,6 +35,17 @@ OSFatal                  func 80055364
 VIGetRetraceCount        func 80067FE4
 OSExceptionTable         data 8060A820   pointer to the exception handler table (r13 - 24800)
 
+# ---------------------------------------------------------------- WPAD (runtime/input/wpad_hle.cpp)
+# Zero Gravity's WPAD library is older than Black Knight's; only WPADInit and WPADGetStatus
+# are replaced so far, which keeps the Bluetooth stack (WUD) from starting (the real WPADInit
+# waits in WUDInit forever: there is no Bluetooth hardware). Both found next to Black Knight's
+# layout: WPADInit (same shape: OSRegisterShutdownFunction once, then WUDInit at 800B1200) is
+# followed by five one-instruction stubs in the same order in both games; the 4th forwards to
+# WUDRegisterAllocator in both, the 5th is WPADGetStatus. The other WPAD functions still run
+# as the game's own code and see no Wii Remote.
+WPADInit                 func 800A45B4
+WPADGetStatus            func 800A4618
+
 # ---------------------------------------------------------------- PAD (runtime/input/pad_hle.cpp)
 PADInit                  func 8006B220
 PADRead                  func 8006B37C
