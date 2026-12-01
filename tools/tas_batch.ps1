@@ -7,7 +7,7 @@ $root = Split-Path $PSScriptRoot
 # two batches would close each other's test game (tas_run.ps1 closes running copies of the exe)
 $others = Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'tas_batch\.ps1' -and $_.Name -eq 'powershell.exe' }
 if ($others) { throw "another TAS batch is already running (PID $(($others | ForEach-Object ProcessId) -join ', '))" }
-if (-not $Exe) { $Exe = Join-Path $root $(if ($Full) { "out\SonicRecomp.exe" } else { "out\SonicRecomp_counts.exe" }) }
+if (-not $Exe) { $Exe = Join-Path $root $(if ($Full) { "out\DiscRecomp.exe" } else { "out\DiscRecomp_counts.exe" }) }
 foreach ($s in Get-ChildItem (Join-Path $PSScriptRoot "tas\missions\$Filter.tas")) {
     foreach ($fps in $Rates) {
         if ($Resume -and (Test-Path (Join-Path $root "out\dumps\$($s.BaseName)_$fps.calls"))) { continue }

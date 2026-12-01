@@ -18,7 +18,7 @@ game ID picks the release, and with it the game, at run time. There is no defaul
   `runtime/region.cpp` lines up the game's own list (carried in its generated code) with it;
   a name the game doesn't have stays 0.
 - **Program name**: `RECOMP_APP_NAME` / `RECOMP_APP_TITLE` (CMake cache variables, default
-  `SonicRecomp` / `Sonic Recompiled`) name the exe, log, data folder and launcher window. The
+  `DiscRecomp` / `DiscRecomp`) name the exe, log, data folder and launcher window. The
   game window and overlay use the selected game's title.
 
 | File | What it holds | Used by |

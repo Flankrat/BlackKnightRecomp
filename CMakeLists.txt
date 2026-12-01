@@ -22,8 +22,8 @@ endif()
 # default game. game_registry.cpp (generated below) holds the game table and every
 # game's releases. RECOMP_APP_NAME/TITLE name the program itself (exe, log, data folder,
 # launcher window), which is shown before a game is chosen.
-set(RECOMP_APP_NAME "SonicRecomp" CACHE STRING "Name of the exe, log file and data folder")
-set(RECOMP_APP_TITLE "Sonic Recompiled" CACHE STRING "Title of the launcher window")
+set(RECOMP_APP_NAME "DiscRecomp" CACHE STRING "Name of the exe, log file and data folder")
+set(RECOMP_APP_TITLE "DiscRecomp" CACHE STRING "Title of the launcher window")
 file(GLOB GAME_JSONS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/games/*/game.json)
 if(NOT GAME_JSONS)
     message(FATAL_ERROR "no games: games/<game>/game.json does not exist for any game")

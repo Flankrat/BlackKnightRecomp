@@ -1,5 +1,5 @@
 #!/bin/bash
-# Packs a Linux build into dist/SonicRecomp-<version>-linux-x86_64.AppImage (no game data).
+# Packs a Linux build into dist/DiscRecomp-<version>-linux-x86_64.AppImage (no game data).
 #   tools/package_linux.sh [-b build dir] [-c shader cache dir] [-v version]
 # In two steps (the release workflow builds Linux and Windows on different machines):
 #   tools/package_linux.sh -S                      collect dist/AppDir from the build only
@@ -7,7 +7,7 @@
 # The shader cache to ship is normally the one the Windows package made (DXBC from
 # Microsoft's compiler, which DXVK uses the same way on both); without -c the keys in
 # data/shadercache are compiled here with vkd3d-shader. The game writes its data (installed
-# game files, saves, config.ini, new shaders) to $XDG_DATA_HOME/SonicRecomp, as an
+# game files, saves, config.ini, new shaders) to $XDG_DATA_HOME/DiscRecomp, as an
 # AppImage is read-only.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -19,14 +19,14 @@ done
 
 stage() {   # stage <AppDir>: everything except the shader cache
     local appdir=$1 out=$root/out
-    local exe=$out/SonicRecomp bin=$1/usr/bin lic=$1/usr/share/licenses/SonicRecomp
+    local exe=$out/DiscRecomp bin=$1/usr/bin lic=$1/usr/share/licenses/DiscRecomp
     [ -x "$exe" ] || { echo "build first (cmake --build --preset linux-clang)"; exit 1; }
     rm -rf "$appdir"
     mkdir -p "$bin/shadercache" "$lic" "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor/scalable/apps"
     cp "$exe" "$bin/"
-    strip --strip-debug "$bin/SonicRecomp"
+    strip --strip-debug "$bin/DiscRecomp"
     cp -L "$out/libSDL3.so.0" "$out/libdxvk_d3d11.so.0" "$out/libdxvk_dxgi.so.0" "$bin/"
-    printf '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\nexec "$here/usr/bin/SonicRecomp" "$@"\n' > "$appdir/AppRun"
+    printf '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\nexec "$here/usr/bin/DiscRecomp" "$@"\n' > "$appdir/AppRun"
     cp "$root/data/linux/blackknightrecomp.desktop" "$root/data/linux/blackknightrecomp.svg" "$appdir/"
     cp "$root/data/linux/blackknightrecomp.desktop" "$appdir/usr/share/applications/"
     cp "$root/data/linux/blackknightrecomp.svg" "$appdir/usr/share/icons/hicolor/scalable/apps/"
@@ -50,14 +50,14 @@ if [ -z "$appdir" ]; then
     [ $stageOnly = 1 ] && { echo "staged $appdir"; exit 0; }
 fi
 bin=$appdir/usr/bin
-chmod +x "$appdir/AppRun" "$bin/SonicRecomp"   # artifacts lose the exec bit
+chmod +x "$appdir/AppRun" "$bin/DiscRecomp"   # artifacts lose the exec bit
 
 # shader cache
 if [ -n "$cache" ]; then
     cp "$cache"/*.cso "$cache"/*_keys.bin "$bin/shadercache/"
 else
     cp "$root"/data/shadercache/*_keys.bin "$bin/shadercache/"
-    "$bin/SonicRecomp" --precompile-shaders "$bin/shadercache"
+    "$bin/DiscRecomp" --precompile-shaders "$bin/shadercache"
 fi
 
 # appimagetool and its runtime, pinned (https://github.com/AppImage)
@@ -77,7 +77,7 @@ fetch https://github.com/AppImage/type2-runtime/releases/download/20251108/runti
 chmod +x "$tools/appimagetool"
 
 mkdir -p "$root/dist"
-target=$root/dist/SonicRecomp-$version-linux-x86_64.AppImage
+target=$root/dist/DiscRecomp-$version-linux-x86_64.AppImage
 rm -f "$target"
 # extract-and-run: works without FUSE (CI containers)
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$tools/appimagetool" --no-appstream --runtime-file "$tools/runtime-x86_64" "$appdir" "$target"
