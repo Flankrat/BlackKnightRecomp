@@ -200,6 +200,23 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
         for (auto& m : mods) list += (list.empty() ? "" : ", ") + m;
         if (mods.empty()) ImGui::TextDisabled("Mods: none (see the Mods tab)");
         else ImGui::TextWrapped("Mods active (%d): %s", (int)mods.size(), list.c_str());
+        // this release ran code it loads at run time in the interpreter (no module recompiled
+        // in this build, cpu.cpp SaveModuleDump): tell the person how to make it fast
+        std::string id = Release_InstalledId(st.data);
+        if (st.releaseError.empty() && Region_Code().rsoTextBegin == 0 &&
+            fs::exists(Platform_UserDir() / "module_dump" / id / "pending.txt"))
+        {
+            const ImVec4 amber(0.95f, 0.75f, 0.30f, 1);
+            ImGui::Spacing();
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextColored(amber, "Some of this release's code isn't recompiled in this build yet (it is loaded while "
+                                      "the game runs), so parts of the game may run slower.");
+            ImGui::TextWrapped("What's needed to fix it was saved to module_dump/%s. Rebuild the program "
+                               "(tools/build_generated.py, then build) and it is used automatically. The build also writes "
+                               "out/%s/module.json (addresses only, no game data): sharing it with the project adds "
+                               "this release for everyone.", id.c_str(), id.c_str());
+            ImGui::PopTextWrapPos();
+        }
     }
     ImGui::Spacing();
 

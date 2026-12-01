@@ -8,14 +8,17 @@ The releases and file names come from the selected game's recipes/<console>/<gam
       is used instead when it holds that release
   the release's "module" in recipe.json: a code module the game links at run time, linked
       and recompiled at build time from the install (tools/modules.py)
-  out/G/mem2_dump.bin, out/G/mem1_dump.bin
-      memory after the game linked a module that the recipe doesn't list yet (BKR_DUMPMEM2=1:
-      tools/rso.py; BKR_DUMPMEM1=1: tools/rel_dump.py, which prints the recipe entry); optional
+  out/G/mem2_dump.bin, out/G/mem1_dump.bin (or out/module_dump/G/, where the program saves
+      them by itself the first time it runs such code without a recompiled module)
+      memory after the game linked a module that the recipe doesn't list yet (tools/rso.py,
+      tools/rel_dump.py: they write the entry to out/G/module.json, used like the recipe's);
+      optional
 The install is the read-only base; tools/stage.py copies main.dol to out/G/staging/main.dol
 with the enabled patches (Gecko codes) applied, and the recompiler reads that (Region.dol()).
 Per-release intermediate files go to out/G/, the generated code to generated/ (one body for
 the functions the releases share; each release's dispatch table in generated/<ns>/).
 """
+import json
 import os
 
 from game_config import CONFIG, ROOT
@@ -61,9 +64,25 @@ class Region:
         return os.path.join(self.data_dir(), *rel.split('/')) if rel else None
 
     def module(self):
-        """The code module this release links at run time, as the recipe records it
-        ({"file", "base", "bss", "code_hash"}, see tools/modules.py), or None."""
-        return self._module
+        """The code module this release links at run time ({"file", "base", "bss",
+        "code_hash"}, see tools/modules.py): the recipe's entry, else the one worked out
+        here from a memory dump (out/<id>/module.json, tools/rel_dump.py / rso.py), or None."""
+        if self._module:
+            return self._module
+        local = self.out('module.json')
+        if os.path.exists(local):
+            with open(local, encoding='utf-8') as fp:
+                return json.load(fp)
+        return None
+
+    def dump(self, name):
+        """A memory dump (mem1_dump.bin / mem2_dump.bin) of this release: out/<id>/ (taken by
+        hand), or out/module_dump/<id>/ (saved by the program itself when it ran code it
+        loads at run time that wasn't recompiled, runtime/cpu/cpu.cpp); None if neither."""
+        for path in (self.out(name), os.path.join(ROOT, 'out', 'module_dump', self.game_id, name)):
+            if os.path.exists(path):
+                return path
+        return None
 
     def out(self, *name):
         return os.path.join(ROOT, 'out', self.game_id, *name)

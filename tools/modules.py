@@ -27,6 +27,7 @@ BKR_DUMPMEM1=1, then tools/rel_dump.py prints them (docs/adding-a-game.md).
 """
 import json
 import os
+import struct
 import sys
 
 if __name__ == '__main__' and ('-h' in sys.argv or '--help' in sys.argv):
@@ -73,6 +74,51 @@ def read_module(region, spec):
     path, _, inner = spec['file'].partition(':')
     full = os.path.join(region.data_dir(), *path.split('/'))
     return cvm.read(full, inner) if inner else open(full, 'rb').read()
+
+
+def find_module_file(region, base, bss, code_hash, stubs=None):
+    """The install's file that, linked at base/bss (and stubs, for .rso), gives code_hash:
+    its "file" value for the recipe, or None. Looks at every .rel/.rso file and every
+    .rel/.rso inside a .cvm archive."""
+    root = region.data_dir()
+    for folder, _, names in os.walk(root):
+        for name in names:
+            path = os.path.join(folder, name)
+            rel_path = os.path.relpath(path, root).replace(os.sep, '/')
+            low = name.lower()
+            candidates = []
+            if low.endswith(('.rel', '.rso')):
+                candidates.append((rel_path, lambda p=path: open(p, 'rb').read()))
+            elif low.endswith('.cvm'):
+                try:
+                    inner = [n for n in cvm.files(path) if n.lower().endswith(('.rel', '.rso'))]
+                except ValueError:
+                    continue
+                candidates += [(f'{rel_path}:{n}', lambda p=path, n=n: cvm.read(p, n)) for n in inner]
+            for spec_file, load in candidates:
+                try:
+                    if spec_file.lower().endswith('.rso'):
+                        if stubs is None or not region.sel():
+                            continue
+                        exports = rso_link.sel_exports(open(region.sel(), 'rb').read(), open(region.base_dol(), 'rb').read())
+                        linked = rso_link.link(load(), base, bss, exports, stubs)
+                    else:
+                        linked = rel_link.link(load(), base, bss)
+                    if f'{fnv1a64(linked.code_range()[2]):016x}' == code_hash:
+                        return spec_file
+                except (ValueError, struct.error, IndexError, KeyError):
+                    continue   # not this one (another format or layout)
+    return None
+
+
+def save_entry(region, entry):
+    """Writes the release's module entry to out/<id>/module.json (used like the recipe's,
+    Region.module()) and says how to share it."""
+    with open(region.out('module.json'), 'w', encoding='utf-8') as fp:
+        json.dump(entry, fp, indent=2)
+    print(f'{region.game_id}: saved the module entry to {region.out("module.json")}; builds use it from now on.')
+    print(f'  Add it to the release in recipe.json (or send it to the project: addresses and a hash, no game data):')
+    print(f'  "module": {json.dumps(entry)}')
 
 
 def main():

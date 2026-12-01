@@ -41,7 +41,7 @@ if __name__ == '__main__' and ('-h' in sys.argv or '--help' in sys.argv):
     print(__doc__)
     sys.exit(0)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from modules import write_module                                 # noqa: E402
+from modules import write_module, find_module_file, save_entry     # noqa: E402
 from regions import by_id                                         # noqa: E402
 from rso import fnv1a64                                           # noqa: E402
 
@@ -70,7 +70,7 @@ def modules(mem):
 
 def main():
     region = by_id(sys.argv[1])
-    mem = open(region.out('mem1_dump.bin'), 'rb').read()
+    mem = open(region.dump('mem1_dump.bin'), 'rb').read()
     mods = modules(mem)
     if not mods:
         sys.exit('no linked module in the dump (was it taken after the game linked one?)')
@@ -95,8 +95,14 @@ def main():
     # .bss section's block (header byte 0x33: its section index)
     bss_sec = mem[hdr - MEM1 + 0x33]
     bss = secs_all[bss_sec][0] if bss_sec < len(secs_all) else 0
-    print('recipe.json, this release: "module": { "file": "<path in the install>", '
-          f'"base": "{hdr:08X}", "bss": "{bss:08X}", "code_hash": "{fnv1a64(img):016x}" }}')
+    code_hash = f'{fnv1a64(img):016x}'
+    found = find_module_file(region, hdr, bss, code_hash)
+    if found:
+        save_entry(region, {'file': found, 'base': f'{hdr:08X}', 'bss': f'{bss:08X}', 'code_hash': code_hash})
+    else:
+        print('recipe.json, this release: "module": { "file": "<path in the install>", '
+              f'"base": "{hdr:08X}", "bss": "{bss:08X}", "code_hash": "{code_hash}" }}  (no file in the install '
+              'links to this code: entry not saved)')
     write_module(region, begin, img, data,
                  {'module': mod_id, 'source': 'mem1_dump.bin'})
 

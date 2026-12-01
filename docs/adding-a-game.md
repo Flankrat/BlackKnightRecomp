@@ -128,6 +128,16 @@ A release without a `"module"` while another release of the same game has one ge
 warning from `tools/build_generated.py`: it surely links the same module, which would then
 be interpreted.
 
+**Without anyone taking a dump by hand:** when a release without a module entry runs such
+code, the program saves the dump itself (`module_dump/<game ID>/mem1_dump.bin` or
+`mem2_dump.bin` next to the program, with a `pending.txt`), and the launcher tells the
+player that part of the game runs slower and that rebuilding fixes it. The next
+`tools/build_generated.py` finds that dump, works out the entry (for a `.rel` it also finds
+which file in the install it is, inside `.cvm` archives too, by linking each candidate and
+comparing the hash), saves it as `out/<game ID>/module.json` and uses it like a recipe
+entry from then on. That file holds addresses and a hash only, so it can be shared and
+pasted into the recipe for everyone.
+
 ## Still Black Knight-specific (not yet per-game)
 
 - `runtime/input/motion.cpp`: the sword swings only run for games whose `motion_profile` is

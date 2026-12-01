@@ -100,15 +100,20 @@ def print_recipe_entry(region, rso, mem, load_base, img):
             name = rso[imp_names + name_off:rso.index(b'\0', imp_names + name_off)].decode()
             stubs = target - rso_link.STUB_SIZE * exports[name][1]
             break
-    print('recipe.json, this release: "module": { "file": "<path in the install>", '
-          f'"base": "{load_base:08X}", "bss": "{bss or 0:08X}", "stubs": "{stubs or 0:08X}", '
-          f'"code_hash": "{fnv1a64(img):016x}" }}')
+    code_hash = f'{fnv1a64(img):016x}'
+    if bss is None or stubs is None:
+        print(f'could not work out the .bss or stub block from the dump (bss {bss}, stubs {stubs}): entry not saved')
+        return
+    from modules import save_entry
+    from game_config import CONFIG
+    save_entry(region, {'file': CONFIG['home_menu_rso'], 'base': f'{load_base:08X}', 'bss': f'{bss:08X}',
+                        'stubs': f'{stubs:08X}', 'code_hash': code_hash})
 
 
 def main():
     region = by_id(sys.argv[1])
     rso = open(region.rso(), 'rb').read()
-    mem = open(region.out('mem2_dump.bin'), 'rb').read()
+    mem = open(region.dump('mem2_dump.bin'), 'rb').read()
     nsec, secoff = struct.unpack_from('>II', rso, 8)
     secs = [struct.unpack_from('>II', rso, secoff + 8 * i) for i in range(nsec)]
     text_off, text_size = secs[1]

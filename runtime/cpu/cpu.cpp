@@ -8,8 +8,12 @@
 #include "../region.h"
 #include "../platform/platform.h"
 
+#include "../install/releases.h"
+
 #include <atomic>
 #include <bit>
+#include <cstdio>
+#include <filesystem>
 #include <limits>
 #include <unordered_map>
 #include <vector>
@@ -86,6 +90,39 @@ extern "C" PPCFunc ppc_lookup(uint32_t addr)
     return s_table[(addr - CODE_BEGIN) / 4];
 }
 
+// A release whose recipe has no "module" yet (e.g. a disc nobody has added) runs the code
+// it links at run time in the interpreter. The first time that happens, save the memory the
+// build tools need to recompile it (tools/rel_dump.py for MEM1 .rel modules, tools/rso.py
+// for MEM2 .rso modules) to module_dump/<game ID>/ next to the program, with a note the
+// launcher shows (ui/launcher.cpp): the next build picks the dump up by itself.
+static void SaveModuleDump(uint8_t* base, uint32_t addr)
+{
+    static bool done = false;
+    if (done) return;
+    done = true;
+    namespace fs = std::filesystem;
+    fs::path dir = Platform_UserDir() / "module_dump" / Region_Current().gameId;
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    bool mem2 = addr >= 0x90000000;
+    // MEM1 whole (24 MiB); MEM2 the first MiB, where the SDK puts the modules it loads there
+    fs::path file = dir / (mem2 ? "mem2_dump.bin" : "mem1_dump.bin");
+    if (FILE* f = fopen(file.string().c_str(), "wb"))
+    {
+        fwrite(base + (mem2 ? 0x90000000u : 0x80000000u), 1, mem2 ? 0x100000 : MEM1_SIZE, f);
+        fclose(f);
+    }
+    if (FILE* f = fopen((dir / "pending.txt").string().c_str(), "w"))
+    {
+        fprintf(f, "Code this release loads while running (at %08x) isn't recompiled in this build, so it\n"
+                   "runs in the slower interpreter. This folder holds what the build needs to fix that:\n"
+                   "rebuild (tools/build_generated.py, then build) and it is picked up automatically.\n", addr);
+        fclose(f);
+    }
+    LOG_WARN("code loaded at run time ({:08x}) isn't recompiled for this release; saved {} for the next build "
+             "(see module_dump/{}/pending.txt)", addr, file.string(), Region_Current().gameId);
+}
+
 extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
 {
     PPCFunc f = ppc_lookup(addr);
@@ -135,6 +172,10 @@ extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
                 LOG_INFO("wrote mem1_dump.bin (first interpreted MEM1 call at {:08x})", addr);
             }
         }
+        // linked module code (above main.dol in MEM1, or in MEM2) and no module recompiled
+        // for this release: keep what the next build needs
+        if (s_rsoBegin == 0 && (addr >= 0x90000000 || (addr >= CODE_END && addr < 0x80000000 + MEM1_SIZE)))
+            SaveModuleDump(base, addr);
         static std::unordered_map<uint32_t, int> seen;
         if (seen[addr]++ == 0) LOG_INFO("interpreting non-recompiled code at {:08x} (lr={:08x})", addr, ctx.lr);
         Interp_Run(ctx, base, addr);

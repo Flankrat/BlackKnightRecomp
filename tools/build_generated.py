@@ -145,9 +145,13 @@ def main():
             if cur.get('source') != 'recipe' or f'{cur.get("hash", 0):016x}' != spec['code_hash'].lower():
                 run(os.path.join(TOOLS, 'modules.py'), r.game_id)
         else:
+            # the dump: taken by hand into out/<id>/, or saved by the program itself into
+            # out/module_dump/<id>/ when it ran such code (Region.dump). The tools also save
+            # the release's module entry (out/<id>/module.json), so later builds link the
+            # module from the disc like a recipe entry.
             for dump_name, tool in (('mem2_dump.bin', 'rso.py'), ('mem1_dump.bin', 'rel_dump.py')):
-                dump = r.out(dump_name)
-                if os.path.exists(dump) and (not os.path.exists(info) or os.path.getmtime(info) < os.path.getmtime(dump)):
+                dump = r.dump(dump_name)
+                if dump and (not os.path.exists(info) or os.path.getmtime(info) < os.path.getmtime(dump)):
                     run(os.path.join(TOOLS, tool), r.game_id)
             # another release of this game has a module: this one surely does too, and
             # without its recipe entry it runs in the interpreter (slow)
