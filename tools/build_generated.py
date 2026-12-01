@@ -15,7 +15,7 @@ tools/game_config.py; tools/regions.py) (game/<id>/ or
 game/extracted/DATA, out/<id>/mem2_dump.bin). For each one: staging (tools/stage.py: a copy of the installed
 main.dol with the enabled Gecko codes baked in, out/<id>/staging/main.dol; the install is
 never changed; --gecko <game ID>=<file> adds a code file), function analysis (cached in
-out/<id>/functions.json, redone when the staged main.dol changes), the HOME menu module (tools/rso.py, when there is a MEM2 dump),
+out/<id>/functions.json, redone when the staged main.dol changes), the HOME menu module (tools/rso.py, when there is a MEM2 dump), a linked .rel module (tools/rel_dump.py, when there is a MEM1 dump),
 the override scan of runtime/ (PPC_OVERRIDE), then code generation of all of them in one
 run into generated/ (tools/recomp.py: the functions the releases share are generated once;
 files are only rewritten when their content changes). With every release here it also
@@ -134,10 +134,13 @@ def main():
             with open(stamp_path, 'w') as fp:
                 fp.write(staged['staged_sha1'] + '\n')
             analyzed.append(r)
-        dump = r.out('mem2_dump.bin')
+        # a run-time linked module (one slot): Black Knight's HOME menu .rso from a MEM2 dump
+        # (tools/rso.py), or a .rel module from a MEM1 dump (tools/rel_dump.py)
         info = r.out('rso_info.json')
-        if os.path.exists(dump) and (not os.path.exists(info) or os.path.getmtime(info) < os.path.getmtime(dump)):
-            run(os.path.join(TOOLS, 'rso.py'), r.game_id)
+        for dump_name, tool in (('mem2_dump.bin', 'rso.py'), ('mem1_dump.bin', 'rel_dump.py')):
+            dump = r.out(dump_name)
+            if os.path.exists(dump) and (not os.path.exists(info) or os.path.getmtime(info) < os.path.getmtime(dump)):
+                run(os.path.join(TOOLS, tool), r.game_id)
     if REFERENCE in analyzed:
         # SDK names: rematch with a given totaldb.dsy, else the recorded names
         run(os.path.join(TOOLS, 'sigdb.py'), REFERENCE.dol(), REFERENCE.out('functions.json'),

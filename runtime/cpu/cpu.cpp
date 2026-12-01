@@ -18,7 +18,8 @@ static constexpr uint32_t CODE_BEGIN = 0x80004000;
 static constexpr uint32_t CODE_END = 0x80700000;
 static std::vector<PPCFunc> s_table;
 
-// The HOME menu module, recompiled at its boot-time link address. Its functions are
+// A module the game links at run time (Black Knight's HOME menu .rso, Zero Gravity's
+// _MAIN.REL), recompiled at its link address. Its functions are
 // used only once the code in guest memory is verified to be that exact image.
 static std::vector<PPCFunc> s_rsoTable;
 static uint32_t s_rsoBegin = 0, s_rsoEnd = 0;   // empty unless the release's module is recompiled
@@ -34,11 +35,11 @@ static bool RsoVerified()
     if (h == Region_Code().rsoTextHash)
     {
         s_rsoState = 1;
-        LOG_INFO("HOME menu module matches the recompiled image");
+        LOG_INFO("linked module at {:08x} matches the recompiled image", s_rsoBegin);
         return true;
     }
     static bool warned = false;
-    if (!warned) { warned = true; LOG_INFO("HOME menu module differs from the recompiled image; interpreting it"); }
+    if (!warned) { warned = true; LOG_INFO("linked module at {:08x} differs from the recompiled image; interpreting it", s_rsoBegin); }
     s_rsoState = -100000;
     return false;
 }
@@ -119,6 +120,19 @@ extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
             {
                 ppc_call_indirect(ctx, base, target);
                 return;
+            }
+        }
+        // BKR_DUMPMEM1=1: dump MEM1 (24 MiB) on the first call into MEM1 code that isn't
+        // recompiled, i.e. once the game has linked a .rel module (input for tools/rel_dump.py)
+        static const bool dumpMem1 = getenv("BKR_DUMPMEM1") != nullptr;
+        if (dumpMem1 && addr < 0x90000000)
+        {
+            static bool dumped = false;
+            if (!dumped)
+            {
+                dumped = true;
+                if (FILE* f = fopen("mem1_dump.bin", "wb")) { fwrite(base + 0x80000000, 1, MEM1_SIZE, f); fclose(f); }
+                LOG_INFO("wrote mem1_dump.bin (first interpreted MEM1 call at {:08x})", addr);
             }
         }
         static std::unordered_map<uint32_t, int> seen;
