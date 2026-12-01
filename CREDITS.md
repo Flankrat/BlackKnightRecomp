@@ -31,6 +31,13 @@ next to the exe when it is built.
 | [vkd3d-shader](https://gitlab.winehq.org/wine/vkd3d) (Linux) | shader compilation | LGPL-2.1-or-later |
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers), [SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers) (Linux build) | headers | MIT option of their dual licence |
 
+## Other cores (their own builds)
+
+| Toolkit | Used for | Licence |
+|---|---|---|
+| [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) | Xbox 360 core (`cores/x360`): codegen and runtime (kernel, XAM, Xenos GPU, XMA audio, input); derived from [Xenia](https://github.com/xenia-project/xenia) | BSD-3-Clause (its `rexglue` command-line tool: GPL-2.0-or-later) |
+| [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) | original Xbox core (`cores/xbox`): x86-to-C pipeline and runtime (kernel, D3D8, DirectSound, input) | MIT; its APU library comes from [xemu](https://github.com/xemu-project/xemu), LGPL-2.1-or-later |
+
 ## Ideas and references
 
 These projects inspired parts of RecompArch's design or plans. No code from the GPL-3.0
@@ -40,8 +47,8 @@ documentation.
 - [UnleashedRecomp](https://github.com/hedge-dev/UnleashedRecomp) (GPL-3.0): the idea of a
   native PC program built from the user's own copy of a game.
 - [XenonRecomp](https://github.com/hedge-dev/XenonRecomp) and
-  [XenosRecomp](https://github.com/hedge-dev/XenosRecomp) (MIT): planned base of the
-  Xbox 360 support.
+  [XenosRecomp](https://github.com/hedge-dev/XenosRecomp) (MIT): the modern Xbox 360
+  static recompilation approach, which the ReXGlue SDK (above) builds on.
 - [DolRecomp](https://github.com/ExpansionPak/DolRecomp) and ModernGekko (GPL-3.0):
   multi-`.rel` lifting and CodeWarrior `.map` ingestion concepts (planned).
 - [WiiCompiled](https://github.com/patchzyy/WiiCompiled) (GPL-3.0): ideas for Dolphin-style

@@ -1,0 +1,59 @@
+# recomparch_x360_game(<recipe folder>): one Xbox 360 game's program.
+#
+# The recipe (recipes/x360/<game>/):
+#   recipe.json       title, app_name (the program's name: letters, digits, _), app_title and
+#                     the releases: { "id": install folder (the title ID), "name": "USA", ... }
+#   manifest.toml     optional: what the game's codegen needs beyond the defaults (function
+#                     boundaries, jump tables, ...; ReXGlue's manifest sections [entrypoint.*])
+#   hooks/*.cpp       optional: the game's own code (replaced functions, control changes)
+#
+# The first release that is installed (game/<id>/default.xex) is built. ReXGlue's project
+# for it is written to <build>/games/<game>/ and added; codegen runs as part of the build
+# and writes the recompiled code there (generated/default/), never into the repo.
+function(recomparch_x360_game dir)
+    get_filename_component(game "${dir}" NAME)
+    file(READ "${dir}/recipe.json" j)
+    string(JSON app_name GET "${j}" app_name)
+    string(JSON app_title GET "${j}" app_title)
+    if(NOT app_name MATCHES "^[A-Za-z][A-Za-z0-9_]*$")
+        message(FATAL_ERROR "${game}: app_name '${app_name}' must start with a letter and hold only letters, digits and _")
+    endif()
+
+    # the first installed release
+    string(JSON nrel LENGTH "${j}" releases)
+    set(xex "")
+    if(nrel GREATER 0)
+        math(EXPR last "${nrel} - 1")
+        foreach(i RANGE ${last})
+            string(JSON rid GET "${j}" releases ${i} id)
+            if(EXISTS "${RECOMPARCH_ROOT}/game/${rid}/default.xex")
+                set(xex "${RECOMPARCH_ROOT}/game/${rid}/default.xex")
+                string(JSON rname GET "${j}" releases ${i} name)
+                break()
+            endif()
+        endforeach()
+    endif()
+    if(NOT xex)
+        message(STATUS "Xbox 360 game ${game}: no release installed (game/<id>/default.xex), skipped")
+        return()
+    endif()
+    message(STATUS "Xbox 360 game ${game}: ${rname} release, ${xex}")
+
+    # ReXGlue's project: <app_name>_manifest.toml next to its CMakeLists.txt
+    set(proj "${CMAKE_BINARY_DIR}/games/${game}")
+    set(RX_NAME "${app_name}")
+    set(RX_TITLE "${app_title}")
+    set(RX_XEX "${xex}")
+    set(RX_HOOKS_DIR "${dir}/hooks")
+    set(RX_MANIFEST_EXTRA "")
+    if(EXISTS "${dir}/manifest.toml")
+        file(READ "${dir}/manifest.toml" RX_MANIFEST_EXTRA)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${dir}/manifest.toml")
+    endif()
+    file(GLOB RX_HOOK_SOURCES CONFIGURE_DEPENDS "${dir}/hooks/*.cpp")
+    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/templates/manifest.toml.in" "${proj}/${app_name}_manifest.toml" @ONLY)
+    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/templates/CMakeLists.txt.in" "${proj}/CMakeLists.txt" @ONLY)
+    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/templates/main.cpp.in" "${proj}/src/main.cpp" @ONLY)
+    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/templates/hooks.cpp.in" "${proj}/src/${app_name}_hooks.cpp" @ONLY)
+    add_subdirectory("${proj}" "${CMAKE_BINARY_DIR}/games-build/${game}")
+endfunction()

@@ -22,6 +22,8 @@ RECIPES_DIR = os.path.join(ROOT, 'recipes')
 
 # cores this checkout can build; recipes naming another core are reported, not built
 SUPPORTED_CORES = ('core_gc_wii',)
+# cores with a build of their own (their own CMake project and toolchain)
+OTHER_CORES = {'core_x360': 'cores/x360', 'core_xbox': 'cores/xbox'}
 
 
 def recipe_dirs():
@@ -48,8 +50,15 @@ def recipe_dirs():
 
 
 def all_games():
-    """Every game with a recipe, sorted by name (the same list CMake builds into the exe)."""
-    return sorted(recipe_dirs())
+    """Every game with a recipe of a core this checkout's tools build (GameCube/Wii), sorted
+    by name: the same list CMake builds into the exe. Recipes of other cores (Xbox 360:
+    cores/x360) have their own build and are left out."""
+    out = []
+    for game, d in sorted(recipe_dirs().items()):
+        with open(os.path.join(d, 'recipe.json'), encoding='utf-8') as fp:
+            if json.load(fp).get('core') in SUPPORTED_CORES:
+                out.append(game)
+    return out
 
 
 def recipe_dir(game):
@@ -73,5 +82,6 @@ if __name__ == '__main__':
     for game, d in recipe_dirs().items():
         r = load_recipe(game)
         core = r.get('core', '?')
-        note = '' if core in SUPPORTED_CORES else '  (core not supported by this checkout)'
+        note = ('' if core in SUPPORTED_CORES else f'  (built by {OTHER_CORES[core]})' if core in OTHER_CORES
+                else '  (core not supported by this checkout)')
         print(f'{game:14} {r.get("console", "?"):6} {core:12} {os.path.relpath(d, ROOT)}{note}')

@@ -25,8 +25,9 @@ endif()
 # game_registry.cpp (generated below) holds the game table and every game's releases.
 # RECOMP_APP_NAME/TITLE name the program (exe, log, data folder, launcher window); empty
 # means: the game's app_name/app_title (recipe.json) for a standalone build, else RecompArch.
-# Only recipes whose "core" this checkout has (core_gc_wii) are built; others are skipped
-# with a message (Xbox 360 and other cores come later).
+# Only recipes whose "core" this project builds (core_gc_wii) are built; others are skipped
+# with a message. Xbox 360 recipes (core_x360) have their own project, cores/x360 (Clang,
+# ReXGlue SDK), and original Xbox recipes (core_xbox) cores/xbox (xboxrecomp).
 set(RECOMP_GAMES "" CACHE STRING "Games to build in (recipe folder names, ;-separated); empty: all of them")
 set(RECOMP_APP_NAME "" CACHE STRING "Name of the exe, log file and data folder (empty: automatic)")
 set(RECOMP_APP_TITLE "" CACHE STRING "Title of the launcher window (empty: automatic)")

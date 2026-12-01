@@ -1,0 +1,4 @@
+# Sonic Free Riders: what ReXGlue's codegen needs beyond its defaults, appended to the project
+# manifest that cores/x360/game.cmake writes (sections [entrypoint.functions],
+# [entrypoint.jump_tables], ...; docs.rexglue.com, Reference > Project Manifest).
+# Empty until the game is dumped and its first codegen run shows what is missing.

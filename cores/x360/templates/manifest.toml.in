@@ -1,0 +1,14 @@
+# Written by RecompArch (cores/x360/game.cmake) from the recipe; edit the recipe, not this.
+# ReXGlue project manifest: docs.rexglue.com, Reference > Project Manifest.
+
+[project]
+name = "@RX_NAME@"
+hook_sources = ["src", "@RX_HOOKS_DIR@"]
+
+[entrypoint]
+file_path = "@RX_XEX@"
+out_directory_path = "generated/default"
+includes = []
+
+# --- from the recipe's manifest.toml ---
+@RX_MANIFEST_EXTRA@

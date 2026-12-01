@@ -1,0 +1,67 @@
+# RecompArch: the Xbox 360 core (recipes whose "core" is core_x360).
+#
+# Built on the ReXGlue SDK (github.com/rexglue/rexglue-sdk, BSD-3-Clause, derived from Xenia):
+# its codegen turns a title's default.xex into C++, and its runtime supplies the 360 kernel,
+# XAM, the Xenos GPU (D3D12 / Vulkan), XMA audio and input. This is its own CMake project,
+# separate from the GameCube/Wii build, because ReXGlue needs Clang 20 or newer while the
+# GameCube/Wii build uses MSVC.
+#
+#   cmake --preset win-amd64 -S cores/x360 [-DREXSDK_PREFIX=<installed SDK>] [-DRECOMP_GAMES=<game>]
+#   cmake --build cores/x360/out/build/win-amd64 --config Release
+#
+# The SDK: an installed one (find_package; REXSDK_PREFIX points at its folder, e.g. the
+# unpacked release zip's win-amd64 folder), or its source with REXSDK_DIR.
+#
+# Every recipe recipes/<console>/<game>/recipe.json with "core": "core_x360" whose game is
+# installed (game/<release id>/default.xex) gets a program: cores/x360/game.cmake writes a
+# ReXGlue project for it into the build folder (manifest, CMakeLists, host sources) and
+# adds it. A game that isn't installed is skipped with a message. recomparch_x360_check
+# is always built: it shows that the compiler and the SDK work, without any game.
+cmake_minimum_required(VERSION 3.25)
+project(RecompArchX360 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+get_filename_component(RECOMPARCH_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+set(RECOMP_GAMES "" CACHE STRING "Xbox 360 games to build (recipe folder names, ;-separated); empty: every installed one")
+set(REXSDK_PREFIX "" CACHE PATH "Folder of an installed ReXGlue SDK (holds lib/cmake/rexglue)")
+set(REXSDK_DIR "" CACHE PATH "ReXGlue SDK source folder, to build it with this project instead")
+
+if(REXSDK_DIR)
+    add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
+else()
+    if(REXSDK_PREFIX)
+        list(PREPEND CMAKE_PREFIX_PATH "${REXSDK_PREFIX}")
+    endif()
+    find_package(rexglue 0.12 REQUIRED CONFIG)
+endif()
+
+# No game needed: the compiler and the SDK work
+add_executable(recomparch_x360_check selftest/main.cpp)
+target_link_libraries(recomparch_x360_check PRIVATE rex::sdk)
+rexglue_configure_target(recomparch_x360_check)
+
+include(game.cmake)
+
+file(GLOB recipes CONFIGURE_DEPENDS "${RECOMPARCH_ROOT}/recipes/*/*/recipe.json")
+set(found_games "")
+foreach(json ${recipes})
+    get_filename_component(dir "${json}" DIRECTORY)
+    get_filename_component(game "${dir}" NAME)
+    file(READ "${json}" j)
+    string(JSON core ERROR_VARIABLE no_core GET "${j}" core)
+    if(no_core OR NOT core STREQUAL "core_x360")
+        continue()
+    endif()
+    list(APPEND found_games ${game})
+    if(RECOMP_GAMES AND NOT game IN_LIST RECOMP_GAMES)
+        continue()
+    endif()
+    recomparch_x360_game("${dir}")
+endforeach()
+foreach(g ${RECOMP_GAMES})
+    if(NOT g IN_LIST found_games)
+        message(FATAL_ERROR "RECOMP_GAMES: ${g} is not an Xbox 360 recipe (core_x360 recipes: ${found_games})")
+    endif()
+endforeach()

@@ -163,6 +163,47 @@ AX sound microcode (`runtime/audio/ax_gc.cpp`) and a memory card in slot A
 controllers through PAD (`PADRead` etc. in `game_addrs.txt`). Its main.dol starts at
 0x80003100. The disc is installed like a Wii disc (`recomparch_install`).
 
+## Xbox 360 games (`cores/x360`)
+
+Built on the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) (BSD-3-Clause, derived
+from Xenia): its codegen turns a title's `default.xex` into C++ and its runtime supplies the
+360 kernel, XAM, the Xenos GPU (D3D12/Vulkan), XMA audio and input. `cores/x360` is its own
+CMake project, because ReXGlue needs Clang 20 or newer (on Windows: Visual Studio's "C++
+Clang Compiler for Windows", built from a Developer PowerShell) while the GameCube/Wii build
+uses MSVC.
+
+1. Get the SDK: the release zip from the ReXGlue releases page (win-amd64), unpacked; or its
+   source (`REXSDK_DIR`). Version 0.12.0 is the one this was set up with.
+2. Install the game: `rexglue vfs dump <disc image or folder> game/<release id>` (the SDK's
+   `rexglue` tool reads disc images (GDFX), STFS and SVOD packages). The release id is the
+   install folder named in the recipe's `releases` (the title ID in hex once known).
+3. The recipe, `recipes/x360/<game>/`: `recipe.json` (`"core": "core_x360"`, `app_name` is
+   the program's name: letters, digits and `_`), optional `manifest.toml` (what codegen
+   needs beyond its defaults: `[entrypoint.functions]` for functions it can't find, jump
+   tables; see ReXGlue's Project Manifest reference) and optional `hooks/*.cpp` (the game's
+   own code).
+4. `cmake --preset win-amd64 -S cores/x360 -DREXSDK_PREFIX=<SDK folder>`, then build.
+   `cores/x360/game.cmake` writes a ReXGlue project for every installed game into the build
+   folder and adds it; codegen runs as part of the build. The first run usually stops in
+   codegen with unresolved calls: add those functions to the recipe's `manifest.toml` and
+   build again. `recomparch_x360_check` is always built and shows the compiler and SDK work.
+5. Run the program with `--title.game_root=game/<release id>`.
+
+The GameCube/Wii launcher, installer and settings are not shared with this core yet; the
+program is ReXGlue's title app.
+
+## Original Xbox games (`cores/xbox`)
+
+Built on [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) (MIT; its APU library from
+xemu is LGPL-2.1-or-later): a Python pipeline (Python 3.10+ with `capstone`) turns a game's
+`default.xbe` (x86) into C, and its runtime libraries supply the Xbox kernel, D3D8 on D3D11,
+DirectSound, the APU and input. `cores/xbox` is its own CMake project (MSVC):
+`cmake -S cores/xbox -B cores/xbox/out/build -G Ninja -DXBOXRECOMP_DIR=<xboxrecomp clone>`.
+Version 0.18.0 is known to build. So far it builds `recomparch_xbox_check` (the toolkit's
+libraries link); a game's program is set up when its disc is dumped, following xboxrecomp's
+`docs/GETTING_STARTED.md` and `templates/new-game` (extract the XBE with `extract-xiso`,
+run the pipeline, add the game's `main.c`).
+
 ## Still Black Knight-specific (not yet per-game)
 
 - `runtime/input/motion.cpp`: the sword swings only run for games whose `motion_profile` is

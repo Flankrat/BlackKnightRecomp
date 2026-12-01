@@ -1,0 +1,12 @@
+// Written by RecompArch (cores/x360/game.cmake) from the recipe; edit the recipe, not this.
+// The program of @RX_TITLE@: ReXGlue's title app with the recompiled code.
+#include <rex/app/title_app.h>
+
+#include "generated/default/@RX_NAME@_init.h"
+
+class RecompArchTitle : public rex::app::TitleApp {
+ public:
+  RecompArchTitle() : TitleApp("@RX_NAME@", kPPCImageConfig) {}
+};
+
+REX_TITLE_APP(RecompArchTitle)

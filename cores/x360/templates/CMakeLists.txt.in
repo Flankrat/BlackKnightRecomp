@@ -1,0 +1,19 @@
+# Written by RecompArch (cores/x360/game.cmake) from the recipe; edit the recipe, not this.
+# One Xbox 360 game's program, as a ReXGlue project (the SDK is found by the parent project).
+cmake_minimum_required(VERSION 3.25)
+project(@RX_NAME@ LANGUAGES CXX)
+
+rexglue_project(@RX_NAME@ OUTPUT_DIR generated/default)
+
+# the recipe's hooks and the host's hook file (OBJECT, never STATIC: an archive drops the
+# REX_EXPORT symbols)
+add_library(@RX_NAME@_common OBJECT src/@RX_NAME@_hooks.cpp @RX_HOOK_SOURCES@)
+rexglue_setup_host_library(@RX_NAME@_common)
+
+if(WIN32)
+    add_executable(@RX_NAME@ WIN32 src/main.cpp)
+else()
+    add_executable(@RX_NAME@ src/main.cpp)
+endif()
+rexglue_setup_target(@RX_NAME@)
+target_link_libraries(@RX_NAME@ PRIVATE @RX_NAME@_common)
