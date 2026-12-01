@@ -28,11 +28,29 @@ static uint32_t TotalHalfLines()
     return t ? t : 1050;
 }
 
+// A half-line lasts HLW video samples. Samples run at 13.5 MHz with the 27 MHz video clock
+// and twice as fast with the 54 MHz clock (VICLK, 0x6C bit 0) that progressive (480p) modes
+// use, as on the hardware and in Dolphin's VideoInterface. NTSC: HLW 429 -> 1050 half-lines
+// = 59.94 fields/s; PAL: HLW 432, 1250 half-lines = 50 fields/s; 480p: 2100 half-lines at
+// 54 MHz = 59.94. (This used to guess the frame rate from the half-line count alone,
+// 1200 or more meaning PAL, which made 60 Hz progressive modes run at 50 Hz.)
 static double TicksPerHalfLine()
 {
-    uint32_t total = TotalHalfLines();
-    double frameRate = (total >= 1200) ? 25.0 : 30000.0 / 1001.0;
-    return (double)TB_FREQ / (frameRate * total);
+    uint32_t hlw = R(0x06) & 0x1FF;
+    if (hlw == 0) hlw = 429;
+    double sampleRate = (R(0x6C) & 1) ? 27000000.0 : 13500000.0;
+    return (double)TB_FREQ * hlw / sampleRate;
+}
+
+// Logs the field rate when the timing the game set up changes (once per change).
+static void LogTiming()
+{
+    static uint32_t lastTotal = 0, lastHlw = 0, lastClk = 0;
+    uint32_t total = TotalHalfLines(), hlw = R(0x06) & 0x1FF, clk = R(0x6C) & 1;
+    if (total == lastTotal && hlw == lastHlw && clk == lastClk) return;
+    lastTotal = total; lastHlw = hlw; lastClk = clk;
+    double fields = 2.0 * (double)TB_FREQ / (TicksPerHalfLine() * total);
+    LOG_INFO("VI: {} half-lines per frame, HLW {}, {} MHz clock -> {:.2f} fields/s", total, hlw, clk ? 54 : 27, fields);
 }
 
 static uint32_t CurrentHalfLine(uint64_t now)
@@ -148,8 +166,10 @@ void VI_Write16(uint32_t off, uint16_t v)
         ScheduleNext();
         break;
     case 0x00: case 0x0C: case 0x0E: case 0x10: case 0x12: case 0x06:
+    case 0x6C:   // VICLK: 27 or 54 MHz video clock changes the half-line length
         R(off) = v;
         s_t0 = Timebase_Now();
+        LogTiming();
         ScheduleNext();
         break;
     case 0x02:
