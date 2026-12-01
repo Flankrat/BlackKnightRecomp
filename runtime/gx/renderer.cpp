@@ -620,6 +620,14 @@ static void BuildPSKey(PSKey& k)
     k.pixelFormat = PixelFormat();
     k.dstAlphaEnable = (BP(0x42) >> 8) & 1;
     bool zEnable = BP(0x40) & 1;
+    // A z texture changes the depth only when the depth test comes after texturing (PE
+    // control bit 6, "z compare before texture", off). With the early test the hardware has
+    // already tested and written the polygon's own depth (Dolphin: UseLateDepthTest). Thousand-
+    // Year Door resets its depth buffer with a full-screen polygon far away that also has a
+    // z texture set up; applying that texture (z = 0xFF) put the depth near the eye instead,
+    // and everything drawn afterwards with a depth test (its curtains) disappeared.
+    bool lateZ = !((BP(0x43) >> 6) & 1) || !zEnable;
+    if (!lateZ) k.zTexType &= 3;   // z texture off for this draw
     k.perPixelDepth = ((k.zTexType >> 2) & 3) != 0 && zEnable ? 1 : 0;
 }
 
@@ -978,8 +986,11 @@ static ID3D11BlendState* GetBlendState()
         rt.DestBlendAlpha = toAlpha(rt.DestBlend);
         rt.BlendOpAlpha = rt.BlendOp;
     }
-    else if (logic)
+    else if (logic && rt.RenderTargetWriteMask)
     {
+        // (only when color or alpha is written: with both updates off there is nothing to
+        // combine, and the plain state below writes no color; e.g. Thousand-Year Door's
+        // depth-only reset polygon has a logic op set)
         // Native logic ops (D3D11.1, UNORM targets); otherwise Dolphin's approximation
         static ID3D11Device1* dev1 = nullptr;
         static bool queried = false;
@@ -1589,7 +1600,12 @@ static void Flush()
     if (Capturing())
         CaptureLog(std::format("  psconst fogF=({},{},{},{}) fogI=({},{},{},{}) depth=({},{}) range0=({},{},{},{})", pc.fogF[0], pc.fogF[1], pc.fogF[2], pc.fogF[3],
                                pc.fogI[0], pc.fogI[1], pc.fogI[2], pc.fogI[3], pc.depthParams[0], pc.depthParams[1], pc.fogRange[0][0], pc.fogRange[0][1],
-                               pc.fogRange[0][2], pc.fogRange[0][3]));
+                               pc.fogRange[0][2], pc.fogRange[0][3]) +
+                   std::format(" konst=({},{},{},{})({},{},{},{})({},{},{},{})({},{},{},{}) aref=({},{}) afunc={:06x} c0=({},{},{},{}) ztex=({:06x},{:06x}) pe={:06x} zw=({},{},{},{})",
+                               pc.konst[0][0], pc.konst[0][1], pc.konst[0][2], pc.konst[0][3], pc.konst[1][0], pc.konst[1][1], pc.konst[1][2], pc.konst[1][3],
+                               pc.konst[2][0], pc.konst[2][1], pc.konst[2][2], pc.konst[2][3], pc.konst[3][0], pc.konst[3][1], pc.konst[3][2], pc.konst[3][3],
+                               pc.alphaRef[0], pc.alphaRef[1], BP(0xF3), pc.colors[1][0], pc.colors[1][1], pc.colors[1][2], pc.colors[1][3],
+                               BP(0xF4), BP(0xF5), BP(0x43), pc.zBias[0][0], pc.zBias[0][1], pc.zBias[0][2], pc.zBias[0][3]));
 
     // geometry
     uint32_t vbytes = (uint32_t)(s_verts.size() * sizeof(HostVertex));
@@ -1661,13 +1677,51 @@ static void Flush()
             }
         }
         {
-            static int dumped = 0;
-            if (dumped++ == 1)
-                if (FILE* f = fopen("capture_ps.hlsl", "w")) { fputs(GeneratePixelShader(pk).c_str(), f); fclose(f); }
+            // the shaders of every draw of the frame with a texture (capture_shaders/<draw>_ps.hlsl
+            // and _vs.hlsl), to compare a draw that looks wrong against its state
+            static int drawNo = 0;
+            if (usedMaps)
+            {
+                std::error_code ec;
+                std::filesystem::create_directories("capture_shaders", ec);
+                if (FILE* f = fopen(std::format("capture_shaders/{:03}_ps.hlsl", drawNo).c_str(), "w")) { fputs(GeneratePixelShader(pk).c_str(), f); fclose(f); }
+                if (FILE* f = fopen(std::format("capture_shaders/{:03}_vs.hlsl", drawNo).c_str(), "w")) { fputs(GenerateVertexShader(vk).c_str(), f); fclose(f); }
+                t += std::format(" shaders={:03}", drawNo);
+            }
+            drawNo++;
+            t += std::format(" tref={:06x},{:06x} xfchans={} xftex={} genmode={:06x}", BP(0x28), BP(0x29), g_gx.xfregs[0x09], g_gx.xfregs[0x3F], BP(0x00));
         }
         t += std::format(" fogregs={:06x},{:06x},{:06x},{:06x},{:06x} range={:06x},{:06x},{:06x},{:06x},{:06x},{:06x}", BP(0xEE), BP(0xEF), BP(0xF0), BP(0xF1), BP(0xF2),
                          BP(0xE8), BP(0xE9), BP(0xEA), BP(0xEB), BP(0xEC), BP(0xED));
         t += std::format(" ksel={:06x},{:06x},{:06x},{:06x},{:06x},{:06x},{:06x},{:06x}", BP(0xF6), BP(0xF7), BP(0xF8), BP(0xF9), BP(0xFA), BP(0xFB), BP(0xFC), BP(0xFD));
+        // where the batch lands: bounds of every vertex after its position matrix and the
+        // projection (normalized device x/y, -1..1 on screen; w <= 0: behind the eye)
+        if (!s_verts.empty())
+        {
+            const uint32_t* pp = &g_gx.xfregs[XF_PROJECTION];
+            bool ortho = g_gx.xfregs[XF_PROJECTION + 6] != 0;
+            float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, w0 = 1e9f, d0 = 1e9f, d1 = -1e9f;
+            float far24 = XFFloat(0x1000 + XF_VIEWPORT + 5) / 16777216.0f, range24 = XFFloat(0x1000 + XF_VIEWPORT + 2) / 16777216.0f;
+            for (auto& v : s_verts)
+            {
+                uint32_t m = (v.mtx[0] & 0xFF) * 4;
+                float e[3];
+                for (int r = 0; r < 3; r++)
+                    e[r] = XFFloat(m + r * 4) * v.pos[0] + XFFloat(m + r * 4 + 1) * v.pos[1] + XFFloat(m + r * 4 + 2) * v.pos[2] + XFFloat(m + r * 4 + 3);
+                float w = ortho ? 1.0f : -e[2];
+                float cx = AsFloat(pp[0]) * e[0] + (ortho ? AsFloat(pp[1]) : AsFloat(pp[1]) * e[2]);
+                float cy = AsFloat(pp[2]) * e[1] + (ortho ? AsFloat(pp[3]) : AsFloat(pp[3]) * e[2]);
+                float cz = AsFloat(pp[4]) * e[2] + AsFloat(pp[5]);
+                if (w != 0)
+                {
+                    x0 = std::min(x0, cx / w); x1 = std::max(x1, cx / w); y0 = std::min(y0, cy / w); y1 = std::max(y1, cy / w);
+                    float dz = far24 + range24 * cz / w;   // the depth the vertex should get (0 near .. 1 far)
+                    d0 = std::min(d0, dz); d1 = std::max(d1, dz);
+                }
+                w0 = std::min(w0, w);
+            }
+            t += std::format(" ndc=x[{:.2f},{:.2f}] y[{:.2f},{:.2f}] minw={:.2f} depth=[{:.7f},{:.7f}]", x0, x1, y0, y1, w0, d0, d1);
+        }
         if (!s_verts.empty()) t += std::format(" v0col={:08x} v0uv=({:.3f},{:.3f}) v0pos=({:.1f},{:.1f},{:.1f})", s_verts[0].col[0], s_verts[0].tex[0][0], s_verts[0].tex[0][1],
                                                s_verts[0].pos[0], s_verts[0].pos[1], s_verts[0].pos[2]);
         CaptureLog(std::format("draw idx={} topo={} vc={:x} tev={} gens={} ind={} blend={:06x} z={:02x} cull={} fog={:x} af={:x} pf={} cc0={:06x} ac0={:06x} cc1={:06x} ac1={:06x} vp=({},{},{},{}) proj={} chan={:x}/{:x}{}",
@@ -1679,6 +1733,26 @@ static void Flush()
     s_drawCalls++;
     if (Capturing())
     {
+        // the depth at the EFB's center after the draw (0 near .. 1 far), to see what a
+        // draw left in the depth buffer
+        static ID3D11Texture2D* probe = nullptr;
+        if (!probe)
+        {
+            D3D11_TEXTURE2D_DESC pd{ 1, 1, 1, 1, DXGI_FORMAT_R32_TYPELESS, { 1, 0 }, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0 };
+            g_device->CreateTexture2D(&pd, nullptr, &probe);
+        }
+        if (probe)
+        {
+            UINT cx = EFB_W / 2 * s_scale, cy = EFB_H / 2 * s_scale;
+            D3D11_BOX box{ cx, cy, 0, cx + 1, cy + 1, 1 };
+            g_ctx->CopySubresourceRegion(probe, 0, 0, 0, 0, s_efbDepth, 0, &box);
+            D3D11_MAPPED_SUBRESOURCE pm;
+            if (SUCCEEDED(g_ctx->Map(probe, 0, D3D11_MAP_READ, 0, &pm)))
+            {
+                CaptureLog(std::format("  depth@center={:.7f}", *(const float*)pm.pData));
+                g_ctx->Unmap(probe, 0);
+            }
+        }
         static int step = 0;
         if (step < 12)
         {
