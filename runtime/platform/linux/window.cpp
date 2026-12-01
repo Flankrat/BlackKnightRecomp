@@ -1,7 +1,8 @@
 // The game window on Linux: an SDL3 window, created and serviced on the main thread
 // (Platform_RunGame runs the game elsewhere). dxvk-native presents into it.
 #include "../window.h"
-#include "game_info.h"
+#include "app_info.h"
+#include "game.h"
 #include "../platform.h"
 #include "sdl.h"
 #include "../../config.h"
@@ -37,7 +38,9 @@ static void CreateOnMain(void* userdata)
         LOG_ERROR("SDL video init failed ({})", SDL_GetError());
         return;
     }
-    s_window = SDL_CreateWindow(GameInfo::kWindowTitle, p->width, p->height,
+    // the game's title once a release is selected (it is before the game window opens)
+    const std::string title = Game_Current() ? std::string(Game_Current()->title) + " - Recompiled" : AppInfo::kTitle;
+    s_window = SDL_CreateWindow(title.c_str(), p->width, p->height,
                                 SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY |
                                     (p->fullscreen ? SDL_WINDOW_FULLSCREEN : 0));
     if (!s_window)

@@ -208,7 +208,7 @@ bool Gb_FetchList(std::vector<GbMod>& out, std::string& error)
     for (int page = 1; page <= 20; page++)
     {
         std::string body;
-        std::string url = std::format("{}/Game/{}/Subfeed?_nPage={}&_sSort=default", kApi, kGameBananaGameId, page);
+        std::string url = std::format("{}/Game/{}/Subfeed?_nPage={}&_sSort=default", kApi, GameBanana_GameId(), page);
         if (!Http_Get(url, body, error)) return false;
         bool complete = true;
         if (!Gb_ParseList(body, out, complete))

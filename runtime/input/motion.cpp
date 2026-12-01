@@ -4,12 +4,14 @@
 // the screen with the buttons up reads (0, 0, +G). Sword swings are produced as
 // short acceleration pulses so the game's own motion detection recognises them.
 #include "motion.h"
+#include "../game.h"
 #include "gamepad.h"
 #include "../kernel/memory.h"
 #include "../platform/window.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace
 {
@@ -72,44 +74,50 @@ void Motion_Step(int chan, float dt)
     Gamepad_Poll(chan, s.pad);
     const GamepadState& p = s.pad;
 
-    // X: slash, alternating direction, or follow the right stick if it is held
-    bool xPressed = (p.buttons & PAD_X) && !(s.prevPad.buttons & PAD_X);
-    // holding X keeps slashing (one swing every 0.22 s after the first)
-    if (p.buttons & PAD_X)
+    // Sword gestures as acceleration pulses, for games with the "sword" motion profile
+    // (games/<game>/game.json, Black Knight); other games get only tilt and the pointer
+    const GameInfo* game = Game_Current();
+    if (game && strcmp(game->motionProfile, "sword") == 0)
     {
-        s.xHeld += dt;
-        if (!xPressed && s.xHeld >= 0.22f && s.remote.t < 0.0f)
+        // X: slash, alternating direction, or follow the right stick if it is held
+        bool xPressed = (p.buttons & PAD_X) && !(s.prevPad.buttons & PAD_X);
+        // holding X keeps slashing (one swing every 0.22 s after the first)
+        if (p.buttons & PAD_X)
         {
-            s.xHeld = 0.0f;
-            xPressed = true;
+            s.xHeld += dt;
+            if (!xPressed && s.xHeld >= 0.22f && s.remote.t < 0.0f)
+            {
+                s.xHeld = 0.0f;
+                xPressed = true;
+            }
         }
-    }
-    else
-        s.xHeld = 0.0f;
-    float rmag = std::sqrt(p.rx * p.rx + p.ry * p.ry);
-    if (xPressed)
-    {
-        if (rmag > 0.5f)
-            StartPulse(s.remote, p.rx * 3.5f / rmag, 0.0f, p.ry * 3.5f / rmag, 0.18f);
         else
+            s.xHeld = 0.0f;
+        float rmag = std::sqrt(p.rx * p.rx + p.ry * p.ry);
+        if (xPressed)
         {
-            s.lastSlashDir = -s.lastSlashDir;
-            StartPulse(s.remote, 3.5f * s.lastSlashDir, 0.0f, 0.0f, 0.18f);
+            if (rmag > 0.5f)
+                StartPulse(s.remote, p.rx * 3.5f / rmag, 0.0f, p.ry * 3.5f / rmag, 0.18f);
+            else
+            {
+                s.lastSlashDir = -s.lastSlashDir;
+                StartPulse(s.remote, 3.5f * s.lastSlashDir, 0.0f, 0.0f, 0.18f);
+            }
         }
+        // Right stick flick: directional slash
+        if (rmag > 0.85f && s.rstickArmed)
+        {
+            s.rstickArmed = false;
+            StartPulse(s.remote, p.rx * 3.5f / rmag, 0.0f, p.ry * 3.5f / rmag, 0.18f);
+        }
+        if (rmag < 0.3f) s.rstickArmed = true;
+        // Right trigger: thrust forward; left trigger: pull back
+        if (p.rt > 0.6f && s.rtPrev <= 0.6f) StartPulse(s.remote, 0.0f, 3.5f, 0.0f, 0.2f);
+        if (p.lt > 0.6f && !(s.prevPad.lt > 0.6f)) StartPulse(s.remote, 0.0f, -3.0f, 0.0f, 0.2f);
+        s.rtPrev = p.rt;
+        // Y: shake the Nunchuk
+        if ((p.buttons & PAD_Y) && !(s.prevPad.buttons & PAD_Y)) StartPulse(s.nunchuk, 3.0f, 0.0f, 3.0f, 0.2f);
     }
-    // Right stick flick: directional slash
-    if (rmag > 0.85f && s.rstickArmed)
-    {
-        s.rstickArmed = false;
-        StartPulse(s.remote, p.rx * 3.5f / rmag, 0.0f, p.ry * 3.5f / rmag, 0.18f);
-    }
-    if (rmag < 0.3f) s.rstickArmed = true;
-    // Right trigger: thrust forward; left trigger: pull back
-    if (p.rt > 0.6f && s.rtPrev <= 0.6f) StartPulse(s.remote, 0.0f, 3.5f, 0.0f, 0.2f);
-    if (p.lt > 0.6f && !(s.prevPad.lt > 0.6f)) StartPulse(s.remote, 0.0f, -3.0f, 0.0f, 0.2f);
-    s.rtPrev = p.rt;
-    // Y: shake the Nunchuk
-    if ((p.buttons & PAD_Y) && !(s.prevPad.buttons & PAD_Y)) StartPulse(s.nunchuk, 3.0f, 0.0f, 3.0f, 0.2f);
 
     // Right stick held: tilt the Remote (like Dolphin's Tilt input: up to 85 degrees,
     // eased towards the stick so it does not snap); levels out when released.

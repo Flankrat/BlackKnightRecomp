@@ -1,9 +1,9 @@
-# Collects a playable build into dist/BlackKnightRecomp (no game data is included).
+# Collects a playable build into dist/SonicRecomp (no game data is included).
 #   powershell -ExecutionPolicy Bypass -File tools/package.ps1
 # On first run the exe asks for the player's disc image and installs the data into game/.
 $root = Split-Path $PSScriptRoot
-$dist = Join-Path $root "dist\BlackKnightRecomp"
-$exe = Join-Path $root "out\BlackKnightRecomp.exe"
+$dist = Join-Path $root "dist\SonicRecomp"
+$exe = Join-Path $root "out\SonicRecomp.exe"
 if (-not (Test-Path $exe)) { throw "build first (cmake --build --preset windows-clang)" }
 New-Item -ItemType Directory -Force $dist | Out-Null
 New-Item -ItemType Directory -Force (Join-Path $dist "game") | Out-Null
@@ -30,7 +30,7 @@ foreach ($k in "vs_keys.bin", "ps_keys.bin") {
 & $exe --precompile-shaders $dstCache
 if ($LASTEXITCODE -ne 0) { throw "shader precompilation failed" }
 @"
-You don't need to put anything here. Start BlackKnightRecomp.exe and select your own disc
+You don't need to put anything here. Start SonicRecomp.exe and select your own disc
 image (USA, Europe or Japan; ISO, RVZ, WIA or WBFS) in the file dialog, wherever it is on your PC.
 The launcher installs the game data into this folder; the image is not needed afterwards.
 

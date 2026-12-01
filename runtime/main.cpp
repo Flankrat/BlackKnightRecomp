@@ -1,7 +1,7 @@
 // BlackKnightRecomp: statically recompiled Sonic and the Black Knight (USA RENE8P,
 // Europe RENP8P, Japan RENJ8P; the installed disc picks the recompiled code)
 #include "log.h"
-#include "game_info.h"
+#include "app_info.h"
 #include "config.h"
 #include "gx/video.h"
 #include "cpu/cpu.h"
@@ -76,7 +76,7 @@ int main(int argc, char** argv)
         return Renderer_PrecompileShaders(argv[2]) ? 1 : 0;
     }
     std::string root = Platform_UserDir().string();   // the exe directory on Windows
-    Log_Open((root + "/" + GameInfo::kProject + ".log").c_str());
+    Log_Open((root + "/" + AppInfo::kName + ".log").c_str());
     Config_Load(root + "/config.ini");
     std::string dataDir = g_config.dataDir, isoPath = g_config.isoPath;
     uint32_t watchAddr = 0;
@@ -114,16 +114,6 @@ int main(int argc, char** argv)
         else if (a == "--scale" && i + 1 < argc) scaleOverride = std::clamp(atoi(argv[++i]), 1, 8);
         else if (a == "--shots" && i + 1 < argc) { extern int g_screenshotEvery; g_screenshotEvery = atoi(argv[++i]); }
     }
-    // Default locations: <exe>/game/... or the repo layout
-    auto pick = [&](std::string& v, const char* rel) {
-        if (!v.empty()) return;
-        for (std::string base : { root, root + "/..", root + "/../..", root + "/../../.." })
-        {
-            std::filesystem::path p = std::filesystem::path(base) / rel;
-            if (std::filesystem::exists(p)) { v = std::filesystem::weakly_canonical(p).string(); return; }
-        }
-    };
-    pick(dataDir, "game/extracted/DATA");
     if (isoPath.empty())
     {
         // any disc image in game/ next to the exe or the repo root
@@ -139,11 +129,20 @@ int main(int argc, char** argv)
         }
     }
 
-    // installs go to game/ next to the exe (or the repo's game/ when running from out/)
+    // installs go to game/<game ID>/ next to the exe (or the repo's game/ when running from
+    // out/), one folder per release, so several games can be installed side by side
     std::filesystem::path gameDir = std::filesystem::path(root) / "game";
     if (!std::filesystem::exists(gameDir) && std::filesystem::exists(std::filesystem::path(root) / ".." / "game"))
         gameDir = std::filesystem::weakly_canonical(std::filesystem::path(root) / ".." / "game");
-    std::filesystem::path installDest = gameDir / "extracted" / "DATA";
+    std::filesystem::path installDest = gameDir;
+    // no game is preselected: with --data or config.ini's data (the launcher remembers the
+    // last game played there) that one, else the only installed game; with several the
+    // launcher asks
+    if (dataDir.empty())
+    {
+        std::vector<std::filesystem::path> installs = Release_FindInstalls(gameDir);
+        if (installs.size() == 1) dataDir = installs[0].string();
+    }
 
     // Launcher on every start (settings, install / repair the game data); TAS runs,
     // --skip-launcher (test scripts) and restarts from the in-game settings go straight to
@@ -163,16 +162,20 @@ int main(int argc, char** argv)
     g_videoConfig.fullscreen = g_config.fullscreen;
     g_videoConfig.vsync = g_config.vsync;
     g_videoConfig.widescreen = g_config.widescreen;
-    LOG_INFO("{} starting; data={} iso={} fps={} scale={}", GameInfo::kProject, dataDir, isoPath, g_cfgFrameRate, g_videoConfig.internalScale);
+    LOG_INFO("{} starting; data={} iso={} fps={} scale={}", AppInfo::kName, dataDir, isoPath, g_cfgFrameRate, g_videoConfig.internalScale);
     if (dataDir.empty())
     {
-        // no launcher (restart, --skip-launcher): install directly
+        // no launcher (restart, --skip-launcher) and no single installed game
+        if (Release_FindInstalls(gameDir).size() > 1)
+            FATAL("Several games are installed: start normally and pick one in the launcher, or pass --data <game folder>.");
         if (g_noMessageBox)
             FATAL("Game data not installed. Start the game once normally to install it from your disc image, "
                   "or run bkr_install <disc image> (see README).");
-        extern bool InstallUI_Run(const std::filesystem::path&, const std::string&, const std::string&);
-        if (!InstallUI_Run(installDest, isoPath, "")) return 1;
-        dataDir = installDest.string();
+        extern bool InstallUI_Run(const std::filesystem::path&, const std::string&, const std::string&, std::filesystem::path&,
+                                  bool);
+        std::filesystem::path installed;
+        if (!InstallUI_Run(installDest, isoPath, "", installed, true)) return 1;
+        dataDir = installed.string();
     }
 
     std::string gameId = Release_InstalledId(dataDir);

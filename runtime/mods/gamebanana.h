@@ -1,13 +1,15 @@
 #pragma once
 #include <cstdint>
-#include "game_info.h"
+#include "game.h"
 #include <string>
 #include <vector>
 
 // The game's mods on GameBanana (gamebanana.com/games/<id>, the id is in games/<game>/game.json), read from its public API
 // (apiv11). Blocking calls: use them from a worker thread.
 
-constexpr uint32_t kGameBananaGameId = GameInfo::kGameBananaGameId;   // from game.json
+// GameBanana game page of the game being played (game.json gamebanana_id), 0 if none or
+// no game is selected yet
+inline uint32_t GameBanana_GameId() { return Game_Current() ? Game_Current()->gameBananaId : 0; }
 
 struct GbFile
 {

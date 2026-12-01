@@ -2,7 +2,8 @@
 // full file check), settings, and Play. Its own small window and D3D11 device; both are
 // gone before the game creates its window.
 #include "settings_ui.h"
-#include "game_info.h"
+#include "app_info.h"
+#include "game.h"
 #include "ui_image.h"
 #include "ui_shot.h"
 #include "../config.h"
@@ -25,7 +26,8 @@
 
 namespace fs = std::filesystem;
 
-bool InstallUI_Run(const fs::path& dest, const std::string& foundImage, const std::string& damage);
+bool InstallUI_Run(const fs::path& dest, const std::string& foundImage, const std::string& damage, fs::path& installedTo,
+                   bool newInstall);
 
 namespace
 {
@@ -85,7 +87,9 @@ void CreateRTV()
 
 struct State
 {
-    fs::path data;
+    fs::path gameDir;               // where installs go: gameDir/<game ID>/
+    std::vector<fs::path> installs; // every installed game (Release_FindInstalls)
+    fs::path data;                  // the chosen one (gameDir itself while nothing is installed)
     DataStatus status = DataStatus::Missing;
     std::string problem;
     std::string release;            // "USA (RENE8P)" once installed
@@ -113,6 +117,25 @@ void Check(State& st)
              st.status == DataStatus::Ok ? "ok" : st.status == DataStatus::Missing ? "not installed" : "damaged: " + st.problem);
 }
 
+// Re-reads the installed games; keeps the chosen one if it is still there.
+void Rescan(State& st)
+{
+    st.installs = Release_FindInstalls(st.gameDir);
+    if (std::find(st.installs.begin(), st.installs.end(), st.data) == st.installs.end())
+        st.data = st.installs.empty() ? st.gameDir : st.installs[0];
+    Check(st);
+}
+
+// Installs a game from a disc image (newInstall) or replaces the chosen one, then shows it.
+void RunInstall(State& st, const std::string& isoPath, bool newInstall)
+{
+    fs::path installed;
+    if (InstallUI_Run(newInstall ? st.gameDir : st.data, isoPath, st.status == DataStatus::Corrupt ? st.problem : "",
+                      installed, newInstall))
+        st.data = installed;
+    Rescan(st);
+}
+
 void StartVerify(State& st)
 {
     if (st.verifying) return;
@@ -135,9 +158,30 @@ void StartVerify(State& st)
     });
 }
 
-void DrawHome(State& st, bool& play, const std::string& isoPath, const fs::path& installDest)
+void DrawHome(State& st, bool& play, const std::string& isoPath)
 {
     ImGui::Spacing();
+    // several games installed: pick the one to play (nothing is preselected by the build)
+    if (st.installs.size() > 1)
+    {
+        auto label = [](const fs::path& p) {
+            const GameRelease* r = Release_Find(Release_InstalledId(p));
+            return r ? std::string(r->gameInfo->title) + " - " + r->name : p.filename().string();
+        };
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 24);
+        if (ImGui::BeginCombo("Game", label(st.data).c_str()))
+        {
+            for (auto& p : st.installs)
+                if (ImGui::Selectable(label(p).c_str(), p == st.data) && p != st.data && !st.verifying)
+                {
+                    st.data = p;
+                    st.verifyResult.clear();
+                    Check(st);
+                }
+            ImGui::EndCombo();
+        }
+        ImGui::Spacing();
+    }
     const ImVec4 green(0.45f, 0.80f, 0.40f, 1), red(0.90f, 0.40f, 0.30f, 1);
     switch (st.status)
     {
@@ -167,12 +211,12 @@ void DrawHome(State& st, bool& play, const std::string& isoPath, const fs::path&
     ImGui::Spacing();
     ImGui::SeparatorText("Game data");
     ImGui::BeginDisabled(st.verifying);
-    if (ImGui::Button(st.status == DataStatus::Ok ? "Reinstall from disc image..." : "Install from disc image..."))
+    if (ImGui::Button(st.status == DataStatus::Missing ? "Install from disc image..." : "Reinstall from disc image..."))
+        RunInstall(st, isoPath, st.status == DataStatus::Missing);
+    if (st.status != DataStatus::Missing)
     {
-        fs::path dest = st.status == DataStatus::Missing ? installDest : st.data;
-        if (InstallUI_Run(dest, isoPath, st.status == DataStatus::Corrupt ? st.problem : ""))
-            st.data = dest;
-        Check(st);
+        ImGui::SameLine();
+        if (ImGui::Button("Install another game...")) RunInstall(st, isoPath, true);
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(st.status == DataStatus::Missing);
@@ -201,7 +245,7 @@ void DrawHome(State& st, bool& play, const std::string& isoPath, const fs::path&
 bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::path& installDest)
 {
     // room for the mod browser (within the screen)
-    HWND hwnd = (HWND)UiWindow_Create(GameInfo::kWindowTitle, 1060, 740);
+    HWND hwnd = (HWND)UiWindow_Create(AppInfo::kTitle, 1060, 740);
     if (!hwnd)
     {
         LOG_WARN("launcher: no window, starting the game directly");
@@ -239,8 +283,9 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     UiImage_SetDevice(s_dev);
 
     State st;
-    st.data = dataDir.empty() ? installDest : fs::path(dataDir);
-    Check(st);
+    st.gameDir = installDest;
+    st.data = dataDir.empty() ? installDest : fs::path(dataDir);   // --data / last game played, if any
+    Rescan(st);
     // test aid: BKR_UI_SHOT=<file.bmp> saves the launcher (BKR_UI_SHOT_TAB=settings or mods:
     // that tab) and quits, without asking for a disc image; BKR_UI_SHOT_WAIT=<seconds>
     // waits that long first (downloads in the Mods tab)
@@ -268,9 +313,7 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         if (st.promptInstall && frames++ > 2)
         {
             st.promptInstall = false;
-            fs::path dest = st.status == DataStatus::Missing ? installDest : st.data;
-            if (InstallUI_Run(dest, isoPath, st.status == DataStatus::Corrupt ? st.problem : "")) st.data = dest;
-            Check(st);
+            RunInstall(st, isoPath, st.status == DataStatus::Missing);
         }
 
         ImGui_ImplDX11_NewFrame();
@@ -289,7 +332,7 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         ImGui::SetNextWindowSize(vp->Size);
         ImGui::Begin("launcher", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
-        ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "%s", GameInfo::kTitle);
+        ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "%s", Game_Current() ? Game_Current()->title : AppInfo::kTitle);
         ImGui::PopFont();
         ImGui::TextDisabled("Recompiled for PC");
         float bottom = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
@@ -301,7 +344,7 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
             if (SettingsUI_TabItem("Play", 0, pick))
             {
                 selected = 0;
-                DrawHome(st, play, isoPath, installDest);
+                DrawHome(st, play, isoPath);
                 ImGui::EndTabItem();
             }
             if (SettingsUI_TabItem("Settings", 1, pick, frames < 2 && shotTab && !strcmp(shotTab, "settings")))
@@ -348,7 +391,16 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     s_dev->Release();
     s_rtv = nullptr;
     UiWindow_Destroy();
-    if (play) dataDir = st.data.string();
+    if (play)
+    {
+        dataDir = st.data.string();
+        // remember the game for the next start (the launcher still offers the others)
+        if (g_config.dataDir != dataDir)
+        {
+            g_config.dataDir = dataDir;
+            Config_Save();
+        }
+    }
     LOG_INFO("launcher: {}", play ? "play" : "quit");
     return play;
 }

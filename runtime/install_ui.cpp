@@ -1,6 +1,7 @@
 // First-run installer: asks for the disc image and installs the game data from it
 #include "install/install.h"
-#include "game_info.h"
+#include "app_info.h"
+#include "game.h"
 #include "install/releases.h"
 #include "log.h"
 #include "platform/platform.h"
@@ -15,7 +16,7 @@ namespace fs = std::filesystem;
 
 namespace
 {
-constexpr const char* kTitle = GameInfo::kProject;
+constexpr const char* kTitle = AppInfo::kTitle;
 
 std::string Utf8(const fs::path& p)
 {
@@ -44,10 +45,13 @@ InstallResult RunWithProgress(const fs::path& image, const fs::path& dest, std::
 }
 }   // namespace
 
-// Returns true once the data is installed in dest. foundImage: a disc image found next to
-// the game, offered first. damage: why the existing install needs replacing (empty when
-// nothing is installed yet).
-bool InstallUI_Run(const fs::path& dest, const std::string& foundImage, const std::string& damage)
+// Returns true once the data is installed; installedTo is set to where. newInstall: dest is
+// the game folder and the data goes to dest/<game ID of the chosen image>, one folder per
+// release, so several games can be installed side by side; otherwise dest is an existing
+// install to replace (damage says why if it is damaged). foundImage: a disc image found
+// next to the game, offered first.
+bool InstallUI_Run(const fs::path& dest, const std::string& foundImage, const std::string& damage, fs::path& installedTo,
+                   bool newInstall)
 {
     std::string why = damage.empty() ? "The game data is not installed yet."
                                      : "The installed game data is damaged (" + damage + ") and needs reinstalling.";
@@ -63,23 +67,26 @@ bool InstallUI_Run(const fs::path& dest, const std::string& foundImage, const st
     else
     {
         MsgResult r = Platform_MessageBox(kTitle,
-                                          why + "\n\nSelect your own disc image of " + GameInfo::kTitle + " (" + kReleaseNames +
-                                              ") to install it. ISO, RVZ, WIA and WBFS images work. "
-                                              "This takes a minute and needs " + GameInfo::kInstallSize +
-                                              "; the image is not needed afterwards.",
+                                          why + "\n\nSelect your own disc image of one of these games to install it: " +
+                                              Game_SupportedList() + ". ISO, RVZ, WIA and WBFS images work. "
+                                              "This takes a minute and a few GB of disk space; the image is not needed afterwards.",
                                           MsgButtons::OkCancel, MsgIcon::Info);
         if (r != MsgResult::Ok) return false;
     }
     for (;;)
     {
         if (image.empty() && !Dialog_PickDiscImage(image)) break;
-        LOG_INFO("installing game data from {} to {}", image.string(), dest.string());
+        // a new install goes to its own folder, named by the disc's game ID
+        std::string id = Install_GameId(image);
+        fs::path to = newInstall && !id.empty() ? dest / id : dest;
+        LOG_INFO("installing game data from {} to {}", image.string(), to.string());
         std::string error;
-        InstallResult r = RunWithProgress(image, dest, error);
+        InstallResult r = RunWithProgress(image, to, error);
         if (r == InstallResult::Ok)
         {
             LOG_INFO("game data installed");
             installed = true;
+            installedTo = to;
             break;
         }
         if (r == InstallResult::Canceled) break;

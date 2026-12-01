@@ -1,6 +1,6 @@
 // Process, paths, time, threads and dialogs on Linux (POSIX; SDL3 for message boxes).
 #include "../platform.h"
-#include "game_info.h"
+#include "app_info.h"
 #include "../../log.h"
 
 #include <SDL3/SDL.h>
@@ -33,7 +33,7 @@ void Platform_Init(int argc, char** argv)
     // dxvk-native presents through SDL3 windows
     setenv("DXVK_WSI_DRIVER", "SDL3", 0);
     // SDL on the main thread: windows and their events stay here (Platform_RunGame)
-    SDL_SetAppMetadata(GameInfo::kWindowTitle, nullptr, GameInfo::kProject);
+    SDL_SetAppMetadata(AppInfo::kTitle, nullptr, AppInfo::kName);
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");   // controllers read while unfocused, as XInput
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) s_sdlError = SDL_GetError();
 }
@@ -129,7 +129,7 @@ fs::path Platform_UserDir()
     static fs::path dir = [] {
         fs::path exe = Platform_ExeDir();
         if (!getenv("APPIMAGE") && access(exe.c_str(), W_OK) == 0) return exe;
-        fs::path d = XdgDir("XDG_DATA_HOME", ".local/share") / GameInfo::kProject;
+        fs::path d = XdgDir("XDG_DATA_HOME", ".local/share") / AppInfo::kName;
         std::error_code ec;
         fs::create_directories(d, ec);
         return d;

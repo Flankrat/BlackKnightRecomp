@@ -1,7 +1,7 @@
 // Crash reports and sampling profilers on Windows: vectored exception handler, dbghelp
 // symbols and RtlVirtualUnwind stack walks.
 #include "../../kernel/crash.h"
-#include "game_info.h"
+#include "app_info.h"
 #include "../../kernel/threads.h"
 #include "../../kernel/memory.h"
 #include "../../log.h"
@@ -129,7 +129,7 @@ static LONG CrashReport(EXCEPTION_POINTERS* ep)
         Crash_DumpContext(g_curThread->ctx);
     fflush(stdout);
     extern bool g_noMessageBox;
-    if (!g_noMessageBox) MessageBoxA(nullptr, (std::string("The game crashed. See ") + GameInfo::kProject + ".log for details.").c_str(), GameInfo::kProject, MB_ICONERROR);
+    if (!g_noMessageBox) MessageBoxA(nullptr, (std::string("The game crashed. See ") + AppInfo::kName + ".log for details.").c_str(), AppInfo::kName, MB_ICONERROR);
     return 0;
 }
 

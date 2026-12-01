@@ -45,6 +45,9 @@ static bool RsoVerified()
 
 extern "C" volatile uint32_t g_ppcIrqPending = 0;
 extern "C" uint32_t g_cfgFrameRate = 30;
+// the release being played and its address offsets in the shared code (Region_Select)
+extern "C" uint32_t g_ppcRelease = 0;
+extern "C" uint32_t g_ppcDelta[PPC_MAX_DELTAS] = {};
 extern "C" void Interp_Run(PPCContext& ctx, uint8_t* base, uint32_t entry);
 
 void Cpu_Init()

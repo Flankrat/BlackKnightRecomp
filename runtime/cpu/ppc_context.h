@@ -65,17 +65,22 @@ struct PPCFuncMapping
     PPCFunc host;
 };
 
-// The recompiled code of one release (tools/recomp.py). The releases share the bodies of
-// the functions they have in common; those pick what differs by g_ppcRelease/g_ppcDelta.
+// The recompiled code of one release (tools/recomp.py). The releases of one game share the
+// bodies of the functions they have in common; those pick what differs by
+// g_ppcRelease/g_ppcDelta. Several games can be linked into one exe (one namespace each);
+// the installed disc's game ID picks the release, and with it the game (runtime/region.cpp).
 struct PPCRegionCode
 {
-    const char* gameId;              // RENE8P, RENP8P, RENJ8P
-    uint32_t release;                // its g_ppcRelease value
+    const char* gameId;              // e.g. RENE8P
+    uint32_t release;                // its g_ppcRelease value (index among its game's releases)
     const PPCFuncMapping* funcs;     // every function, ends with { 0, nullptr }
-    const PPCFunc* originals;        // per game_addrs.inc entry: the recompiled
+    const PPCFunc* originals;        // per entry of its game's game_addrs.inc: the recompiled
                                      // original of a function the runtime overrides, or null
-    uint32_t addrCount;              // entries in game_addrs.inc at generation
-    const uint32_t* deltas;          // its g_ppcDelta (g_ppcDeltaCount entries)
+    uint32_t addrCount;              // entries in its game's game_addrs.inc
+    const char* const* addrNames;    // their names (addrCount)
+    const uint32_t* addrs;           // their values in this release (addrCount)
+    const uint32_t* deltas;          // its g_ppcDelta
+    uint32_t deltaCount;             // entries in deltas (<= PPC_MAX_DELTAS)
     uint32_t rsoTextBegin, rsoTextEnd;   // HOME menu module recompiled at its link address
     uint64_t rsoTextHash;                // (tools/rso.py), all 0 if not recompiled
 };
@@ -99,11 +104,12 @@ extern "C" uint32_t g_callCounts[0x200000];
 extern "C" {
 extern volatile uint32_t g_ppcIrqPending;
 extern uint32_t g_tasProbe[16];   // read-only test probes (tools/recomp.py PROBES)
-// Set by Region_Select for the shared code (generated/ppc_regions.cpp): the release being
-// played, and per address that differs between releases its offset from the first one's
+// Set by Region_Select for the shared code: the release being played, and per address that
+// differs between a game's releases its offset from the first one's. Defined by the runtime
+// (cpu.cpp) and shared by every game in the exe, so the array has a fixed capacity.
+#define PPC_MAX_DELTAS 65536
 extern uint32_t g_ppcRelease;
-extern uint32_t g_ppcDelta[];
-extern const uint32_t g_ppcDeltaCount;
+extern uint32_t g_ppcDelta[PPC_MAX_DELTAS];
 PPCFunc ppc_lookup(uint32_t addr);
 void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr);
 void ppc_check_irq(PPCContext& ctx, uint8_t* base);

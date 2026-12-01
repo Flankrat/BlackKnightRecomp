@@ -1,6 +1,7 @@
 // The game window on Windows: its own thread runs the message loop.
 #include "../window.h"
-#include "game_info.h"
+#include "app_info.h"
+#include "game.h"
 #include "../../config.h"
 #include "../../log.h"
 #include "../../ui/overlay.h"
@@ -107,11 +108,19 @@ static void WindowThread(WindowParams* p)
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
-    wc.lpszClassName = GameInfo::kProjectW;
+    wc.lpszClassName = AppInfo::kNameW;
     RegisterClassW(&wc);
     RECT r{ 0, 0, p->width, p->height };
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    s_hwnd = CreateWindowW(GameInfo::kProjectW, GameInfo::kWindowTitleW, WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+    // the game's title once a release is selected (it is before the game window opens)
+    std::wstring title = AppInfo::kTitleW;
+    if (const GameInfo* g = Game_Current())
+    {
+        std::string t = std::string(g->title) + " - Recompiled";
+        title.assign(MultiByteToWideChar(CP_UTF8, 0, t.data(), (int)t.size(), nullptr, 0), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, t.data(), (int)t.size(), title.data(), (int)title.size());
+    }
+    s_hwnd = CreateWindowW(AppInfo::kNameW, title.c_str(), WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                            CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
     if (s_hwnd && p->fullscreen) SetFullscreen(s_hwnd, true);
     p->ready = s_hwnd ? 1 : -1;

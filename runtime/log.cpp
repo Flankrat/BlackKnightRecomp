@@ -1,5 +1,5 @@
 #include "log.h"
-#include "game_info.h"
+#include "app_info.h"
 #include "platform/compat.h"
 #include "platform/platform.h"
 
@@ -35,7 +35,7 @@ void Fatal(const std::string& s)
 {
     Log_Write(3, "FATAL: " + s);
     fflush(stdout);
-    if (!g_noMessageBox) Platform_ErrorBox(std::string(GameInfo::kProject) + " - fatal error", s);
+    if (!g_noMessageBox) Platform_ErrorBox(std::string(AppInfo::kName) + " - fatal error", s);
     { void Gamepad_StopRumble(); Gamepad_StopRumble(); }
     Platform_ExitProcess(1);
 }

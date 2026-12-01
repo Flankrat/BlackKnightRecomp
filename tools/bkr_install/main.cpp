@@ -1,8 +1,9 @@
 // bkr_install: installs the game data from a disc image, the same way the game does on
 // first run. Needed before tools/build_generated.py, which reads sys/main.dol.
 //
-//   bkr_install <disc image> [destination, default game/extracted/DATA]
-//   bkr_install --verify [data, default game/extracted/DATA]   full file check
+//   bkr_install <disc image> [destination, default game/<game ID of the image>]
+//   bkr_install --verify <installed data, e.g. game/RENE8P>    full file check
+// Installs go to one folder per release, so several games can sit side by side.
 #include "install/install.h"
 #include "install/verify.h"
 
@@ -34,12 +35,18 @@ int main(int argc, char** argv)
 {
     if (argc < 2)
     {
-        fprintf(stderr, "usage: bkr_install <disc image (ISO, RVZ, WBFS, ...)> [destination, default game/extracted/DATA]\n");
+        fprintf(stderr, "usage: bkr_install <disc image (ISO, RVZ, WBFS, ...)> [destination, default game/<game ID>]\n"
+                        "       bkr_install --verify <installed data, e.g. game/RENE8P>\n");
         return 2;
     }
     if (std::filesystem::path(argv[1]) == "--verify")
     {
-        std::filesystem::path data = argc > 2 ? std::filesystem::path(argv[2]) : std::filesystem::path("game/extracted/DATA");
+        if (argc < 3)
+        {
+            fprintf(stderr, "bkr_install --verify needs the installed data folder, e.g. game/RENE8P\n");
+            return 2;
+        }
+        std::filesystem::path data = argv[2];
         VerifyProgress progress;
         std::string problem;
         DataStatus r = DataStatus::Ok;
@@ -50,7 +57,9 @@ int main(int argc, char** argv)
         return r == DataStatus::Ok ? 0 : 1;
     }
     std::filesystem::path image = argv[1];
-    std::filesystem::path dest = argc > 2 ? std::filesystem::path(argv[2]) : std::filesystem::path("game/extracted/DATA");
+    // default: game/<game ID>, the folder the launcher installs to
+    std::filesystem::path dest = argc > 2 ? std::filesystem::path(argv[2])
+                                          : std::filesystem::path("game") / Install_GameId(argv[1]);
     if (std::filesystem::exists(dest))
     {
         fprintf(stderr, "%s already exists; remove it first to reinstall\n", dest.string().c_str());

@@ -60,7 +60,7 @@ InstallTargets Targets()
     InstallTargets t;
     t.modsDir = ModsDir();
     t.texturesDir = ModInstall_TexturesDir(g_config.texturePackDir);
-    t.gameId = s_release.empty() ? kReleases[0].gameId : s_release;   // default: the reference release
+    t.gameId = s_release;   // the installed release (set by the launcher; empty before an install)
     if (!s_dataDir.empty()) t.discFiles = ModInstall_DiscFiles(s_dataDir);
     return t;
 }

@@ -3,7 +3,7 @@
 // The Windows-only debugging aids (--watch, --profile, BKR_SLOW_SAMPLE, BKR_IRQ_STALLS)
 // are not available here.
 #include "../../kernel/crash.h"
-#include "game_info.h"
+#include "app_info.h"
 #include "../../kernel/memory.h"
 #include "../../kernel/threads.h"
 #include "../../log.h"
@@ -67,7 +67,7 @@ static void CrashHandler(int sig, siginfo_t* si, void* uc)
     if (g_curThread) Crash_DumpContext(g_curThread->ctx);
     fflush(stdout);
     Gamepad_StopRumble();
-    if (!g_noMessageBox) Platform_ErrorBox(GameInfo::kProject, std::string("The game crashed. See ") + GameInfo::kProject + ".log for details.");
+    if (!g_noMessageBox) Platform_ErrorBox(AppInfo::kName, std::string("The game crashed. See ") + AppInfo::kName + ".log for details.");
     _exit(2);
 }
 

@@ -1,5 +1,5 @@
 #include "config.h"
-#include "game_info.h"
+#include "app_info.h"
 #include "log.h"
 #include "platform/platform.h"
 
@@ -30,7 +30,7 @@ static const char* Bool(bool b) { return b ? "true" : "false"; }
 std::string Config_Text(const Config& c)
 {
     std::string s;
-    s += std::string("; ") + GameInfo::kProject + " settings (also editable in the launcher and in game: View button / F1)\n\n";
+    s += std::string("; ") + AppInfo::kName + " settings (also editable in the launcher and in game: View button / F1)\n\n";
     s += "[Video]\n";
     s += "; 30 = original speed and pacing, 60 = doubled frame rate\n";
     s += std::format("frame_rate = {}\n", c.frameRate);

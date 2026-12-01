@@ -1,0 +1,29 @@
+#pragma once
+// The games this exe can play. Every folder under games/ with a game.json is built in
+// (CMake generates the table, game_registry.cpp); the installed disc's game ID picks the
+// release and with it the game (Region_Select). Nothing is selected before that.
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <utility>
+
+struct GameInfo
+{
+    const char* id;              // folder under games/, e.g. "blackknight"
+    const char* title;           // "Sonic and the Black Knight"
+    const char* releaseNames;    // "USA, Europe or Japan"
+    uint32_t gameBananaId;       // GameBanana game page of its mods (0: none)
+    const char* motionProfile;   // how the gamepad drives Wii Remote motion: "sword" or "" (none)
+    // region names a mod's mod.ini may give instead of a game ID: { name, game ID }
+    const std::pair<const char*, const char*>* modRegions;
+    size_t modRegionCount;
+};
+
+extern const GameInfo* const kGames[];   // every game in this exe
+extern const size_t kGameCount;
+
+// The game being played, or null before a release is selected (launcher, installer).
+const GameInfo* Game_Current();
+void Game_SetCurrent(const GameInfo* game);
+// "Sonic and the Black Knight (USA, Europe or Japan)", one per game, joined with "; "
+std::string Game_SupportedList();

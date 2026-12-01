@@ -30,7 +30,7 @@ void Platform_LogHost();
 std::filesystem::path Platform_ExeDir();
 // Where the game writes: log, config.ini, saves (nand), shader cache, screenshots and,
 // by default, the installed game data. The exe directory on Windows; on Linux too for a
-// plain build, but $XDG_DATA_HOME/BlackKnightRecomp when it runs from an AppImage or its
+// plain build, but $XDG_DATA_HOME/<RECOMP_APP_NAME> when it runs from an AppImage or its
 // directory is read-only.
 std::filesystem::path Platform_UserDir();
 // Dolphin's custom texture folder (Load/Textures) for this user.

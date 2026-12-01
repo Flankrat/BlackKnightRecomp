@@ -1,4 +1,6 @@
 #include "mods.h"
+#include "../game.h"
+#include "../install/releases.h"
 #include "../log.h"
 #include "../platform/platform.h"
 
@@ -78,15 +80,14 @@ void ReadIni(const fs::path& path, ModInfo& m)
 bool ReleaseMatches(const std::vector<std::string>& releases, const std::string& gameId)
 {
     if (releases.empty() || gameId.empty()) return true;
-    // region names -> game IDs of this game (games/<game>/mod_regions.inc)
-    static const std::pair<const char*, const char*> names[] = {
-#include "mod_regions.inc"
-    };
+    // region names -> game IDs, from the installed release's game (games/<game>/mod_regions.inc)
+    const GameRelease* rel = Release_Find(gameId);
     for (auto& r : releases)
     {
         if (r == gameId) return true;
-        for (auto& [name, id] : names)
-            if (r == name && gameId == id) return true;
+        if (!rel) continue;
+        for (size_t k = 0; k < rel->gameInfo->modRegionCount; k++)
+            if (r == rel->gameInfo->modRegions[k].first && gameId == rel->gameInfo->modRegions[k].second) return true;
     }
     return false;
 }

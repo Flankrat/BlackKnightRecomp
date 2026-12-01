@@ -1,10 +1,9 @@
 {
-    "_comment": "Per-game settings. The build picks a game with RECOMP_GAME (CMake cache variable and environment variable for the tools/ scripts); the default is blackknight. CMake turns the strings below into game_info.h; the Python tools read the releases and the symbol file from here.",
+    "_comment": "Per-game settings. Every folder under games/ with a game.json is built into the exe (CMake makes the game table from these files; the tools/ scripts work on one game at a time, picked with the RECOMP_GAME environment variable). The installed disc's game ID picks the game at run time.",
     "title": "Sonic and the Black Knight",
-    "project": "BlackKnightRecomp",
-    "window_title": "Sonic and the Black Knight - Recompiled",
+    "release_names": "USA, Europe or Japan",
     "gamebanana_id": 6511,
-    "install_size": "about 3.5 GB",
+    "motion_profile": "sword",
     "symbol_file": "files/BLACKKNIGHT.sel",
     "home_menu_rso": "files/hbm_part.rso",
     "releases": [

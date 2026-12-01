@@ -1,7 +1,7 @@
 // Launcher window, overlay input and installer dialogs on Linux: SDL3 windows, ImGui's
 // SDL3 backend, SDL's file dialog (desktop portal or zenity) and a small progress window.
 #include "../ui.h"
-#include "game_info.h"
+#include "app_info.h"
 #include "../platform.h"
 #include "../window.h"
 #include "sdl.h"
@@ -194,8 +194,7 @@ bool Dialog_PickDiscImage(std::filesystem::path& out)
     SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, (void*)filters);
     SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 2);
     SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, s_launcher);
-    const std::string title = std::string("Select your ") + GameInfo::kTitle + " disc image (" + kReleaseNames + ")";
-    SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, title.c_str());
+    SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, "Select your disc image of a supported game");
     if (const char* home = getenv("HOME")) SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_LOCATION_STRING, home);
     SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFILE, OnPicked, &st, props);
     // the dialog answers from the event loop (desktop portal) or a helper thread (zenity)
@@ -208,7 +207,7 @@ bool Dialog_PickDiscImage(std::filesystem::path& out)
     if (!st.error.empty())
     {
         LOG_WARN("file dialog: {}", st.error);
-        Platform_MessageBox(GameInfo::kProject,
+        Platform_MessageBox(AppInfo::kTitle,
                             "No file dialog is available (it needs the desktop portal, xdg-desktop-portal, or zenity).\n\n"
                             "Put your disc image in " + (Platform_UserDir() / "game").string() +
                                 ", or set iso = <path of the image> in " + (Platform_UserDir() / "config.ini").string() +

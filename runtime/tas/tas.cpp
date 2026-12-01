@@ -40,15 +40,15 @@ bool EvalAddr(const std::string& s, size_t& i, uint32_t& out);
 bool GameAddrByName(const std::string& name, uint32_t& out)
 {
     static const char* const kNames[] = {
-#define GAME_ADDR(name, kind, ...) #name,
-#include "game_addrs.inc"
-#undef GAME_ADDR
+#define GAME_ADDR_NAME(name) #name,
+#include "game_addr_names.inc"
+#undef GAME_ADDR_NAME
     };
     for (size_t k = 0; k < std::size(kNames); k++)
         if (name == kNames[k])
         {
             out = g_gameAddrs[k];
-            return true;
+            return out != 0;   // 0: the game being played has no such address
         }
     return false;
 }

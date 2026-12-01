@@ -3,9 +3,13 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
-// The releases of the game the recompilation supports. One exe plays all of them: the
-// installed disc's game ID picks the recompiled code (runtime/region.cpp).
+struct GameInfo;
+
+// The releases of every game in this exe (games/<game>/releases.inc, collected by CMake into
+// game_registry.cpp). One exe plays all of them: the installed disc's game ID picks the
+// release, its game and its recompiled code (runtime/region.cpp).
 
 struct KnownFile
 {
@@ -29,12 +33,16 @@ struct GameRelease
     // every installed file (tools/gen_file_manifest.py): path, size, SHA-1
     const KnownFile* files;
     size_t fileCount;
+    const GameInfo* gameInfo;   // the game this is a release of
 };
 
-extern const GameRelease kReleases[3];
-// "USA, Europe or Japan"
-extern const char* const kReleaseNames;
+extern const GameRelease* const kReleases[];   // every release of every game
+extern const size_t kReleaseCount;
 
 const GameRelease* Release_Find(const std::string& gameId);
 // Game ID of installed game data (sys/boot.bin), or an empty string
 std::string Release_InstalledId(const std::filesystem::path& data);
+// Every installed release under gameDir: gameDir/<game ID>/ (where installs go, one folder
+// per release) and the older single-game layout gameDir/extracted/DATA. Only releases of
+// games in this exe count. Sorted by folder.
+std::vector<std::filesystem::path> Release_FindInstalls(const std::filesystem::path& gameDir);
