@@ -8,6 +8,8 @@ The releases and file names come from the selected game's recipes/<console>/<gam
       is used instead when it holds that release
   out/G/mem2_dump.bin
       MEM2 after the HOME menu module is linked (BKR_DUMPMEM2=1, see tools/rso.py); optional
+The install is the read-only base; tools/stage.py copies main.dol to out/G/staging/main.dol
+with the enabled patches (Gecko codes) applied, and the recompiler reads that (Region.dol()).
 Per-release intermediate files go to out/G/, the generated code to generated/ (one body for
 the functions the releases share; each release's dispatch table in generated/<ns>/).
 """
@@ -34,8 +36,15 @@ class Region:
             return ext
         return None
 
-    def dol(self):
+    def base_dol(self):
+        """The installed main.dol: read-only, never changed by the tools (the runtime reads it)."""
         return os.path.join(self.data_dir(), 'sys', 'main.dol')
+
+    def dol(self):
+        """The main.dol the recompiler reads: the staged copy with the enabled patches
+        (out/<id>/staging/main.dol, tools/stage.py), or the installed one before staging."""
+        staged = self.out('staging', 'main.dol')
+        return staged if os.path.exists(staged) else self.base_dol()
 
     def sel(self):
         """The disc's symbol table (recipe.json symbol_file), or None if the game has none."""

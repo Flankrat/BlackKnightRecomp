@@ -1,6 +1,6 @@
 """Regenerate the recompiled C++ sources of every game and release whose inputs are here.
 
-  python tools/build_generated.py [--reanalyze] [--dsy PATH] [--require-all]
+  python tools/build_generated.py [--reanalyze] [--dsy PATH] [--require-all] [--gecko <game ID>=<file> ...]
       every game with a recipe with installed data (one run per game)
   RECOMP_GAME=<game> python tools/build_generated.py [...]
       that game only
@@ -12,8 +12,10 @@ union of their address names itself.
 
 The releases and where their inputs go are listed in recipes/<console>/<game>/recipe.json (RECOMP_GAME,
 tools/game_config.py; tools/regions.py) (game/<id>/ or
-game/extracted/DATA, out/<id>/mem2_dump.bin). For each one: function analysis (cached in
-out/<id>/functions.json), the HOME menu module (tools/rso.py, when there is a MEM2 dump),
+game/extracted/DATA, out/<id>/mem2_dump.bin). For each one: staging (tools/stage.py: a copy of the installed
+main.dol with the enabled Gecko codes baked in, out/<id>/staging/main.dol; the install is
+never changed; --gecko <game ID>=<file> adds a code file), function analysis (cached in
+out/<id>/functions.json, redone when the staged main.dol changes), the HOME menu module (tools/rso.py, when there is a MEM2 dump),
 the override scan of runtime/ (PPC_OVERRIDE), then code generation of all of them in one
 run into generated/ (tools/recomp.py: the functions the releases share are generated once;
 files are only rewritten when their content changes). With every release here it also
@@ -41,6 +43,7 @@ if os.environ.get('RECOMP_GAME'):
     from game_addrs import load_inc                  # noqa: E402
     from regions import REFERENCE, REGIONS           # noqa: E402
     from game_config import game_file                # noqa: E402
+    from stage import stage, report as stage_report  # noqa: E402
 
 
 def run(*args):
@@ -106,10 +109,20 @@ def main():
     analyzed = []
     for r in present:
         os.makedirs(r.out(), exist_ok=True)
-        if reanalyze or not os.path.exists(r.out('functions.json')):
+        # the recompiler works on a staged copy of main.dol (patches applied); the install
+        # itself is never changed (tools/stage.py)
+        staged = stage(r, sys.argv[1:])
+        stage_report(r, staged)
+        # functions.json is redone when the staged main.dol differs from the one it was made
+        # from (an analysis from before staging existed was made from the install)
+        stamp_path = r.out('functions.dol.sha1')
+        stamp = open(stamp_path).read().strip() if os.path.exists(stamp_path) else staged['base_sha1']
+        if reanalyze or not os.path.exists(r.out('functions.json')) or stamp != staged['staged_sha1']:
             # the disc's symbol table names functions; '-' when the game has none
             sel = r.sel() if r.sel() and os.path.exists(r.sel()) else '-'
             run(os.path.join(TOOLS, 'analyze.py'), r.dol(), sel, r.out('functions.json'))
+            with open(stamp_path, 'w') as fp:
+                fp.write(staged['staged_sha1'] + '\n')
             analyzed.append(r)
         dump = r.out('mem2_dump.bin')
         info = r.out('rso_info.json')

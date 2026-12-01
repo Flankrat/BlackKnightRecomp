@@ -36,7 +36,7 @@ There is no default single game. Details:
 
 | File | What it holds | Used by |
 |---|---|---|
-| `recipe.json` | Title, console (`gc` or `wii`; the recipe lives in `recipes/<console>/`), core (`core_gc_wii`; recipes for cores this checkout doesn't have are skipped by CMake), standalone program name and title (`app_name`, `app_title`), release names ("USA, Europe or Japan"), GameBanana id, motion profile (`sword` or empty), disc symbol file, HOME menu module, releases (game ID, name, generated-code namespace) | CMake (the game table, `game_registry.cpp`), `tools/game_config.py`, `tools/regions.py` |
+| `recipe.json` | Title, console (`gc` or `wii`; the recipe lives in `recipes/<console>/`), core (`core_gc_wii`; recipes for cores this checkout doesn't have are skipped by CMake), standalone program name and title (`app_name`, `app_title`), release names ("USA, Europe or Japan"), GameBanana id, motion profile (`sword` or empty), disc symbol file, HOME menu module, releases (game ID, name, generated-code namespace), optional `gecko` (Gecko code files per game ID, see below) | CMake (the game table, `game_registry.cpp`), `tools/game_config.py`, `tools/regions.py` |
 | `game_addrs.txt` | Game addresses by name, written down for the reference (first) release | `tools/game_addrs.py` |
 | `game_addrs.inc` | Generated: every address in every release | runtime (`game_addrs.h`, `region.cpp`, `tas.cpp`), recompiler |
 | `sdk_names.txt` | SDK function names matched against Dolphin's signature database | `tools/build_generated.py` -> `tools/sigdb.py` |
@@ -44,6 +44,27 @@ There is no default single game. Details:
 | `releases.inc` | The releases' console settings and file manifests (`Releases[]`, in the game's namespace) | `game_registry.cpp` |
 | `files_<id>.inc` | Generated: path, size and SHA-1 of every installed file of one release | `releases.inc` (`tools/gen_file_manifest.py` writes them) |
 | `mod_regions.inc` | Region names a mod may give instead of a game ID | `game_registry.cpp` -> `runtime/mods/mods.cpp` |
+
+## The install, the staged main.dol and Gecko codes
+
+The installed disc (`game/<game ID>/`) is never changed by the tools; the runtime reads the
+game's files from it. Before analysing a release, `tools/build_generated.py` runs
+`tools/stage.py`, which copies `sys/main.dol` to `out/<game ID>/staging/main.dol` and bakes
+the enabled Gecko codes into that copy; the recompiler reads the copy. With no codes it is
+an exact copy, so the generated code is the same as before. A release is reanalysed when
+its staged `main.dol` changes.
+
+Code files (Dolphin game INI files, where only the codes under `[Gecko_Enabled]` count;
+plain `$Name` lists; binary `.gct`) come from the recipe,
+`"gecko": { "RS9E8P": ["gecko/widescreen.ini"] }` (paths relative to the recipe folder),
+and from `--gecko RS9E8P=path/to/codes.ini` on the `build_generated.py` / `stage.py`
+command line. Only writes into the game's code (`.text`: `00`/`02`/`04`/`06` writes and
+`C6` branch writes outside if-blocks) are baked in. The others are listed in
+`out/<game ID>/staging/staged.json` and printed as warnings, not applied: writes into
+data memory, conditionals and pointer codes need the every-frame code handling at run time
+(not written yet), and `C0`/`C2` assembly needs the injected PowerPC recompiled (not
+supported yet). `python tools/gecko.py <codes> --dol main.dol` shows how a code file
+would be sorted without building anything. Tests: `python -m unittest discover -s tools/tests`.
 
 ## Adding a game (outline)
 
@@ -62,10 +83,10 @@ There is no default single game. Details:
 
 - `runtime/input/motion.cpp`: the sword swings only run for games whose `motion_profile` is
   `sword`; tilt and the pointer work for every game. A new profile means new code there.
-- GameCube controllers: the SI ports report no controllers; a game that uses the GameCube
-  pad (Zero Gravity) needs a PAD HLE like `runtime/input/wpad_hle.cpp`.
+- GameCube controllers: the PAD library is replaced (`runtime/input/pad_hle.cpp`) for games
+  whose `game_addrs.txt` lists `PADInit`/`PADRead`/...; the SI ports themselves still
+  report no controllers, so a game that talks to SI directly would see none.
 - `tools/tas/`: the TAS scripts are Black Knight's stages and missions.
 - The `BKR_*` environment variables and CMake options keep their names (debugging aids).
-- README, `.recomp.json` and the release workflow (which needs the upstream's private
-  build-input repository) still describe Black Knight only. The local scripts in `tools/`
-  use the new exe name.
+- The README's detailed sections and `.recomp.json` still describe Black Knight only. (The
+  release workflow, which needed the upstream's private build-input repository, was removed.)

@@ -1,0 +1,328 @@
+"""Gecko code lists: reading them, sorting each code, and baking the static ones into a DOL.
+
+  python tools/gecko.py CODES [CODES ...] --dol main.dol [--out patched.dol]
+      reads Gecko code files, prints what each enabled code becomes (baked / runtime /
+      unsupported) and, with --out, writes main.dol with the baked writes applied
+  python tools/gecko.py --help
+
+Code files: Dolphin game INI files ([Gecko] section; only the codes named in
+[Gecko_Enabled] are used, like Dolphin), plain lists ("$Name" lines followed by
+"XXXXXXXX YYYYYYYY" lines; every code is used), and binary .gct files (00D0C0DE header).
+Lines starting with '*' are notes and are skipped.
+
+Why codes are sorted: a real Gecko code handler runs EVERY code again on every frame. A
+write into the game's code (.text) is the same every frame, so it can be applied once to
+main.dol before recompiling: the patched instructions are then recompiled like the rest
+("baked"). A write into data, BSS or heap memory cannot: the game overwrites those, so
+the handler's every-frame rewrite matters ("runtime"). Conditional codes, codes that use
+or change the base address/pointer, and anything inside an if-block also depend on the
+game's state, so they are runtime codes too. Inserted assembly (C0/C2) needs the injected
+PowerPC recompiled as extra functions; that is not supported yet ("unsupported").
+
+The runtime and unsupported codes are listed in the result (tools/stage.py writes them to
+out/<id>/staging/staged.json) so they are never silently dropped; running runtime codes
+every frame is a later step.
+
+Code types handled (first byte, "po" = pointer variants 0x10 higher):
+  00/02/04 8/16/32-bit write (00 and 02 with a repeat count), 06 string write  -> baked when
+      static and entirely inside one .text section, else runtime
+  08 serial write, 0x 1x po writes                                        -> runtime
+  20-2E/30-3E if-conditionals (until E2 endif / E0 terminator)             -> runtime block
+  40-4E base address / pointer codes, 60-6E repeat/goto/gosub, 80-8E/A0-AE register codes
+                                                                          -> runtime
+  C6 branch write                                                         -> baked like 04
+  C0 execute assembly, C2 insert assembly                                 -> unsupported
+  D6 branch write through the pointer                                     -> runtime
+  E0 full terminator (closes if-blocks, may reset the base address), E2 endif, F0 end of list
+Any other type: the line count of such codes is not known, so that code and every code
+after it in the same list are reported as unsupported (nothing after it is baked).
+"""
+import hashlib
+import os
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dol import Dol   # noqa: E402
+
+DEFAULT_BA = 0x80000000          # base address after boot and after every E0 terminator
+GCT_MAGIC = b'\x00\xd0\xc0\xde\x00\xd0\xc0\xde'
+
+
+class Code:
+    """One named Gecko code: its 64-bit lines as (high word, low word) pairs."""
+
+    def __init__(self, name, lines, source=''):
+        self.name = name
+        self.lines = lines
+        self.source = source     # file it came from, for reports
+
+    def __repr__(self):
+        return f'<Code {self.name!r} {len(self.lines)} lines>'
+
+
+# ---------------------------------------------------------------- reading code files
+
+def _hex_line(text):
+    """(hi, lo) for an 'XXXXXXXX YYYYYYYY' line, or None for anything else."""
+    parts = text.split()
+    if len(parts) != 2 or any(len(p) != 8 for p in parts):
+        return None
+    try:
+        return int(parts[0], 16), int(parts[1], 16)
+    except ValueError:
+        return None
+
+
+def parse_text(text, source=''):
+    """Codes from a Dolphin INI or a plain list; only the enabled ones (see module doc)."""
+    codes = []                 # every code in a [Gecko] section or plain list, in order
+    enabled = None             # names in [Gecko_Enabled]; None: no such section (plain list)
+    section = None             # current INI section name, lower case; None before any
+    has_sections = False
+    cur = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith('*') or line.startswith('#') or line.startswith(';'):
+            continue           # notes and comments
+        if line.startswith('[') and line.endswith(']'):
+            has_sections = True
+            section = line[1:-1].strip().lower()
+            cur = None
+            if section == 'gecko_enabled' and enabled is None:
+                enabled = []
+            continue
+        if has_sections and section == 'gecko_enabled':
+            if line.startswith('$'):
+                enabled.append(line[1:].strip())
+            continue
+        if has_sections and section != 'gecko':
+            continue           # other INI sections ([OnFrame], [ActionReplay], ...)
+        if line.startswith('$'):
+            cur = Code(line[1:].strip(), [], source)
+            codes.append(cur)
+            continue
+        hl = _hex_line(line)
+        if hl is not None and cur is not None:
+            cur.lines.append(hl)
+    if has_sections:
+        # Dolphin uses only the codes named in [Gecko_Enabled]
+        names = set(enabled or [])
+        return [c for c in codes if c.name in names]
+    return codes
+
+
+def parse_gct(data, source=''):
+    """The codes of a binary .gct file, as one code (a .gct has no names)."""
+    if not data.startswith(GCT_MAGIC):
+        raise ValueError(f'{source or "data"}: not a .gct file (no 00D0C0DE header)')
+    lines = []
+    for o in range(len(GCT_MAGIC), len(data) - 7, 8):
+        hi, lo = struct.unpack_from('>II', data, o)
+        if hi == 0xF0000000:
+            break              # end of the code list
+        lines.append((hi, lo))
+    return [Code(os.path.basename(source) or 'gct', lines, source)]
+
+
+def load(path):
+    """Enabled codes of a .gct, .ini or .txt code file."""
+    data = open(path, 'rb').read()
+    if data.startswith(GCT_MAGIC):
+        return parse_gct(data, path)
+    return parse_text(data.decode('utf-8', 'replace'), path)
+
+
+# ---------------------------------------------------------------- sorting the codes
+
+class Result:
+    """What the codes became: baked writes, runtime codes, unsupported codes."""
+
+    def __init__(self):
+        self.baked = []        # (code name, address, bytes) applied to main.dol
+        self.runtime = []      # (code name, [(hi, lo), ...] of the entry, reason)
+        self.unsupported = []  # (code name, reason)
+
+    def to_json(self):
+        return {
+            'baked': [{'code': n, 'addr': f'{a:08X}', 'size': len(b)} for n, a, b in self.baked],
+            'runtime': [{'code': n, 'lines': [f'{h:08X} {l:08X}' for h, l in ls], 'reason': r}
+                        for n, ls, r in self.runtime],
+            'unsupported': [{'code': n, 'reason': r} for n, r in self.unsupported],
+        }
+
+
+def _write_bytes(hi, lo, extra):
+    """Bytes written by a 00/02/04/06 code (address offset not included)."""
+    op = (hi >> 24) & 0xEE
+    if op == 0x00:             # 8-bit fill: value lo & 0xFF, (lo >> 16) + 1 times
+        return bytes([lo & 0xFF]) * ((lo >> 16) + 1)
+    if op == 0x02:             # 16-bit fill: value lo & 0xFFFF, (lo >> 16) + 1 times
+        return struct.pack('>H', lo & 0xFFFF) * ((lo >> 16) + 1)
+    if op == 0x04:             # 32-bit write
+        return struct.pack('>I', lo)
+    # 06: string write of lo bytes, from the following lines
+    data = b''.join(struct.pack('>II', h, l) for h, l in extra)
+    return data[:lo]
+
+
+def _text_target(dol, addr, size):
+    """True when [addr, addr+size) lies inside one .text section."""
+    s = dol.section_at(addr)
+    return s is not None and s.kind == 'text' and addr + size <= s.end
+
+
+def classify(codes, dol):
+    """Sort the codes (in order, as one list like the code handler runs them) into a Result.
+
+    State that carries from code to code like in the real handler: the base address (changed
+    by 4x codes, reset by E0) and if-block nesting.
+    """
+    res = Result()
+    ba_static = True           # base address is still DEFAULT_BA (no 4x code changed it)
+    depth = 0                  # open if-blocks
+    poisoned = None            # set after an unknown code type: nothing after it is baked
+    for code in codes:
+        if poisoned:
+            res.unsupported.append((code.name, f'after an unknown code type in {poisoned!r}'))
+            continue
+        lines = code.lines
+        i = 0
+        while i < len(lines):
+            hi, lo = lines[i]
+            ct = hi >> 24
+            kind = ct & 0xFE   # the low bit of the first byte is address bit 24
+            po = bool(ct & 0x10) and ct < 0x40     # 1x/3x: pointer instead of base address
+            group = ct & 0xE0                      # 40-5F, 60-7F, 80-9F, A0-BF families
+            if ct < 0x20 and (ct & 0xEE) in (0x00, 0x02, 0x04, 0x06, 0x08):
+                op = ct & 0xEE
+                n = 1
+                if op == 0x06:
+                    n = 1 + (lo + 7) // 8          # string data lines follow
+                elif op == 0x08:
+                    n = 2                          # serial write: one more line
+                entry = lines[i:i + n]
+                addr = DEFAULT_BA + (hi & 0x01FFFFFF)
+                if op == 0x08:
+                    res.runtime.append((code.name, entry, 'serial write (08)'))
+                elif po:
+                    res.runtime.append((code.name, entry, 'write through the pointer (po)'))
+                elif depth:
+                    res.runtime.append((code.name, entry, 'inside an if-block'))
+                elif not ba_static:
+                    res.runtime.append((code.name, entry, 'base address changed by an earlier code'))
+                else:
+                    data = _write_bytes(hi, lo, entry[1:])
+                    if _text_target(dol, addr, len(data)):
+                        res.baked.append((code.name, addr, data))
+                    else:
+                        res.runtime.append((code.name, entry, 'writes data memory (re-applied every frame)'))
+                i += n
+            elif 0x20 <= ct < 0x40:
+                # if-conditional; address bit 0 set means "endif, then if" (depth unchanged)
+                if not (hi & 1):
+                    depth += 1
+                res.runtime.append((code.name, [lines[i]], 'if-conditional'))
+                i += 1
+            elif group in (0x40, 0x60, 0x80, 0xA0) and ct < 0xC0:
+                # base address/pointer, repeat/goto/gosub, Gecko register codes: game state
+                if group == 0x40 and kind in (0x40, 0x42, 0x46):
+                    ba_static = False      # base address no longer the default
+                if group == 0xA0 and kind in (0xA8, 0xAA, 0xA0, 0xA2, 0xA4, 0xA6):
+                    depth += 1             # register/counter conditionals open a block
+                if group == 0x60 or group == 0x80:
+                    ba_static = False      # control flow / register writes: be safe
+                res.runtime.append((code.name, [lines[i]], f'code type {ct:02X} depends on game state'))
+                i += 1
+            elif kind == 0xC6:
+                # branch write: "b target" at the address
+                addr = DEFAULT_BA + (hi & 0x01FFFFFF)
+                insn = 0x48000000 | ((lo - addr) & 0x03FFFFFC)
+                target_ok = dol.section_at(lo) is not None and dol.section_at(lo).kind == 'text'
+                if depth or not ba_static:
+                    res.runtime.append((code.name, [lines[i]], 'branch write depends on game state'))
+                elif _text_target(dol, addr, 4) and target_ok:
+                    res.baked.append((code.name, addr, struct.pack('>I', insn)))
+                else:
+                    res.unsupported.append((code.name, f'C6 branch {addr:08X} -> {lo:08X} outside the game code'))
+                i += 1
+            elif kind in (0xC0, 0xC2):
+                what = 'execute' if kind == 0xC0 else 'insert'
+                res.unsupported.append((code.name, f'{what} assembly ({ct:02X}) needs lifted PowerPC (not supported yet)'))
+                i += 1 + lo                        # the assembly lines
+            elif kind in (0xE0, 0xE2):
+                # E0000000 XXXXYYYY full terminator: closes every if-block;
+                # E2T000VV XXXXYYYY endif: closes VV if-blocks. Both then set the base address
+                # high half to XXXX (and the pointer to YYYY) when XXXX is not 0.
+                if kind == 0xE0:
+                    depth = 0
+                else:
+                    depth = max(0, depth - max(1, hi & 0xFF))
+                x = lo >> 16
+                if x == DEFAULT_BA >> 16:
+                    ba_static = True               # back to the default base address
+                elif x:
+                    ba_static = False
+                i += 1
+            elif kind == 0xD6:
+                res.runtime.append((code.name, [lines[i]], 'branch write through the pointer (po)'))
+                i += 1
+            elif ct == 0xF0:
+                break                              # end of the code list
+            else:
+                res.unsupported.append((code.name, f'unknown code type {ct:02X} (line {hi:08X} {lo:08X})'))
+                poisoned = code.name
+                break
+    return res
+
+
+# ---------------------------------------------------------------- applying baked writes
+
+def apply(dol_bytes, dol, baked):
+    """main.dol bytes with the baked writes applied (file offsets from the section table)."""
+    out = bytearray(dol_bytes)
+    for _, addr, data in baked:
+        s = dol.section_at(addr)
+        o = s.offset + (addr - s.addr)
+        out[o:o + len(data)] = data
+    return bytes(out)
+
+
+def sha1(data):
+    return hashlib.sha1(data).hexdigest()
+
+
+def main(argv):
+    if not argv or '-h' in argv or '--help' in argv:
+        print(__doc__)
+        return 0
+    files, dol_path, out_path = [], None, None
+    it = iter(argv)
+    for a in it:
+        if a == '--dol':
+            dol_path = next(it)
+        elif a == '--out':
+            out_path = next(it)
+        else:
+            files.append(a)
+    if not dol_path:
+        print('--dol main.dol is required', file=sys.stderr)
+        return 2
+    codes = [c for f in files for c in load(f)]
+    dol = Dol(dol_path)
+    res = classify(codes, dol)
+    for n, a, b in res.baked:
+        print(f'baked        {a:08X} {len(b):4} bytes  {n}')
+    for n, ls, r in res.runtime:
+        print(f'runtime      {ls[0][0]:08X} {ls[0][1]:08X}  {n}: {r}')
+    for n, r in res.unsupported:
+        print(f'unsupported  {n}: {r}')
+    if out_path:
+        with open(out_path, 'wb') as fp:
+            fp.write(apply(dol.raw, dol, res.baked))
+        print(f'wrote {out_path}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
