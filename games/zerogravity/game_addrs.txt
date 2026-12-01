@@ -1,0 +1,14 @@
+# Game addresses the runtime, the recompiler and TAS scripts use, written down for the
+# USA release (RS9E8P). tools/game_addrs.py finds each one in the other release and writes
+# game_addrs.inc next to this file; refer to them by name, never by number.
+#
+#   NAME  KIND  RS9E8P-ADDRESS  [description]
+#
+# Not known yet (needs the dump). To find once main.dol is analysed, from the SDK name match
+# (tools/build_generated.py): the functions the runtime overrides for every game
+#   OSSaveContext OSLoadContext OSInitContext OSEnableInterrupts OSReport OSPanic OSFatal
+#   VIGetRetraceCount, and the OSExceptionTable pointer
+# plus the GameCube pad library (PADInit, PADRead, ...) for the controller, and, by hand,
+# the frame-rate constant and the test probes (lap timer, rings, air gauge, player position).
+# Zero Gravity reads the Wii Remote too; the WPAD/KPAD entries Black Knight has only matter
+# if its Wii Remote schemes are supported.
