@@ -23,7 +23,7 @@ endif()
 # game, no game list in the launcher). There is no default single game.
 # game_registry.cpp (generated below) holds the game table and every game's releases.
 # RECOMP_APP_NAME/TITLE name the program (exe, log, data folder, launcher window); empty
-# means: the game's app_name/app_title (game.json) for a standalone build, else RetroComp.
+# means: the game's app_name/app_title (game.json) for a standalone build, else RecompArch.
 set(RECOMP_GAMES "" CACHE STRING "Games to build in (folders under games/, ;-separated); empty: all of them")
 set(RECOMP_APP_NAME "" CACHE STRING "Name of the exe, log file and data folder (empty: automatic)")
 set(RECOMP_APP_TITLE "" CACHE STRING "Title of the launcher window (empty: automatic)")
@@ -70,7 +70,7 @@ foreach(json ${GAME_JSONS})
         string(APPEND REG_RELEASES "    &game_${id}::Releases[${k}],\n")
     endforeach()
 endforeach()
-# the program's name: set explicitly, the standalone game's own, or RetroComp
+# the program's name: set explicitly, the standalone game's own, or RecompArch
 set(APP_NAME "${RECOMP_APP_NAME}")
 set(APP_TITLE "${RECOMP_APP_TITLE}")
 if(GAME_COUNT EQUAL 1)
@@ -85,10 +85,10 @@ if(GAME_COUNT EQUAL 1)
     endif()
 endif()
 if(NOT APP_NAME)
-    set(APP_NAME "RetroComp")
+    set(APP_NAME "RecompArch")
 endif()
 if(NOT APP_TITLE)
-    set(APP_TITLE "RetroComp")
+    set(APP_TITLE "RecompArch")
 endif()
 string(APPEND REG "extern const GameInfo* const kGames[] = {\n${REG_GAMES}};\nextern const size_t kGameCount = std::size(kGames);\n\n")
 string(APPEND REG "extern const GameRelease* const kReleases[] = {\n${REG_RELEASES}};\nextern const size_t kReleaseCount = std::size(kReleases);\n")

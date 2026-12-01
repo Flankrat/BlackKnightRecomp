@@ -1,6 +1,6 @@
 # Incremental build with the windows-clang preset (configures on first use).
 # Sets up the newest Visual Studio (2022 or later) environment, preferring a standalone
-# LLVM install when there is one. The exe goes to out\RetroComp.exe.
+# LLVM install when there is one. The exe goes to out\RecompArch.exe.
 # Works from any PowerShell window (Windows PowerShell 5.1 or pwsh):
 #   powershell -ExecutionPolicy Bypass -File tools\dev_build.ps1
 # Exit code 0 and "BUILD OK" on success, 1 and "BUILD FAILED" (or "CONFIGURE FAILED") otherwise.

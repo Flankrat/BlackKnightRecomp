@@ -7,7 +7,7 @@
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=$root/out
-script="" fps60=0 save=base tag="" secs=600 full=0 scale=1 exe="$out/RetroComp" extra=""
+script="" fps60=0 save=base tag="" secs=600 full=0 scale=1 exe="$out/RecompArch" extra=""
 while getopts "s:6S:t:T:Fx:e:a:" o; do
     case $o in
     s) script=$OPTARG ;; 6) fps60=1 ;; S) save=$OPTARG ;; t) tag=$OPTARG ;; T) secs=$OPTARG ;;
@@ -38,7 +38,7 @@ if [ $full = 0 ]; then nice -n 10 timeout -k 5 "$secs" "$exe" "${args[@]}" > /de
 else timeout -k 5 "$secs" "$exe" "${args[@]}" > /dev/null 2>&1
 fi
 code=$?
-cp "$exedir/RetroComp.log" "$out/tas/$tag.log"
+cp "$exedir/RecompArch.log" "$out/tas/$tag.log"
 # this run's screenshots (scripts use the same names at 30 and 60 fps)
 if [ -d "$exedir/shots" ]; then
     dst="$out/tas/shots/$tag"

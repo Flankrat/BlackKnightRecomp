@@ -4,10 +4,10 @@ param(
     [string]$GameArgs = "--nobox --skip-launcher",
     [string]$Exe = ""
 )
-if (-not $Exe) { $Exe = Join-Path $PSScriptRoot "..\out\RetroComp.exe" }
+if (-not $Exe) { $Exe = Join-Path $PSScriptRoot "..\out\RecompArch.exe" }
 $exe = $Exe
 $dir = Split-Path $exe
-Get-Process RetroComp* -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Resolve-Path $Exe).Path } | Stop-Process -Force
+Get-Process RecompArch* -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Resolve-Path $Exe).Path } | Stop-Process -Force
 Remove-Item (Join-Path $dir "shot_*") -ErrorAction SilentlyContinue
 $p = Start-Process -FilePath $exe -ArgumentList $GameArgs -WorkingDirectory $dir -PassThru -WindowStyle Minimized
 if (-not $p.WaitForExit($Seconds * 1000)) {
@@ -18,4 +18,4 @@ if (-not $p.WaitForExit($Seconds * 1000)) {
 } else {
     "exited with code $($p.ExitCode)"
 }
-Get-Process RetroComp* -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Resolve-Path $Exe).Path } | Stop-Process -Force
+Get-Process RecompArch* -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Resolve-Path $Exe).Path } | Stop-Process -Force
