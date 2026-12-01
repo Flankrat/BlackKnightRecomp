@@ -8,6 +8,7 @@
 #include "../audio/audio_out.h"
 #include "../log.h"
 
+#include <algorithm>
 #include <deque>
 #include <vector>
 
@@ -29,6 +30,7 @@ static uint64_t s_initCodeClearTime = 0;
 
 static int s_evtDspInt = -1;
 static int s_evtAIDma = -1;
+static int s_evtAramDma = -1;
 
 static void UpdateInterrupts()
 {
@@ -263,6 +265,14 @@ static void DspIntEvent(uint64_t, int64_t)
     UpdateInterrupts();
 }
 
+// The end of an ARAM DMA (GameCube): the transfer is no longer busy and ARINT is raised.
+static void AramDmaEvent(uint64_t, int64_t)
+{
+    s_control &= ~CTL_DMA_STATE;
+    s_control |= CTL_ARAM;
+    UpdateInterrupts();
+}
+
 void DSP_SetAISampleRate(uint32_t rate) { s_aiSampleRate = rate; }
 
 // ------------------------------------------------------------------ registers
@@ -327,6 +337,8 @@ void DSP_Write16(uint32_t off, uint16_t v)
         uint16_t ints = CTL_AID | CTL_ARAM | CTL_DSP;
         uint16_t newCtl = (s_control & ints & ~(t & ints)) | (t & ~ints);
         newCtl &= ~CTL_ASSERT_INT;
+        // the ARAM DMA busy bit is the hardware's, whatever the game writes back
+        newCtl = (newCtl & ~CTL_DMA_STATE) | (s_control & CTL_DMA_STATE);
         s_control = newCtl;
         UpdateInterrupts();
         break;
@@ -341,10 +353,16 @@ void DSP_Write16(uint32_t off, uint16_t v)
     case 0x28: s_aramCount = (s_aramCount & 0xFFFF) | ((uint32_t)v << 16); break;
     case 0x2A:
         s_aramCount = (s_aramCount & 0xFFFF0000) | (v & ~31u);
-        // ARAM DMA completes instantly. A Wii has no ARAM (nothing to copy); a GameCube has
-        // 16 MiB, which the game fills with sound data and reads back. Bit 31 of the count
-        // is the direction: 0 = main memory to ARAM, 1 = ARAM to main memory. Addresses
-        // past 16 MiB wrap, as on a console without the expansion (the OS's size check).
+        // ARAM DMA. A Wii has no ARAM (nothing to copy) and completes at once. A GameCube has
+        // 16 MiB, which games fill with sound and other data and read back. Bit 31 of the
+        // count is the direction: 0 = main memory to ARAM, 1 = ARAM to main memory.
+        // Addresses past 16 MiB wrap, as on a console without the expansion (the OS's size
+        // check). The data is copied now, but the transfer finishes (busy bit off, ARINT)
+        // only after the time real hardware takes (Dolphin's measurement: 246 CPU cycles per
+        // 32 bytes; the time base runs at a 12th of the CPU clock). Games rely on that time:
+        // Thousand-Year Door posts an ARQ request and only then adds it to the list its
+        // completion callback searches; an instant interrupt ran the callback before that,
+        // the request was never marked done, and the game waited for it forever.
         if (g_isGameCube)
         {
             uint8_t* aram = DSP_ARAM();
@@ -360,6 +378,10 @@ void DSP_Write16(uint32_t off, uint16_t v)
             s_aramMM += len;
             s_aramAR += len;
             s_aramCount &= 0x80000000;
+            s_control |= CTL_DMA_STATE;
+            Sched_Cancel(s_evtAramDma);
+            Sched_ScheduleIn(s_evtAramDma, std::max<uint64_t>(1, (uint64_t)(len / 32) * 246 / 12));
+            break;
         }
         s_control |= CTL_ARAM;
         UpdateInterrupts();
@@ -397,6 +419,7 @@ void DSP_Init()
 {
     s_evtDspInt = Sched_RegisterEvent("DSPInt", DspIntEvent);
     s_evtAIDma = Sched_RegisterEvent("AIDMA", AIDmaEvent);
+    s_evtAramDma = Sched_RegisterEvent("ARAMDMA", AramDmaEvent);
     SetUCode(UCode::ROM);
     s_halted = true;
 }

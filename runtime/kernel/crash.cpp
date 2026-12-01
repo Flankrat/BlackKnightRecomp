@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
+#include <filesystem>
 #include <string>
 #include <thread>
 #include <vector>
@@ -46,6 +48,7 @@ extern uint32_t g_framesPresented;
 static void WatchdogThread()
 {
     uint32_t lastFrames = 0;
+    int hangReports = 0;   // watchdog reports in a row without a new frame
     for (;;)
     {
         Platform_SleepMs(3000);
@@ -100,7 +103,26 @@ static void WatchdogThread()
             }
             extern void Crash_DumpThreads();
             Crash_DumpThreads();
+            // the second report in a row (about 6 s without a frame): save the game's memory
+            // once, to find out offline what it is waiting for (hang_dump/ next to the exe;
+            // contains game data, so it is for the player's own bug reports only)
+            static bool dumped = false;
+            if (++hangReports == 2 && !dumped)
+            {
+                dumped = true;
+                std::filesystem::path dir = Platform_UserDir() / "hang_dump";
+                std::error_code ec;
+                std::filesystem::create_directories(dir, ec);
+                extern bool g_isGameCube;
+                bool ok = true;
+                if (FILE* f = _wfopen((dir / "mem1.bin").c_str(), L"wb")) { ok &= fwrite(g_base + 0x80000000, 1, MEM1_SIZE, f) == MEM1_SIZE; fclose(f); }
+                if (!g_isGameCube)
+                    if (FILE* f = _wfopen((dir / "mem2.bin").c_str(), L"wb")) { ok &= fwrite(g_base + 0x90000000, 1, MEM2_SIZE, f) == MEM2_SIZE; fclose(f); }
+                LOG_INFO("  {} the game's memory to {}", ok ? "saved" : "could not save", dir.string());
+            }
         }
+        else
+            hangReports = 0;   // frames again: a later hang counts from the start
         lastFrames = g_framesPresented;
     }
 }
