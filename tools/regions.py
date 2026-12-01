@@ -4,7 +4,7 @@ The releases and file names come from the selected game's games/<game>/game.json
 (tools/game_config.py, RECOMP_GAME). Build inputs of a release (game ID G):
   game/G/sys/main.dol, game/G/<symbol_file>, game/G/<home_menu_rso>
       (Black Knight: files/BLACKKNIGHT.sel, files/hbm_part.rso; both optional)
-      an extracted disc (bkr_install or DolphinTool "extract -g" output); game/extracted/DATA
+      an extracted disc (recomparch_install or DolphinTool "extract -g" output); game/extracted/DATA
       is used instead when it holds that release
   out/G/mem2_dump.bin
       MEM2 after the HOME menu module is linked (BKR_DUMPMEM2=1, see tools/rso.py); optional

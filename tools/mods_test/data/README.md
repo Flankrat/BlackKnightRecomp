@@ -1,4 +1,4 @@
-Test archives for `bkr_mods_test` (libarchive can write zip and 7z, but not RAR):
+Test archives for `recomparch_mods_test` (libarchive can write zip and 7z, but not RAR):
 
 * `rar4.rar`: `test_read_format_rar.rar` (RAR 4, stored)
 * `rar5.rar`: `test_read_format_rar5_compressed.rar` (RAR 5, compressed)

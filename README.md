@@ -1,10 +1,18 @@
-# BlackKnightRecomp
+# RecompArch
 
-A static recompilation of **Sonic and the Black Knight** (Wii) to native Windows x64 and
-Linux x86-64 (including the Steam Deck), in the spirit of
-[UnleashedRecomp](https://github.com/hedge-dev/UnleashedRecomp).
-The goal: play it natively on PC with a normal controller instead of Wii Remote motion
-controls.
+A static recompilation engine for GameCube and Wii games: it turns a game's PowerPC code
+into native Windows x64 and Linux x86-64 (including the Steam Deck) programs, in the spirit
+of [UnleashedRecomp](https://github.com/hedge-dev/UnleashedRecomp). Each supported game has
+a folder in `games/` (see [docs/adding-a-game.md](docs/adding-a-game.md)); one build can
+contain several games (`RecompArch.exe`, the installed disc picks the game) or just one
+(a standalone program named after the game).
+
+RecompArch started as a fork of [yunophilia's BlackKnightRecomp](https://github.com/yunophilia/BlackKnightRecomp)
+and is now developed as its own project; see [CREDITS.md](CREDITS.md). The first and so far
+only playable game is the one this README describes in detail:
+
+**Sonic and the Black Knight** (Wii), playable natively on PC with a normal controller
+instead of Wii Remote motion controls.
 
 Supported discs: USA (`RENE8P`), Europe (`RENP8P`) and Japan (`RENJ8P`). One exe plays all
 three: it contains the recompiled code of each, and the installed disc picks which runs.
@@ -129,7 +137,7 @@ build steps, which sets that up from any PowerShell window
 (`powershell -ExecutionPolicy Bypass -File tools\dev_build.ps1` where scripts are not allowed).
 
 1. Configure and build the installer (before the game code is generated, only
-   `bkr_install` is built):
+   `recomparch_install` is built):
 
    ```
    cmake --preset windows-clang
@@ -138,9 +146,9 @@ build steps, which sets that up from any PowerShell window
 2. Install the game data of each release you have into `game/<game ID>`:
 
    ```
-   out/bkr_install path/to/your/usa-disc.iso game/RENE8P
-   out/bkr_install path/to/your/europe-disc.rvz game/RENP8P
-   out/bkr_install path/to/your/japan-disc.rvz game/RENJ8P
+   out/recomparch_install path/to/your/usa-disc.iso game/RENE8P
+   out/recomparch_install path/to/your/europe-disc.rvz game/RENP8P
+   out/recomparch_install path/to/your/japan-disc.rvz game/RENJ8P
    ```
    One is enough: the exe then contains only that release's code. `game/extracted/DATA`
    (the default destination, where the game itself installs) also counts for the release
@@ -214,7 +222,7 @@ F11 or Alt+Enter toggles fullscreen.
 The game opens a launcher on every start: Play (with the game data status), Settings and Mods. It
 asks for your disc image only when nothing is installed yet or the installed files are
 damaged (each start checks that every file is present with the right size; "Check all
-game files" compares the hash of every file). `bkr_install --verify` does the full check
+game files" compares the hash of every file). `recomparch_install --verify` does the full check
 from the command line.
 
 In game, View (Back) or F1 opens the same settings over the running game. Changes are
@@ -303,11 +311,11 @@ level to use it instead.
 * `tools/smoke_test.ps1 [-Fps60]`: boots into mission 1 with a scripted input run and
   checks the log (no errors, expected milestones, frame rate) and screenshots.
 * `tools/gen_soak.py`: random-input scripts for long stability runs (see its header).
-* `out/bkr_mods_test.exe`: checks the mods code without the game or the network: the file
+* `out/recomparch_mods_test.exe`: checks the mods code without the game or the network: the file
   overlay (load order, size changes, partial reads) on a small synthetic disc, installing
   zip/7z/RAR archives (layouts, texture packs, refused code mods, unsafe and long paths,
   device names, other formats, size limits, updates, removal, edited or injected records,
-  the move from gamebanana.ini) and reading GameBanana's answers. `bkr_mods_test --install <archive> --data
+  the move from gamebanana.ini) and reading GameBanana's answers. `recomparch_mods_test --install <archive> --data
   <game data> --mods <dir> --textures <dir>` installs a real archive (`gamebanana:<id>`:
   downloads that mod) with the same code. `--mods <folder>` makes the game load mods from
   another folder for one run.
@@ -321,8 +329,9 @@ input working. See `docs/progress.md`.
 
 ## License
 
-BlackKnightRecomp is licensed under the GNU General Public License, version 2 only
-(GPL-2.0-only); see [LICENSE](LICENSE).
+RecompArch is licensed under the GNU General Public License, version 2 only
+(GPL-2.0-only); see [LICENSE](LICENSE). It is based on yunophilia's BlackKnightRecomp (also
+GPL-2.0-only); [CREDITS.md](CREDITS.md) lists everyone whose work it builds on.
 
 Parts of the runtime are ported from or closely follow the
 [Dolphin emulator](https://github.com/dolphin-emu/dolphin) (GPL-2.0-or-later), notably the

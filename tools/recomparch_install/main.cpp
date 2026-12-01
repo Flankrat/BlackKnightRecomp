@@ -1,8 +1,8 @@
-// bkr_install: installs the game data from a disc image, the same way the game does on
+// recomparch_install: installs the game data from a disc image, the same way the game does on
 // first run. Needed before tools/build_generated.py, which reads sys/main.dol.
 //
-//   bkr_install <disc image> [destination, default game/<game ID of the image>]
-//   bkr_install --verify <installed data, e.g. game/RENE8P>    full file check
+//   recomparch_install <disc image> [destination, default game/<game ID of the image>]
+//   recomparch_install --verify <installed data, e.g. game/RENE8P>    full file check
 // Installs go to one folder per release, so several games can sit side by side.
 #include "install/install.h"
 #include "install/verify.h"
@@ -35,15 +35,15 @@ int main(int argc, char** argv)
 {
     if (argc < 2)
     {
-        fprintf(stderr, "usage: bkr_install <disc image (ISO, RVZ, WBFS, ...)> [destination, default game/<game ID>]\n"
-                        "       bkr_install --verify <installed data, e.g. game/RENE8P>\n");
+        fprintf(stderr, "usage: recomparch_install <disc image (ISO, RVZ, WBFS, ...)> [destination, default game/<game ID>]\n"
+                        "       recomparch_install --verify <installed data, e.g. game/RENE8P>\n");
         return 2;
     }
     if (std::filesystem::path(argv[1]) == "--verify")
     {
         if (argc < 3)
         {
-            fprintf(stderr, "bkr_install --verify needs the installed data folder, e.g. game/RENE8P\n");
+            fprintf(stderr, "recomparch_install --verify needs the installed data folder, e.g. game/RENE8P\n");
             return 2;
         }
         std::filesystem::path data = argv[2];

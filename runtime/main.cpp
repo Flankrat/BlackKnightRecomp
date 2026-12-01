@@ -1,4 +1,4 @@
-// BlackKnightRecomp: statically recompiled Sonic and the Black Knight (USA RENE8P,
+// RecompArch (based on BlackKnightRecomp): statically recompiled Sonic and the Black Knight (USA RENE8P,
 // Europe RENP8P, Japan RENJ8P; the installed disc picks the recompiled code)
 #include "log.h"
 #include "app_info.h"
@@ -170,7 +170,7 @@ int main(int argc, char** argv)
             FATAL("Several games are installed: start normally and pick one in the launcher, or pass --data <game folder>.");
         if (g_noMessageBox)
             FATAL("Game data not installed. Start the game once normally to install it from your disc image, "
-                  "or run bkr_install <disc image> (see README).");
+                  "or run recomparch_install <disc image> (see README).");
         extern bool InstallUI_Run(const std::filesystem::path&, const std::string&, const std::string&, std::filesystem::path&,
                                   bool);
         std::filesystem::path installed;

@@ -45,7 +45,7 @@ There is no default single game. Details:
 1. Copy `games/blackknight/` to `games/<game>/` and edit `game.json`: names, releases, and
    `symbol_file` (set it to `null` if the disc has no symbol table; analysis then names
    functions only through the signature match).
-2. Install the disc (`out/bkr_install <image>` puts it in `game/<game ID>/`) and run
+2. Install the disc (`out/recomparch_install <image>` puts it in `game/<game ID>/`) and run
    `RECOMP_GAME=<game> python tools/build_generated.py` to analyse it.
 3. Find the SDK functions the runtime overrides (the OS/WPAD/KPAD entries of
    `game_addrs.txt`) in the new `main.dol`, and the game's own addresses (frame-rate

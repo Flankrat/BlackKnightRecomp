@@ -1,4 +1,4 @@
-// bkr_mods_test: checks the mods code (runtime/mods, runtime/ios/disc.cpp) in temporary
+// recomparch_mods_test: checks the mods code (runtime/mods, runtime/ios/disc.cpp) in temporary
 // folders, without the game or the network:
 //  * the disc overlay on a small synthetic disc: load order, case-insensitive paths, disabled
 //    mods, mods for another release, files the disc does not have, larger and smaller
@@ -12,7 +12,7 @@
 //    oversized PNG and JPEG files.
 // Exit code 0 when every check passes.
 //
-// bkr_mods_test --install <archive|gamebanana:<mod id>> --data <game data> --mods <dir>
+// recomparch_mods_test --install <archive|gamebanana:<mod id>> --data <game data> --mods <dir>
 //               --textures <dir>
 // installs a real archive (or a mod's newest GameBanana file) with the same code as the
 // game's mod browser and prints the result.
@@ -108,7 +108,7 @@ static bool Logged(const std::string& part)
 
 static void OverlayTests()
 {
-    fs::path tmp = fs::temp_directory_path() / "bkr_mods_test";
+    fs::path tmp = fs::temp_directory_path() / "recomparch_mods_test";
     std::error_code ec;
     fs::remove_all(tmp, ec);
     fs::path data = tmp / "DATA", mods = tmp / "mods";

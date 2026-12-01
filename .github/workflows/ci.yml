@@ -1,6 +1,6 @@
 # Build check on every push and pull request: Windows (MSVC) and Linux (clang), with
 # stand-in game code instead of recompiled game code (there is no game data on the runners),
-# so the whole runtime compiles and links. Also runs bkr_mods_test, and on Windows a
+# so the whole runtime compiles and links. Also runs recomparch_mods_test, and on Windows a
 # start-up smoke test. The release workflow (release.yml) builds the real thing.
 name: CI
 
@@ -89,17 +89,17 @@ jobs:
           done
           exit 1
 
-      - name: bkr_mods_test
-        run: out/bkr_mods_test
+      - name: recomparch_mods_test
+        run: out/recomparch_mods_test
 
-      - name: bkr_pad_test
-        run: out/bkr_pad_test
+      - name: recomparch_pad_test
+        run: out/recomparch_pad_test
 
       # With nothing installed the exe must stop with "Game data not installed" (exit 1)
       - name: Start-up smoke test (Windows)
         if: runner.os == 'Windows'
         run: |
-          exe=$(ls out/*.exe | grep -v -e bkr_install -e bkr_mods_test | head -1)
+          exe=$(ls out/*.exe | grep -v -e recomparch_install -e recomparch_mods_test | head -1)
           set +e
           "$exe" --skip-launcher --nobox
           code=$?

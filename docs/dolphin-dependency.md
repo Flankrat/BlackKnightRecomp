@@ -105,9 +105,9 @@ Verdict: much too heavy for what it buys.
      `game/` or opens a file picker, then shows a progress dialog
      (`runtime/install_ui.cpp`). Scripted runs (`--nobox --skip-launcher`: TAS, smoke tests) never show UI;
      they stop with an error instead.
-   - `out/bkr_install <image>` does the same from the command line. Developers need it
+   - `out/recomparch_install <image>` does the same from the command line. Developers need it
      before the first `build_generated.py`, because that reads `sys/main.dol`. CMake now
-     configures without `generated/` (it builds only `bkr_install`) and reconfigures by
+     configures without `generated/` (it builds only `recomparch_install`) and reconfigures by
      itself once `build_generated.py` has filled it.
    - nod comes from its prebuilt `libnod-windows-x86_64.tar.gz` release (v2.0.0-alpha.12,
      pinned by SHA-256), downloaded at configure time, the same package Aurora uses. It is

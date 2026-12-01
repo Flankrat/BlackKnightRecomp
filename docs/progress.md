@@ -39,7 +39,7 @@
         extracted game (e.g. deleted), or the installed files are corrupt
   - [x] Corrupt-file check: quick (every file present with the right size, main.dol SHA-1)
         on each start, full SHA-1 check of every file on request (known-good list in
-        games/blackknight/files_<game id>.inc; also `bkr_install --verify`)
+        games/blackknight/files_<game id>.inc; also `recomparch_install --verify`)
 - [x] In-game settings overlay (Dusklight-style), opened with the controller's View button
       (PS5: Create) or F1; the game keeps running underneath (no pause):
   - [x] Tabs for video, input, audio and system settings, written back to config.ini

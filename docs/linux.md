@@ -83,7 +83,7 @@ The steps are those of the README's Building section with the `linux-clang` pres
 ```
 cmake --preset linux-clang
 cmake --build --preset linux-clang
-out/bkr_install path/to/disc.iso game/RENE8P
+out/recomparch_install path/to/disc.iso game/RENE8P
 python3 tools/build_generated.py
 cmake --build --preset linux-clang
 ```

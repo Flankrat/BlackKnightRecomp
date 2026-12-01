@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.21)
 # works), clang + Ninja on Linux. The runtime keeps its platform code in runtime/platform:
 # Win32, Direct3D 11, XInput and XAudio2 on Windows; SDL3, dxvk-native (Direct3D 11 on
 # Vulkan) and vkd3d-shader on Linux (docs/linux.md).
-project(BlackKnightRecomp LANGUAGES CXX)
+project(RecompArch LANGUAGES CXX)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(LINUX ON)
     enable_language(C)   # the libraries built from source (SDL3, vkd3d, libarchive, ...)
@@ -162,53 +162,53 @@ if(WIN32 OR LINUX)
         target_link_options(bkr_installer INTERFACE /NODEFAULTLIB:msvcrt /IGNORE:4217)
     endif()
 
-    # bkr_install <image>: installs game/extracted/DATA before the first build_generated.py
-    add_executable(bkr_install tools/bkr_install/main.cpp)
-    target_link_libraries(bkr_install PRIVATE bkr_installer)
+    # recomparch_install <image>: installs game/extracted/DATA before the first build_generated.py
+    add_executable(recomparch_install tools/recomparch_install/main.cpp)
+    target_link_libraries(recomparch_install PRIVATE bkr_installer)
     if(MSVC_FRONTEND)
-        target_compile_options(bkr_install PRIVATE /EHsc /utf-8)
+        target_compile_options(recomparch_install PRIVATE /EHsc /utf-8)
     endif()
-    set_target_properties(bkr_install PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
+    set_target_properties(recomparch_install PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
                                                  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
                                                  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
 
     include(cmake/mod_deps.cmake)
 
-    # bkr_pad_test: checks the GameCube controller status of the PAD HLE (tools/pad_test)
-    add_executable(bkr_pad_test tools/pad_test/main.cpp runtime/input/pad_status.cpp)
-    target_include_directories(bkr_pad_test PRIVATE runtime)
+    # recomparch_pad_test: checks the GameCube controller status of the PAD HLE (tools/pad_test)
+    add_executable(recomparch_pad_test tools/pad_test/main.cpp runtime/input/pad_status.cpp)
+    target_include_directories(recomparch_pad_test PRIVATE runtime)
     if(MSVC_FRONTEND)
-        target_compile_options(bkr_pad_test PRIVATE /EHsc /utf-8)
+        target_compile_options(recomparch_pad_test PRIVATE /EHsc /utf-8)
     endif()
-    set_target_properties(bkr_pad_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
+    set_target_properties(recomparch_pad_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
                                                   RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
                                                   RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
 
-    # bkr_mods_test: checks the mod overlay of the disc layer on a synthetic disc (tools/mods_test)
+    # recomparch_mods_test: checks the mod overlay of the disc layer on a synthetic disc (tools/mods_test)
     if(WIN32)
         set(BKR_PLATFORM_DIR runtime/platform/win32)
     else()
         set(BKR_PLATFORM_DIR runtime/platform/linux)
     endif()
-    add_executable(bkr_mods_test tools/mods_test/main.cpp runtime/ios/disc.cpp runtime/mods/mods.cpp
+    add_executable(recomparch_mods_test tools/mods_test/main.cpp runtime/ios/disc.cpp runtime/mods/mods.cpp
                                  runtime/install/releases.cpp ${GAME_REGISTRY}
                                  runtime/mods/mod_install.cpp runtime/mods/gamebanana.cpp runtime/net/http.cpp
                                  ${BKR_PLATFORM_DIR}/http.cpp ${BKR_PLATFORM_DIR}/image_decode.cpp)
-    target_link_libraries(bkr_mods_test PRIVATE bkr_archive bkr_json)
-    target_include_directories(bkr_mods_test PRIVATE runtime)
-    target_compile_definitions(bkr_mods_test PRIVATE BKR_MODS_TEST_DATA="${CMAKE_SOURCE_DIR}/tools/mods_test/data")
+    target_link_libraries(recomparch_mods_test PRIVATE bkr_archive bkr_json)
+    target_include_directories(recomparch_mods_test PRIVATE runtime)
+    target_compile_definitions(recomparch_mods_test PRIVATE BKR_MODS_TEST_DATA="${CMAKE_SOURCE_DIR}/tools/mods_test/data")
     if(WIN32)
-        target_link_libraries(bkr_mods_test PRIVATE winhttp bcrypt shell32 windowscodecs ole32)
-        target_compile_definitions(bkr_mods_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(recomparch_mods_test PRIVATE winhttp bcrypt shell32 windowscodecs ole32)
+        target_compile_definitions(recomparch_mods_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
     else()
-        target_link_libraries(bkr_mods_test PRIVATE dl)
-        target_link_options(bkr_mods_test PRIVATE -static-libstdc++ -static-libgcc)   # as the game: runs on older systems
-        target_compile_options(bkr_mods_test PRIVATE -include ${CMAKE_SOURCE_DIR}/runtime/platform/compat.h)
+        target_link_libraries(recomparch_mods_test PRIVATE dl)
+        target_link_options(recomparch_mods_test PRIVATE -static-libstdc++ -static-libgcc)   # as the game: runs on older systems
+        target_compile_options(recomparch_mods_test PRIVATE -include ${CMAKE_SOURCE_DIR}/runtime/platform/compat.h)
     endif()
     if(MSVC_FRONTEND)
-        target_compile_options(bkr_mods_test PRIVATE /EHsc /std:c++latest /utf-8)
+        target_compile_options(recomparch_mods_test PRIVATE /EHsc /std:c++latest /utf-8)
     endif()
-    set_target_properties(bkr_mods_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
+    set_target_properties(recomparch_mods_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
                                                    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
                                                    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
 endif()
@@ -338,8 +338,8 @@ file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/game/games.cpp
      CONTENT "${GAMES_CPP}\nextern const PPCRegionCode* const* const g_ppcGames[] = {\n${GAMES_LIST}    nullptr\n};\n")
 if(NOT GENERATED_GAMES)
     # reconfigures by itself once tools/build_generated.py has filled generated/<game>/
-    message(WARNING "no recompiled game code in generated/: only bkr_install is built. Install the game data "
-                    "(out/bkr_install <disc image>), run tools/build_generated.py, then build again.")
+    message(WARNING "no recompiled game code in generated/: only recomparch_install is built. Install the game data "
+                    "(out/recomparch_install <disc image>), run tools/build_generated.py, then build again.")
     return()
 endif()
 message(STATUS "Recompiled code in this build: ${GENERATED_GAMES}")
@@ -375,29 +375,29 @@ else()
 endif()
 list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/sha1[.]cpp$")   # in bkr_installer
 list(APPEND RUNTIME_SOURCES ${PLATFORM_SOURCES})
-add_executable(BlackKnightRecomp ${RUNTIME_SOURCES})
-target_include_directories(BlackKnightRecomp PRIVATE runtime runtime/cpu generated)
-target_sources(BlackKnightRecomp PRIVATE $<TARGET_OBJECTS:ppcrecomp>)
+add_executable(RecompArch ${RUNTIME_SOURCES})
+target_include_directories(RecompArch PRIVATE runtime runtime/cpu generated)
+target_sources(RecompArch PRIVATE $<TARGET_OBJECTS:ppcrecomp>)
 # version shown in the launcher and the overlay, refreshed on every build
 set(BKR_VERSION_CPP ${CMAKE_BINARY_DIR}/bkr_version.cpp)
 add_custom_target(bkr_version
     COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DVERSION_OUT=${BKR_VERSION_CPP}
             -P ${CMAKE_SOURCE_DIR}/tools/version.cmake
     BYPRODUCTS ${BKR_VERSION_CPP} VERBATIM)
-target_sources(BlackKnightRecomp PRIVATE ${BKR_VERSION_CPP})
-add_dependencies(BlackKnightRecomp bkr_version)
+target_sources(RecompArch PRIVATE ${BKR_VERSION_CPP})
+add_dependencies(RecompArch bkr_version)
 if(WIN32)
-    target_link_libraries(BlackKnightRecomp PRIVATE bkr_installer imgui bkr_archive bkr_json winhttp windowscodecs bcrypt d3d11 dxgi d3dcompiler xinput winmm ole32 uuid shell32 xaudio2 dbghelp)
+    target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json winhttp windowscodecs bcrypt d3d11 dxgi d3dcompiler xinput winmm ole32 uuid shell32 xaudio2 dbghelp)
 else()
-    target_link_libraries(BlackKnightRecomp PRIVATE bkr_installer imgui bkr_archive bkr_json SDL3::SDL3 dxvk vkd3d_shader pthread dl)
+    target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json SDL3::SDL3 dxvk vkd3d_shader pthread dl)
 endif()
 # the scripts in tools/ and the shader cache expect the game in out/
-set_target_properties(BlackKnightRecomp PROPERTIES OUTPUT_NAME ${APP_NAME}
+set_target_properties(RecompArch PROPERTIES OUTPUT_NAME ${APP_NAME}
                                                    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out
                                                    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_SOURCE_DIR}/out
                                                    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/out)
 if(BKR_CALL_COUNTS)
-    set_target_properties(BlackKnightRecomp PROPERTIES OUTPUT_NAME ${APP_NAME}_counts)
+    set_target_properties(RecompArch PROPERTIES OUTPUT_NAME ${APP_NAME}_counts)
 endif()
 # licences of the libraries in the exe, shipped with it (tools/package.ps1 copies out/licenses)
 set(BKR_LICENSES ${CMAKE_BINARY_DIR}/licenses)
@@ -405,7 +405,7 @@ file(DOWNLOAD https://raw.githubusercontent.com/encounter/nod/v2.0.0-alpha.12/LI
      EXPECTED_HASH SHA256=544ffe9befaefa6b59ab1fdde58789069ba7c1b65432bdea273a16b2117909b7)
 file(DOWNLOAD https://raw.githubusercontent.com/nlohmann/json/v3.12.0/LICENSE.MIT ${BKR_LICENSES}/nlohmann-json-LICENSE.MIT.txt
      EXPECTED_HASH SHA256=46a65cffd1ea955132d95a8dd921640714a8d6b537d2e4e482d31145ae95b603)
-add_custom_command(TARGET BlackKnightRecomp POST_BUILD
+add_custom_command(TARGET RecompArch POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_SOURCE_DIR}/out/licenses
     COMMAND ${CMAKE_COMMAND} -E copy ${BKR_LICENSES}/nod-LICENSE-MIT.txt ${BKR_LICENSES}/nlohmann-json-LICENSE.MIT.txt
             ${CMAKE_SOURCE_DIR}/out/licenses/
@@ -415,26 +415,26 @@ add_custom_command(TARGET BlackKnightRecomp POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/xz/src/bkr_lzma/COPYING.0BSD ${CMAKE_SOURCE_DIR}/out/licenses/liblzma-COPYING.0BSD.txt
     VERBATIM)
 if(WIN32)
-    target_compile_definitions(BlackKnightRecomp PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(RecompArch PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 endif()
 if(MSVC_FRONTEND)
-    target_compile_options(BlackKnightRecomp PRIVATE /EHsc /std:c++latest /utf-8 $<$<CONFIG:RelWithDebInfo>:/Ob2>)
+    target_compile_options(RecompArch PRIVATE /EHsc /std:c++latest /utf-8 $<$<CONFIG:RelWithDebInfo>:/Ob2>)
     if(CLANG)
-        target_compile_options(BlackKnightRecomp PRIVATE -Wno-unused-function -Wno-unused-variable)
+        target_compile_options(RecompArch PRIVATE -Wno-unused-function -Wno-unused-variable)
     else()
-        target_compile_options(BlackKnightRecomp PRIVATE /wd4611)
+        target_compile_options(RecompArch PRIVATE /wd4611)
     endif()
-    target_link_options(BlackKnightRecomp PRIVATE /STACK:268435456 /SUBSYSTEM:CONSOLE)
+    target_link_options(RecompArch PRIVATE /STACK:268435456 /SUBSYSTEM:CONSOLE)
 endif()
 if(LINUX)
     # MSVC runtime names (compat.h) everywhere; type punning as with MSVC
-    target_compile_options(BlackKnightRecomp PRIVATE -include ${CMAKE_SOURCE_DIR}/runtime/platform/compat.h
+    target_compile_options(RecompArch PRIVATE -include ${CMAKE_SOURCE_DIR}/runtime/platform/compat.h
                            -fno-strict-aliasing -Wno-unused-function -Wno-unused-variable)
     # the C++ runtime inside the exe: it runs on distributions with an older libstdc++
-    target_link_options(BlackKnightRecomp PRIVATE -static-libstdc++ -static-libgcc)
+    target_link_options(RecompArch PRIVATE -static-libstdc++ -static-libgcc)
     # finds libSDL3 and dxvk next to itself (out/ and the AppImage)
-    set_target_properties(BlackKnightRecomp PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
-    add_custom_command(TARGET BlackKnightRecomp POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_SONAME_FILE:SDL3-shared> ${DXVK_LIBS} $<TARGET_FILE_DIR:BlackKnightRecomp>
+    set_target_properties(RecompArch PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
+    add_custom_command(TARGET RecompArch POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_SONAME_FILE:SDL3-shared> ${DXVK_LIBS} $<TARGET_FILE_DIR:RecompArch>
         VERBATIM)
 endif()
