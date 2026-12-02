@@ -1,5 +1,6 @@
 #include "log.h"
 #include "app_info.h"
+#include "crash_report.h"
 #include "platform/compat.h"
 #include "platform/platform.h"
 
@@ -35,7 +36,12 @@ void Fatal(const std::string& s)
 {
     Log_Write(3, "FATAL: " + s);
     fflush(stdout);
-    if (!g_noMessageBox) Platform_ErrorBox(std::string(AppInfo::kName) + " - fatal error", s);
+    // the crash report (crash_report.h): the error, the computer, the settings and the log
+    std::filesystem::path report = CrashReport_Write("fatal", s);
+    CrashReport_SessionEnd();
+    std::string where = report.empty() ? "" : "\n\nA crash report was saved in " + report.string() +
+                                                  " (nothing in it is game data, so it can be shared).";
+    if (!g_noMessageBox) Platform_ErrorBox(std::string(AppInfo::kName) + " - fatal error", s + where);
     { void Gamepad_StopRumble(); Gamepad_StopRumble(); }
     Platform_ExitProcess(1);
 }

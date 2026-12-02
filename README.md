@@ -156,6 +156,26 @@ internal resolution and rumble; it passes them to the game's program on every st
 * `[Paths]` `data`, `iso`, `mods`: stored relative to the program's folder, so a program
   folder can be copied or moved.
 
+## Crash reports
+
+When a GameCube or Wii game program ends abnormally it saves a crash report in
+`crash_reports/<program>_<date>_<time>_<kind>/` next to it, and the error box says where.
+Attach that folder to a bug report: it holds nothing from the game itself.
+
+* **crash**: the program itself faulted. **fatal**: an error it can't go on from (including
+  the game's own panic/fatal messages). **hang**: no new frame for about 6 seconds (the game
+  keeps running). **unclean**: found at the next start: the last session ended without the
+  program noticing (closed from the task manager, killed, power cut).
+* In it: `report.txt` (what happened, program version, the game and release, Windows/Linux
+  version, processor, memory, graphics card and driver, where the game code was, the start
+  and end of the log), the whole log, `config.ini`, and for a crash on Windows a small
+  `minidump.dmp` (the program's threads with their stacks and registers, and the loaded
+  modules with their paths; no other memory). In the text files your user folder is written
+  as `~`.
+* Not in it: the game's memory. A hang also saves that to `hang_dump/` next to the program;
+  it is game data, so keep it to yourself (it is for debugging on your own copy).
+* `--test-crash` crashes the program right after boot, to see a report.
+
 ## Mods (GameCube and Wii)
 
 * **GameBanana**: the Mods tab's "Get mods" lists the game's mods with screenshots, installs

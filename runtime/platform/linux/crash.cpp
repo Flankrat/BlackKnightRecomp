@@ -3,6 +3,7 @@
 // The Windows-only debugging aids (--watch, --profile, BKR_SLOW_SAMPLE, BKR_IRQ_STALLS)
 // are not available here.
 #include "../../kernel/crash.h"
+#include "../../crash_report.h"
 #include "app_info.h"
 #include "../../kernel/memory.h"
 #include "../../kernel/threads.h"
@@ -71,8 +72,16 @@ static void CrashHandler(int sig, siginfo_t* si, void* uc)
     }
     if (g_curThread) Crash_DumpContext(g_curThread->ctx);
     fflush(stdout);
+    // the crash report (crash_report.h; not async-signal-safe, like the logging above: the
+    // process is going down either way)
+    std::filesystem::path report = CrashReport_Write(
+        "crash", std::format("host exception {} in guest function ~fn_{:08X} (fault address {:x})", SignalName(sig), gf, addr));
+    CrashReport_SessionEnd();
     Gamepad_StopRumble();
-    if (!g_noMessageBox) Platform_ErrorBox(AppInfo::kName, std::string("The game crashed. See ") + AppInfo::kName + ".log for details.");
+    if (!g_noMessageBox)
+        Platform_ErrorBox(AppInfo::kName, report.empty() ? std::string("The game crashed. See ") + AppInfo::kName + ".log for details."
+                                                         : "The game crashed. A crash report was saved in " + report.string() +
+                                                               " (nothing in it is game data, so it can be shared).");
     _exit(2);
 }
 

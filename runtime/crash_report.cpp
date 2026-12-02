@@ -1,0 +1,245 @@
+// Crash reports (crash_report.h): a folder per abnormal end with what helps to find out why.
+#include "crash_report.h"
+#include "app_info.h"
+#include "game.h"
+#include "log.h"
+#include "version.h"
+#include "kernel/memory.h"
+#include "kernel/threads.h"
+#include "platform/platform.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+// platform/<os>/: the computer in a few lines, process ids, and the minidump (Windows)
+std::string Platform_HostSummary();
+uint32_t Platform_ProcessId();
+bool Platform_ProcessAlive(uint32_t pid);
+bool Platform_WriteMiniDump(const fs::path& path, void* exceptionInfo);
+
+extern uint32_t g_framesPresented;
+std::string g_gpuDescription;       // the graphics card, set by the renderer when it starts
+
+static fs::path s_userDir;          // where the log, config.ini and crash_reports/ are
+static fs::path s_marker;           // crash_reports/<program>.<pid>.running
+static uint64_t s_startMs = 0;      // Platform_TickMs() at the start
+static std::string s_started;       // start time, for the marker and the reports
+static std::string s_game = "(none yet: launcher)";
+static std::string s_dataDir;
+static std::mutex s_mutex;
+
+// ---------------------------------------------------------------- helpers
+static std::string Now(const char* fmt)
+{
+    std::time_t t = std::time(nullptr);
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    char buf[64];
+    std::strftime(buf, sizeof(buf), fmt, &tm);
+    return buf;
+}
+
+// The user's home folder in paths becomes "~", so a report can be shared without the
+// account name (C:\Users\<name>\..., /home/<name>/...)
+static std::string Private(std::string s)
+{
+    for (const char* var : { "USERPROFILE", "HOME" })
+    {
+        const char* home = std::getenv(var);
+        if (!home || std::string(home).size() < 4) continue;
+        for (std::string h : { std::string(home), fs::path(home).generic_string() })
+            for (size_t p; (p = s.find(h)) != std::string::npos;)
+                s.replace(p, h.size(), "~");
+    }
+    return s;
+}
+
+static std::string ReadFile(const fs::path& p)
+{
+    std::ifstream f(p, std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+static void WriteFile(const fs::path& p, const std::string& s)
+{
+    std::ofstream f(p, std::ios::binary);
+    f << s;
+}
+
+static std::vector<std::string> Lines(const std::string& s)
+{
+    std::vector<std::string> out;
+    std::stringstream ss(s);
+    for (std::string l; std::getline(ss, l);)
+    {
+        if (!l.empty() && l.back() == '\r') l.pop_back();
+        out.push_back(l);
+    }
+    return out;
+}
+
+static fs::path LogPath() { return s_userDir / (std::string(AppInfo::kName) + ".log"); }
+
+// The guest call chain from the current guest thread's stack (back chain + saved lr)
+static std::string GuestBacktrace()
+{
+    if (!g_curThread || !g_base) return "  (no guest thread running)\n";
+    const PPCContext& c = g_curThread->ctx;
+    std::string s = std::format("  lr={:08x} r1={:08x} r3={:08x} r4={:08x} r5={:08x} r31={:08x}\n  callers:", c.lr, c.r[1], c.r[3],
+                                c.r[4], c.r[5], c.r[31]);
+    uint32_t fp = c.r[1];
+    for (int i = 0; i < 16 && fp >= 0x80000000 && fp < 0x93600000; i++)
+    {
+        uint32_t next = Read32(fp);
+        if (next < 0x80000000 || next >= 0x93600000 || next <= fp) break;
+        s += std::format(" {:08x}", Read32(next + 4));
+        fp = next;
+    }
+    return s + "\n";
+}
+
+// report.txt: the summary first, then the start and end of the log
+static std::string ReportText(const char* kind, const std::string& what, const std::string& log, bool live,
+                              const std::string& extraFiles)
+{
+    std::string r;
+    r += std::format("{} crash report ({})\n", AppInfo::kName, kind);
+    r += std::string(60, '=') + "\n";
+    r += std::format("What happened: {}\n", Private(what));
+    r += std::format("When:          {}\n", Now("%Y-%m-%d %H:%M:%S"));
+    if (live)
+    {
+        r += std::format("Session:       started {}, ran {} s, {} frames shown\n", s_started, (Platform_TickMs() - s_startMs) / 1000,
+                         g_framesPresented);
+        r += std::format("Program:       {} {} ({})\n", AppInfo::kName, (const char*)g_version, AppInfo::kTitle);
+        r += std::format("Game:          {}\n", s_game);
+        if (!s_dataDir.empty()) r += std::format("Installed at:  {}\n", Private(s_dataDir));
+        r += "Computer:\n" + Private(Platform_HostSummary());
+        r += "Guest (game code) state:\n" + GuestBacktrace();
+    }
+    r += "\nFiles in this folder:\n  report.txt   this summary\n";
+    r += std::format("  {}.log  the program's log{}\n", AppInfo::kName, log.empty() ? " (none)" : "");
+    r += "  config.ini   the settings\n" + extraFiles;
+    r += "Nothing here contains game data; paths under your user folder are shown as ~.\n";
+    if (fs::exists(s_userDir / "hang_dump"))
+        r += "Not included: hang_dump/ next to the program holds the game's memory (game data, keep it\n"
+             "private: only for the person debugging this on their own copy of the game).\n";
+    auto lines = Lines(Private(log));
+    if (!lines.empty())
+    {
+        r += "\n--- start of the log ---\n";
+        for (size_t i = 0; i < lines.size() && i < 40; i++) r += lines[i] + "\n";
+        if (lines.size() > 40)
+        {
+            r += "\n--- end of the log ---\n";
+            for (size_t i = lines.size() > 240 ? lines.size() - 200 : 40; i < lines.size(); i++) r += lines[i] + "\n";
+        }
+    }
+    return r;
+}
+
+static fs::path NewReportDir(const char* kind)
+{
+    fs::path dir = s_userDir / "crash_reports" / std::format("{}_{}_{}", AppInfo::kName, Now("%Y-%m-%d_%H-%M-%S"), kind);
+    std::error_code ec;
+    for (int i = 2; fs::exists(dir, ec); i++)   // two in the same second
+        dir = s_userDir / "crash_reports" / std::format("{}_{}_{}_{}", AppInfo::kName, Now("%Y-%m-%d_%H-%M-%S"), kind, i);
+    fs::create_directories(dir, ec);
+    return ec ? fs::path() : dir;
+}
+
+static void CopyPrivate(const fs::path& from, const fs::path& to)
+{
+    std::error_code ec;
+    if (fs::exists(from, ec)) WriteFile(to, Private(ReadFile(from)));
+}
+
+static void WriteMarker()
+{
+    if (s_marker.empty()) return;
+    WriteFile(s_marker, std::format("started={}\nversion={}\ngame={}\ndata={}\n", s_started, (const char*)g_version, s_game, s_dataDir));
+}
+
+// ---------------------------------------------------------------- the API
+void CrashReport_SessionStart(const fs::path& userDir)
+{
+    s_userDir = userDir;
+    s_startMs = Platform_TickMs();
+    s_started = Now("%Y-%m-%d %H:%M:%S");
+    fs::path dir = userDir / "crash_reports";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    // markers of earlier sessions of this program whose process is gone: it ended without a
+    // clean exit. Its log is still the last one (this session hasn't opened it yet).
+    std::string prefix = std::string(AppInfo::kName) + ".";
+    for (auto& e : fs::directory_iterator(dir, ec))
+    {
+        std::string n = e.path().filename().string();
+        if (n.rfind(prefix, 0) != 0 || e.path().extension() != ".running") continue;
+        uint32_t pid = (uint32_t)std::strtoul(n.substr(prefix.size()).c_str(), nullptr, 10);
+        if (pid && Platform_ProcessAlive(pid)) continue;   // another copy still running
+        std::string marker = ReadFile(e.path());
+        fs::path rep = NewReportDir("unclean");
+        if (!rep.empty())
+        {
+            std::string log = ReadFile(LogPath());
+            WriteFile(rep / (std::string(AppInfo::kName) + ".log"), Private(log));
+            CopyPrivate(userDir / "config.ini", rep / "config.ini");
+            std::string what = "the previous session ended without a clean exit (closed from the task manager, killed, "
+                               "the computer turned off, or a crash the program could not catch)";
+            std::string text = ReportText("unclean", what, log, false, "") + "\nThat session:\n" + Private(marker);
+            WriteFile(rep / "report.txt", text);
+        }
+        fs::remove(e.path(), ec);
+    }
+    s_marker = dir / std::format("{}{}.running", prefix, Platform_ProcessId());
+    WriteMarker();
+}
+
+void CrashReport_SetGame(const GameRelease& release, const std::string& dataDir)
+{
+    s_game = std::format("{} ({} {}, recipe {})", release.gameInfo ? release.gameInfo->title : "?", release.gameId, release.name,
+                         release.gameInfo ? release.gameInfo->id : "?");
+    s_dataDir = dataDir;
+    WriteMarker();
+}
+
+void CrashReport_SessionEnd()
+{
+    if (s_marker.empty()) return;
+    std::error_code ec;
+    fs::remove(s_marker, ec);
+    s_marker.clear();
+}
+
+fs::path CrashReport_Write(const char* kind, const std::string& what, void* exceptionInfo)
+{
+    std::lock_guard lk(s_mutex);
+    static int written = 0;
+    if (s_userDir.empty() || ++written > 5) return {};   // a crash loop writes a few, not hundreds
+    fs::path dir = NewReportDir(kind);
+    if (dir.empty()) return {};
+    std::string extra;
+    if (exceptionInfo && Platform_WriteMiniDump(dir / "minidump.dmp", exceptionInfo))
+        extra = "  minidump.dmp the program's threads, their stacks and registers at the crash, and the\n"
+                "               loaded modules with their paths (no other memory: no game data)\n";
+    std::string log = ReadFile(LogPath());
+    WriteFile(dir / (std::string(AppInfo::kName) + ".log"), Private(log));
+    CopyPrivate(s_userDir / "config.ini", dir / "config.ini");
+    WriteFile(dir / "report.txt", ReportText(kind, what, log, true, extra));
+    LOG_INFO("crash report saved to {}", Private(dir.string()));
+    return dir;
+}

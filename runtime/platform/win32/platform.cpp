@@ -1,6 +1,7 @@
 // Process, paths, time, threads and dialogs on Windows.
 #include "../platform.h"
 #include "../../log.h"
+#include "../../crash_report.h"
 
 #include <algorithm>
 #include <windows.h>
@@ -47,13 +48,19 @@ void Platform_LogHost()
     }
 }
 
+// both are the program ending on purpose: no crash report for this session (crash_report.h)
 void Platform_Terminate(int code)
 {
+    CrashReport_SessionEnd();
     TerminateProcess(GetCurrentProcess(), (UINT)code);
     for (;;) {}
 }
 
-void Platform_ExitProcess(int code) { ExitProcess((UINT)code); }
+void Platform_ExitProcess(int code)
+{
+    CrashReport_SessionEnd();
+    ExitProcess((UINT)code);
+}
 
 void Platform_Restart(bool skipLauncher, bool terminate)
 {

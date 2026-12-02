@@ -2,6 +2,7 @@
 #include "../platform.h"
 #include "app_info.h"
 #include "../../log.h"
+#include "../../crash_report.h"
 
 #include <SDL3/SDL.h>
 
@@ -81,8 +82,10 @@ void Platform_LogHost()
              SDL_VERSIONNUM_MICRO(SDL_GetVersion()), SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "(none)");
 }
 
+// the program ending on purpose: no crash report for this session (crash_report.h)
 void Platform_Terminate(int code)
 {
+    CrashReport_SessionEnd();
     fflush(stdout);
     _exit(code);
 }

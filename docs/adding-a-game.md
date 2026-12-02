@@ -104,10 +104,18 @@ logged once in the program's log. Tests: `recomparch_gecko_test`.
    - `hooks.json` (empty) and `mod_regions.inc`.
 3. `RECOMP_GAME=<game> python tools/build_generated.py`, then build `-DRECOMP_GAMES=<game>` for
    its standalone program (or with all games).
-4. If the log shows "interpreting non-recompiled code" at addresses outside `main.dol`, the
-   game loads a code module at run time: see "Code modules" below. One module is picked up
-   by itself (the program saves a memory dump, the next `build_generated.py` makes the
-   entry); many at one place: `python tools/new_game.py --modules <game> <the program's log>`.
+4. `python tools/new_game.py --probe <game>`: runs the new program for 20 seconds
+   (`--seconds`), minimized and muted, with an empty save folder of its own, pressing A now
+   and then, and reads its log. Code modules the game links soon after it starts are added
+   (see "Code modules" below: many at one place from a folder of `.rel` files are written
+   into the recipe as with `--modules`; one module through the memory dump the program saves
+   by itself), interpreted code and crash reports of the run are listed, and
+   `build_generated.py` runs when something changed: rebuild and probe again until it finds
+   nothing. Modules the game loads only later (a later area) are found the same way from any
+   later run's log: `python tools/new_game.py --modules <game> <the program's log>`.
+   Checked on Thousand-Year Door with the recipe's module list removed: one 45-second probe
+   (it got to the opening demo, `dmo.rel`) wrote all 29 entries, the same as the hand-made
+   ones; after the rebuild the next probe found nothing missing.
 5. By hand, if wanted: game-specific addresses (frame-rate constant, probes for TAS scripts,
    player pointers) with their `hooks.json` patches, `motion_profile` and `input_actions`.
 

@@ -92,6 +92,17 @@ bool Video_Init()
     DXGI_ADAPTER_DESC ad;
     adapter->GetDesc(&ad);
     LOG_INFO("D3D11 adapter: {} (feature level {:x})", Platform_Utf8(ad.Description), (uint32_t)g_device->GetFeatureLevel());
+    {
+        // for crash reports (crash_report.cpp): the card, its memory and the driver version
+        extern std::string g_gpuDescription;
+        LARGE_INTEGER umd{};
+        std::string driver = SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd))
+                                 ? std::format(", driver {}.{}.{}.{}", (umd.HighPart >> 16) & 0xFFFF, umd.HighPart & 0xFFFF,
+                                               (umd.LowPart >> 16) & 0xFFFF, umd.LowPart & 0xFFFF)
+                                 : "";
+        g_gpuDescription = std::format("{} ({} MB{}, D3D feature level {:x})", Platform_Utf8(ad.Description),
+                                       ad.DedicatedVideoMemory >> 20, driver, (uint32_t)g_device->GetFeatureLevel());
+    }
 
     DXGI_SWAP_CHAIN_DESC1 sd{};
     sd.Width = 0;

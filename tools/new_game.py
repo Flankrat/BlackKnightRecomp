@@ -2,6 +2,7 @@
 
   python tools/new_game.py game/<game ID> [--name SHORT] [--title "TITLE"] [--app-name NAME]
                            [--dsy totaldb.dsy] [--no-download] [--recipe-dir DIR] [--force]
+  python tools/new_game.py --probe <game> [--seconds 20] [--exe <program>]
   python tools/new_game.py --modules <game> <program log> [--folder files/rel]
   python tools/new_game.py --help
 
@@ -30,6 +31,14 @@ without the same code), "????????" (a required one not found: tools/game_addrs.p
 until it is filled in) and commented "possible" ones. Then:
   RECOMP_GAME=<SHORT> python tools/build_generated.py, and build -DRECOMP_GAMES=<SHORT>.
 
+--probe: after the first build, runs the program for 20 seconds (--seconds), minimized and
+muted, with an empty save folder, pressing A now and then, and reads its log: code modules
+the game links soon after it starts are added to the recipe (many at one place as with
+--modules; one through the memory dump the program saves by itself), interpreted code and
+crash reports are listed, and tools/build_generated.py is run when something changed (then
+rebuild and probe again until nothing is missing). The program: out/<app_name> or
+build/pkg-<game>/out/, or --exe.
+
 --modules: a game that links many code modules at one place (one .rel per area, as
 Thousand-Year Door): after one run of the program, its log has "linked module id N at
 <base>, bss <size>, sections ..." lines (the .bss address is among the sections); this
@@ -43,6 +52,7 @@ tools/build_generated.py makes the entry (docs/adding-a-game.md).
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -294,27 +304,26 @@ def make_recipe(args):
     for line in text.splitlines():
         if not line.startswith('#') and ('(check)' in line or '????????' in line):
             print('  ' + line[:110])
-    print(f'Next: RECOMP_GAME={short} python tools/build_generated.py, then build with -DRECOMP_GAMES={short}.')
-    print('If the log then shows "interpreting non-recompiled code", the game links code modules: see')
-    print('docs/adding-a-game.md, "Code modules" (many at one place: tools/new_game.py --modules).')
+    print(f'Next: RECOMP_GAME={short} python tools/build_generated.py, then build with -DRECOMP_GAMES={short},')
+    print(f'then python tools/new_game.py --probe {short} (a short unseen run that finds the code modules')
+    print('the game loads at run time; docs/adding-a-game.md, "Code modules").')
 
 
 # ---------------------------------------------------------------- modules from the log
-def modules_from_log(args):
-    """recipe "modules" for every .rel of a folder, at the place the log says the game links them."""
-    game, log = args[0], args[1]
-    folder = args[args.index('--folder') + 1] if '--folder' in args else 'files/rel'
-    d = recipe_dirs().get(game)
-    if d is None:
-        sys.exit(f'no recipe {game}')
+def read_log(path):
+    """A program log as text (the program writes UTF-8; one saved again by PowerShell 5 is UTF-16)."""
+    raw = open(path, 'rb').read()
+    return raw.decode('utf-16') if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else raw.decode('utf-8', 'replace')
+
+
+def module_places(text):
+    """{(base, bss address): {module ids}} from the log's "linked module" lines.
+
+    runtime/cpu/cpu.cpp writes "linked module id N at <header>, bss <size>, sections
+    i:<addr>+<size>[x] ...": the module is loaded at its header; once linked, the .bss
+    section's entry holds the address of the .bss (the non-code section of the .bss's size)."""
     places = {}
-    raw = open(log, 'rb').read()
-    # the program writes UTF-8; a log saved again by PowerShell 5 is UTF-16
-    text = raw.decode('utf-16') if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else raw.decode('utf-8', 'replace')
     for ln in text.splitlines():
-        # runtime/cpu/cpu.cpp: "linked module id N at <header>, bss <size>, sections i:<addr>+<size>[x] ..."
-        # The module is loaded at its header; once linked, the .bss section's entry holds the
-        # address of the .bss (the non-code section of the .bss's size)
         m = re.search(r'linked module id (\d+) at ([0-9a-fA-F]+), bss ([0-9a-fA-F]+), sections(.*)', ln)
         if not m:
             continue
@@ -323,8 +332,12 @@ def modules_from_log(args):
                if not x and int(size, 16) == bss_size and bss_size]
         if bss:
             places.setdefault((base, bss[-1]), set()).add(int(m.group(1)))
-    if not places:
-        sys.exit(f'{log}: no "linked module id ... at ..., bss ..." lines (run the game until it loads a module)')
+    return places
+
+
+def write_modules(game, places, folder):
+    """Writes "modules" entries for every .rel of folder at the place most modules were linked."""
+    d = recipe_dirs()[game]
     if len(places) > 1:
         print('the game links modules at more than one place: ' +
               ', '.join(f'{b:08X}/{s:08X} (ids {sorted(i)})' for (b, s), i in places.items()))
@@ -338,10 +351,131 @@ def modules_from_log(args):
     entries = json.loads('[' + out + ']')
     rel.pop('module', None)
     rel['modules'] = entries
-    text = json.dumps(cfg, indent=4, ensure_ascii=False) + '\n'
-    write(path, text)
-    print(f'{len(entries)} modules at {base:08X} (.bss {bss:08X}); the log saw ids {sorted(ids)}. '
-          f'Next: RECOMP_GAME={game} python tools/build_generated.py')
+    write(path, json.dumps(cfg, indent=4, ensure_ascii=False) + '\n')
+    print(f'{len(entries)} modules at {base:08X} (.bss {bss:08X}); the log saw ids {sorted(ids)}.')
+
+
+def modules_from_log(args):
+    """--modules: recipe "modules" for every .rel of a folder, at the place the log says."""
+    game, log = args[0], args[1]
+    folder = args[args.index('--folder') + 1] if '--folder' in args else 'files/rel'
+    if game not in recipe_dirs():
+        sys.exit(f'no recipe {game}')
+    places = module_places(read_log(log))
+    if not places:
+        sys.exit(f'{log}: no "linked module id ... at ..., bss ..." lines (run the game until it loads a module)')
+    write_modules(game, places, folder)
+    print(f'Next: RECOMP_GAME={game} python tools/build_generated.py')
+
+
+# ---------------------------------------------------------------- the probe run
+PROBE_TAS = '''# tools/new_game.py --probe: boot, then press A now and then (past "press start" screens)
+wait {wait}
+mash A {mash} 1.5
+quit 0
+'''
+
+
+def find_program(game, args):
+    """The built standalone program of a game: --exe, else out/<app_name> or build/pkg-<game>/out/."""
+    if '--exe' in args:
+        return os.path.abspath(args[args.index('--exe') + 1])
+    cfg = json.load(open(os.path.join(recipe_dirs()[game], 'recipe.json'), encoding='utf-8'))
+    exe = cfg['app_name'] + ('.exe' if os.name == 'nt' else '')
+    for p in (os.path.join(ROOT, 'out', exe), os.path.join(ROOT, 'build', f'pkg-{game}', 'out', exe)):
+        if os.path.exists(p):
+            return p
+    sys.exit(f'{exe} not found in out/ or build/pkg-{game}/out/ (build it first, or give --exe)')
+
+
+def probe(args):
+    """--probe: runs the freshly built program for a few seconds, unseen and muted, with an empty
+    save folder, and turns what its log shows into recipe changes:
+      - modules the game links at one place from a folder of .rel files: their entries
+        (as --modules);
+      - one module: the program has saved a memory dump by itself (module_dump/), which the
+        next tools/build_generated.py turns into the module's entry (copied to out/module_dump/
+        when the program isn't in out/);
+      - code it had to interpret, and a crash report if it went down.
+    Then runs tools/build_generated.py when something changed; the program needs a rebuild."""
+    game = args[0]
+    if game not in recipe_dirs():
+        sys.exit(f'no recipe {game}')
+    seconds = int(args[args.index('--seconds') + 1]) if '--seconds' in args else 20
+    folder = args[args.index('--folder') + 1] if '--folder' in args else 'files/rel'
+    exe = find_program(game, args)
+    cfg = json.load(open(os.path.join(recipe_dirs()[game], 'recipe.json'), encoding='utf-8'))
+    gid = cfg['releases'][0]['game_id']
+    data = os.path.join(ROOT, 'game', gid)
+    work = os.path.join(ROOT, 'out', gid, 'probe')
+    nand = os.path.join(work, 'nand')
+    os.makedirs(nand, exist_ok=True)
+    tas = os.path.join(work, 'probe.tas')
+    wait = min(5, seconds // 2)
+    with open(tas, 'w', newline='\n') as fp:
+        fp.write(PROBE_TAS.format(wait=wait, mash=max(1, seconds - wait)))
+    exe_dir = os.path.dirname(exe)
+    log = os.path.join(exe_dir, cfg['app_name'] + '.log')
+    reports_dir = os.path.join(exe_dir, 'crash_reports')
+    before = set(os.listdir(reports_dir)) if os.path.isdir(reports_dir) else set()
+    cmd = [exe, '--nobox', '--skip-launcher', '--mute', '--scale', '1', '--nand', nand, '--data', data, '--tas', tas]
+    print(f'running {os.path.relpath(exe, ROOT)} for {seconds} s (minimized, muted, its own empty save folder)')
+    kw = {}
+    if os.name == 'nt':
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 7   # SW_SHOWMINNOACTIVE: no window in the way, no focus taken
+        kw['startupinfo'] = si
+    try:
+        # the program also prints its log to the console: the log file is read instead
+        code = subprocess.run(cmd, cwd=exe_dir, timeout=seconds + 60, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, **kw).returncode
+    except subprocess.TimeoutExpired:
+        code = None
+        print('  it did not quit in time (stopped)')
+    text = read_log(log) if os.path.exists(log) else ''
+    changed = False
+
+    # crash reports written by this run
+    new_reports = sorted(set(os.listdir(reports_dir)) - before) if os.path.isdir(reports_dir) else []
+    for r in new_reports:
+        print(f'  CRASH REPORT: {os.path.relpath(os.path.join(reports_dir, r), ROOT)}')
+    if code not in (0, None):
+        print(f'  the program ended with code {code}')
+
+    # many modules at one place
+    places = module_places(text)
+    rels = [n for n in os.listdir(os.path.join(data, *folder.split('/')))] if os.path.isdir(os.path.join(data, *folder.split('/'))) else []
+    rels = [n for n in rels if n.lower().endswith('.rel')]
+    have = {m.get('name') for r in cfg['releases'] for m in r.get('modules', [])}
+    if places and len(rels) > 1 and not have:
+        write_modules(game, places, folder)
+        changed = True
+    elif places:
+        print('  linked modules seen: ' + ', '.join(f'{b:08X} (ids {sorted(i)})' for (b, _), i in places.items()))
+
+    # one module: the program saved a memory dump for tools/build_generated.py (not when the
+    # modules were just written from the log: the dump is of one of them)
+    dump_dir = os.path.join(exe_dir, 'module_dump', gid)
+    if os.path.isdir(dump_dir) and not changed:
+        target = os.path.join(ROOT, 'out', 'module_dump', gid)
+        if os.path.normcase(os.path.abspath(dump_dir)) != os.path.normcase(os.path.abspath(target)):
+            os.makedirs(target, exist_ok=True)
+            for n in os.listdir(dump_dir):
+                shutil.copy2(os.path.join(dump_dir, n), target)
+        print('  the program saved a memory dump of the module it links (module_dump/): build_generated.py makes its entry')
+        changed = True
+
+    interp = [ln for ln in text.splitlines() if 'interpreting' in ln]
+    if interp:
+        print(f'  {len(interp)} log lines about interpreted code, e.g. {interp[0].strip()[:120]}')
+    frames = re.findall(r'GX: (\d+) frames', text)
+    print(f'  {frames[-1] if frames else 0} frames shown' + ('' if frames else ' (did it start?)'))
+    if changed:
+        run(os.path.join(TOOLS, 'build_generated.py'), env={**os.environ, 'RECOMP_GAME': game})
+        print(f'Rebuild the program (-DRECOMP_GAMES={game}), then probe again: python tools/new_game.py --probe {game}')
+    elif not new_reports:
+        print('Nothing missing found in this run.')
 
 
 def main():
@@ -352,6 +486,10 @@ def main():
         if len(args) < 3:
             sys.exit('usage: tools/new_game.py --modules <game> <program log> [--folder files/rel]')
         modules_from_log(args[1:])
+    elif args[0] == '--probe':
+        if len(args) < 2:
+            sys.exit('usage: tools/new_game.py --probe <game> [--seconds 20] [--exe <program>]')
+        probe(args[1:])
     else:
         make_recipe(args)
 

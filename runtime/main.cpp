@@ -3,6 +3,7 @@
 #include "log.h"
 #include "app_info.h"
 #include "config.h"
+#include "crash_report.h"
 #include "gx/video.h"
 #include "cpu/cpu.h"
 #include "kernel/memory.h"
@@ -45,6 +46,7 @@ void App_Restart()
 static std::string s_dataDir, s_isoPath, s_nand;
 static uint32_t s_watchAddr = 0;
 static int s_profStart = -1, s_profDur = 0;
+static bool s_testCrash = false;
 
 static void RunGame()
 {
@@ -67,6 +69,12 @@ static void RunGame()
     if (!entry) FATAL("boot failed");
     Crash_StartWatchdog();
     if (s_profStart >= 0) { extern void Crash_StartProfiler(int, int); Crash_StartProfiler(s_profStart, s_profDur); }
+    if (s_testCrash)
+    {
+        // --test-crash: a write to an unmapped address, the way a real crash happens
+        LOG_INFO("--test-crash: crashing on purpose");
+        *(volatile int*)(uintptr_t)8 = 1;
+    }
     Threads_RunMain(entry);
 }
 
@@ -80,6 +88,9 @@ int main(int argc, char** argv)
         return Renderer_PrecompileShaders(argv[2]) ? 1 : 0;
     }
     std::string root = Platform_UserDir().string();   // the exe directory on Windows
+    // before the log is opened: an earlier session that ended without a clean exit gets its
+    // crash report from its log (crash_report.h)
+    CrashReport_SessionStart(Platform_UserDir());
     Log_Open((root + "/" + AppInfo::kName + ".log").c_str());
     Config_Load(root + "/config.ini");
     std::string dataDir = g_config.dataDir, isoPath = g_config.isoPath;
@@ -119,6 +130,7 @@ int main(int argc, char** argv)
         else if (a == "--watch" && i + 1 < argc) watchAddr = (uint32_t)strtoul(argv[++i], nullptr, 16);
         else if (a == "--capture" && i + 1 < argc) { extern uint32_t g_captureFrame; g_captureFrame = (uint32_t)atoi(argv[++i]); }
         else if (a == "--nobox") g_noMessageBox = true;
+        else if (a == "--test-crash") s_testCrash = true;   // crashes after boot: tests the crash reports
         else if (a == "--profile-gx") { extern bool g_profileGX; g_profileGX = true; }
         else if (a == "--single-core") singleCore = true;
         else if (a == "--skip-launcher") skipLauncher = true;
@@ -202,12 +214,14 @@ int main(int argc, char** argv)
     if (const GameRelease* rel = Release_Find(gameId); rel && Game_IsExternal(rel->gameInfo))
     {
         std::string error;
+        CrashReport_SessionEnd();   // this program's part ends here (the other one has its own log)
         External_Run(*rel, dataDir, error);
         FATAL("Cannot start the game: {}", error);
     }
     {
         std::string error;
         if (!Region_Select(gameId, error)) FATAL("Cannot start the game: {}", error);
+        CrashReport_SetGame(Region_Current(), dataDir);
     }
     Mods_SetLoaded(Mods_Scan(Mods_Roots(g_config.modsDir), g_config.mods, gameId));
     Gecko_Init(gameId, dataDir);   // gecko/<game ID>.ini/.txt/.gct next to the exe, if any

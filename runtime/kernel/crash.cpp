@@ -4,6 +4,7 @@
 #include "threads.h"
 #include "memory.h"
 #include "../log.h"
+#include "../crash_report.h"
 #include "../cpu/cpu.h"
 #include "../platform/platform.h"
 #include "../region.h"
@@ -119,6 +120,8 @@ static void WatchdogThread()
                 if (!g_isGameCube)
                     if (FILE* f = _wfopen((dir / "mem2.bin").c_str(), L"wb")) { ok &= fwrite(g_base + 0x90000000, 1, MEM2_SIZE, f) == MEM2_SIZE; fclose(f); }
                 LOG_INFO("  {} the game's memory to {}", ok ? "saved" : "could not save", dir.string());
+                // and a crash report (crash_report.h; the memory dump stays out of it: game data)
+                CrashReport_Write("hang", std::format("no new frame for about 6 seconds; guest at: {}", s));
             }
         }
         else

@@ -1,6 +1,7 @@
 // Crash reports and sampling profilers on Windows: vectored exception handler, dbghelp
 // symbols and RtlVirtualUnwind stack walks.
 #include "../../kernel/crash.h"
+#include "../../crash_report.h"
 #include "app_info.h"
 #include "../../kernel/threads.h"
 #include "../../kernel/memory.h"
@@ -79,6 +80,7 @@ static LONG CALLBACK CrashHandler(EXCEPTION_POINTERS* ep)
         c != EXCEPTION_STACK_OVERFLOW && c != EXCEPTION_PRIV_INSTRUCTION)
         return EXCEPTION_CONTINUE_SEARCH;
     // Capture the faulting stack here (cheap), report from a fresh thread (safe even on stack overflow)
+    { extern DWORD g_crashThreadId; g_crashThreadId = GetCurrentThreadId(); }   // for the minidump
     s_job.ep = ep;
     s_job.n = RtlCaptureStackBackTrace(0, 62, s_job.frames, nullptr);
     HANDLE h = CreateThread(nullptr, 4 << 20, CrashThread, nullptr, 0, nullptr);
@@ -128,8 +130,15 @@ static LONG CrashReport(EXCEPTION_POINTERS* ep)
     if (g_curThread)
         Crash_DumpContext(g_curThread->ctx);
     fflush(stdout);
+    // the crash report with a minidump (crash_report.h)
+    std::filesystem::path report = CrashReport_Write(
+        "crash", std::format("host exception {:08x} in guest function ~fn_{:08X} (fault address {:x})", (uint32_t)code, gf, addr), ep);
+    CrashReport_SessionEnd();
     extern bool g_noMessageBox;
-    if (!g_noMessageBox) MessageBoxA(nullptr, (std::string("The game crashed. See ") + AppInfo::kName + ".log for details.").c_str(), AppInfo::kName, MB_ICONERROR);
+    std::string msg = report.empty() ? std::string("The game crashed. See ") + AppInfo::kName + ".log for details."
+                                     : "The game crashed. A crash report was saved in " + report.string() +
+                                           " (nothing in it is game data, so it can be shared).";
+    if (!g_noMessageBox) MessageBoxA(nullptr, msg.c_str(), AppInfo::kName, MB_ICONERROR);
     return 0;
 }
 
