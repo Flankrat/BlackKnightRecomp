@@ -15,7 +15,10 @@ It has one **core** per console family:
 | `core_xbox` | original Xbox (x86) | [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) | `cores/xbox/` |
 
 Each game is a **recipe**, `recipes/<console>/<game>/` (see
-[docs/adding-a-game.md](docs/adding-a-game.md)). One launcher, `RecompArch.exe`, lists
+[docs/adding-a-game.md](docs/adding-a-game.md)). For a GameCube or Wii game,
+`python tools/new_game.py game/<game ID>` writes it from the installed disc: it finds the SDK
+functions the runtime needs by comparing the game with the ones that already have a recipe,
+so each game added makes the next one easier. One launcher, `RecompArch.exe`, lists
 every game, installs it from your disc image, checks the installed files, holds the
 settings and starts the game. Every game can also be built as a standalone program named
 after it.

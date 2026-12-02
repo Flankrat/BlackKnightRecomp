@@ -1,0 +1,435 @@
+"""Finds the SDK functions and variables the runtime needs (game_addrs.txt) in a game's main.dol.
+
+  python tools/sdk_find.py <main.dol> <functions.json> [--console gc|wii] [--exclude GAME ...]
+  python tools/sdk_find.py --help
+
+The runtime replaces or calls a few Nintendo SDK functions in every game (thread switching,
+logging, the controller libraries) and reads one SDK variable (the exception table). Their
+names are the same in every game; only the addresses differ. This looks them up in a new
+game by comparing it with the games that already have a recipe (their game_addrs.txt says
+where each name is in their reference release, out/<id>/functions.json lists their
+functions):
+
+  signature   the function's name from Dolphin's signature database (tools/sigdb.py; the
+              "sig" of functions.json)
+  same code   a known game's function with the same instructions (branch targets and
+              address immediates masked, as tools/region_map.py does, plus small-data
+              offsets, which differ between games); only when exactly one function matches
+  position    the function at the same distance from a neighbour both games have (a named
+              or same-code function): tiny functions (VIGetRetraceCount is two instructions)
+              and functions of another SDK version are found like this. A position found
+              from one side only, without same code, is marked "check"
+  OSExceptionTable  the small-data variable the known games' exception code reads: the
+              same instruction in the new game's copy of that code, plus the new game's r13
+
+Every reference game votes; disagreements are printed. A result is a list of
+(name, kind, address or None, how), used by tools/new_game.py to write game_addrs.txt; run on
+its own it prints that list. --exclude leaves games out of the references (to test this on a
+game that already has a recipe: it must find what was written down by hand).
+"""
+import json
+import os
+import struct
+import sys
+
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, TOOLS)
+from dol import Dol            # noqa: E402
+from recipes import ROOT, recipe_dirs   # noqa: E402
+
+# the SDK libraries the runtime uses, by name prefix; data: OSExceptionTable only
+SDK_PREFIXES = ('OS', 'VI', 'PAD', 'WPAD', 'KPAD')
+# without these the runtime can't run the game; the others are optional (a game may not have
+# OSPanic/OSFatal, an older WPAD library lacks some functions)
+REQUIRED = ('OSSaveContext', 'OSLoadContext', 'OSInitContext', 'OSEnableInterrupts', 'OSReport',
+            'VIGetRetraceCount', 'OSExceptionTable')
+# libraries a game may not link at all: (group prefix, the console that has it)
+GROUPS = (('PAD', None), ('WPAD', 'wii'), ('KPAD', 'wii'))
+
+ADDR_IMM_OPS = {14, 15, 24, 25} | set(range(32, 56))   # addi addis ori oris, loads/stores
+POSITION_REACH = 12   # how many functions away a neighbour may be
+
+
+def norm(w):
+    """Instruction word with what differs between games masked out: branch displacements
+    and every address immediate (also r2/r13 small-data offsets: each game lays them out
+    differently)."""
+    op = w >> 26
+    if op == 18:                      # b, bl
+        return w & 0xFC000003
+    if op == 16:                      # bc
+        return w & 0xFFFF0003
+    if op in ADDR_IMM_OPS and ((w >> 16) & 31) != 1:   # keep stack offsets
+        return w & 0xFFFF0000
+    return w
+
+
+def base_name(sig):
+    """'VISetBlack \tvi.a vi.o' (newer databases add the library) -> 'VISetBlack'."""
+    return sig.split()[0] if sig else None
+
+
+class Game:
+    """One main.dol with its function list: lookups by name, by code and by position."""
+
+    def __init__(self, label, dol_path, funcs_path):
+        self.label = label
+        self.dol = Dol(dol_path)
+        self.funcs = sorted(json.load(open(funcs_path)), key=lambda f: f['start'])
+        self.index = {f['start']: i for i, f in enumerate(self.funcs)}
+        self.by_sig = {}
+        for f in self.funcs:
+            n = base_name(f.get('sig')) or f.get('name')
+            if n:
+                self.by_sig.setdefault(n, []).append(f['start'])
+        self._keys = {}
+        self.by_key = {}
+        for f in self.funcs:
+            self.by_key.setdefault(self.key(f['start']), []).append(f['start'])
+        self.r13 = self._find_r13()
+
+    def words(self, start):
+        f = self.funcs[self.index[start]]
+        return [self.dol.read32(a) for a in range(f['start'], f['end'], 4)]
+
+    def key(self, start):
+        k = self._keys.get(start)
+        if k is None:
+            k = self._keys[start] = tuple(norm(w) for w in self.words(start))
+        return k
+
+    def size(self, start):
+        f = self.funcs[self.index[start]]
+        return f['end'] - f['start']
+
+    def _find_r13(self):
+        """r13 (small data base) as __init_registers sets it: lis r13,hi then ori/addi r13,r13,lo."""
+        for s in self.dol.text:
+            ws = self.dol.words(s)
+            for i, w in enumerate(ws[:-4]):
+                if w >> 26 == 15 and (w >> 21) & 31 == 13 and (w >> 16) & 31 == 0:   # lis r13,hi
+                    for w2 in ws[i + 1:i + 4]:
+                        op = w2 >> 26
+                        if (w2 >> 21) & 31 == 13 and (w2 >> 16) & 31 == 13 and op in (24, 14):
+                            lo = w2 & 0xFFFF
+                            hi = (w & 0xFFFF) << 16
+                            return (hi | lo) if op == 24 else (hi + (lo - 0x10000 if lo & 0x8000 else lo)) & 0xFFFFFFFF
+        return None
+
+
+def load_references(exclude=()):
+    """The games with a recipe whose reference release is analysed here: [(game, Game, {name:
+    (kind, address)})]."""
+    refs = []
+    for game, d in sorted(recipe_dirs().items()):
+        if game in exclude:
+            continue
+        cfg = json.load(open(os.path.join(d, 'recipe.json'), encoding='utf-8'))
+        if cfg.get('core') != 'core_gc_wii' or not cfg.get('releases'):
+            continue
+        gid = cfg['releases'][0]['game_id']
+        dol = os.path.join(ROOT, 'out', gid, 'staging', 'main.dol')
+        if not os.path.exists(dol):
+            dol = os.path.join(ROOT, 'game', gid, 'sys', 'main.dol')
+        fj = os.path.join(ROOT, 'out', gid, 'functions.json')
+        if not (os.path.exists(dol) and os.path.exists(fj)):
+            continue
+        addrs = {}
+        for ln in open(os.path.join(d, 'game_addrs.txt'), encoding='utf-8'):
+            p = ln.split('#', 1)[0].split()
+            if len(p) >= 3 and not p[2].startswith('?'):
+                addrs[p[0]] = (p[1], int(p[2], 16))
+        refs.append((game, Game(game, dol, fj), addrs))
+    return refs
+
+
+def sdk_names(refs):
+    """The SDK names the references list, in the order of their game_addrs.txt files."""
+    seen = []
+    for _, _, addrs in refs:
+        for n, (kind, _) in addrs.items():
+            if n in seen:
+                continue
+            if (kind == 'func' and n.startswith(SDK_PREFIXES)) or n == 'OSExceptionTable':
+                seen.append(n)
+    return seen
+
+
+def anchor(ref, tgt, start, known=None):
+    """The new game's counterpart of one of a reference's functions when it is certain: the
+    same signature name (one function), the same code (one function), or an SDK name already
+    found for sure (known: {reference address: new game's address}); else None."""
+    if known and start in known:
+        return known[start]
+    for n in (base_name(f.get('sig')) or f.get('name') for f in [ref.funcs[ref.index[start]]]):
+        if n and len(tgt.by_sig.get(n, ())) == 1 and len(ref.by_sig.get(n, ())) == 1:
+            return tgt.by_sig[n][0]
+    hits = tgt.by_key.get(ref.key(start), ())
+    if len(hits) == 1 and len(ref.by_key.get(ref.key(start), ())) == 1:
+        return hits[0]
+    return None
+
+
+def find_func(name, tgt, refs, known=None):
+    """Votes for one function: {address: [evidence]}; strong evidence starts with '+'.
+    known: {game: {reference address: new game's address}} of names already found for sure,
+    which serve as neighbours too (the second pass)."""
+    votes = {}
+
+    def vote(a, why):
+        votes.setdefault(a, []).append(why)
+
+    sig = tgt.by_sig.get(name, ())
+    for a in sig:
+        # functions with the same code all get the same name from the database (the three
+        # WPADSet*Callback): then the name alone doesn't say which one it is
+        vote(a, '+signature' if len(sig) == 1 else f'signature shared by {len(sig)} functions')
+    for game, ref, addrs in refs:
+        if addrs.get(name, ('', 0))[0] != 'func' or addrs[name][1] not in ref.index:
+            continue
+        ra = addrs[name][1]
+        same = tgt.by_key.get(ref.key(ra), [])
+        if len(same) == 1:
+            vote(same[0], f'+same code as {game}')
+        # position: neighbours both games have, on each side
+        i = ref.index[ra]
+        sides = {}
+        for d in range(1, POSITION_REACH + 1):
+            for sign in (-1, 1):
+                j = i + sign * d
+                if not 0 <= j < len(ref.funcs) or sign in sides:
+                    continue
+                kg = (known or {}).get(game)
+                t = anchor(ref, tgt, ref.funcs[j]['start'], kg)
+                if t is None:
+                    continue
+                k = tgt.index[t] - sign * d
+                if 0 <= k < len(tgt.funcs):
+                    # an SDK name found for sure is a better neighbour than any other
+                    # function (same library, laid out the same): it counts as half as far
+                    sides[sign] = (tgt.funcs[k]['start'], d / 2 if kg and ref.funcs[j]['start'] in kg else d)
+        near = {}
+        for a, d in sides.values():   # each candidate with the distance of its nearest neighbour
+            near[a] = min(d, near.get(a, d))
+        sides = {sign: a for sign, (a, _) in sides.items()}
+        cands = set(sides.values())
+        agree = len(cands) == 1
+        for a in cands:
+            similar = abs(tgt.size(a) - ref.size(ra)) <= ref.size(ra) // 2
+            if not agree:
+                # the neighbours before and after point to different functions (a function
+                # more or less in between). The candidate from a clearly nearer neighbour is
+                # it, if its code is the same or its size similar; with neighbours equally far,
+                # the one with the same code or clearly the closest size. Otherwise a hint.
+                others = [b for b in cands if b != a]
+                diff = lambda b: abs(tgt.size(b) - ref.size(ra))
+                nearest = all(2 * near[a] <= near[b] for b in others)
+                farther = any(2 * near[b] <= near[a] for b in others)
+                if nearest and (a in same or diff(a) <= ref.size(ra) // 2):
+                    vote(a, f'+position next to the nearer neighbour as in {game}')
+                elif not nearest and not farther and a in same and not any(b in same for b in others):
+                    vote(a, f'+position and same code as {game}')
+                elif not nearest and not farther and diff(a) <= ref.size(ra) // 4 and all(diff(a) < diff(b) for b in others):
+                    vote(a, f'+position and size as in {game}')
+                else:
+                    vote(a, f'position next to a neighbour as in {game} (check)')
+            elif a in same:
+                vote(a, f'+position and same code as {game}')
+            elif len(sides) == 2 and similar:
+                # between two neighbours and about the same size (another SDK version)
+                vote(a, f'+position between neighbours as in {game}')
+            else:
+                # one side only, other code: a hint
+                vote(a, f'position next to a neighbour as in {game} (check)')
+    return votes
+
+
+def find_exception_table(tgt, refs):
+    """OSExceptionTable: the r13 offset the known games' code reads it at, in the new game's
+    copy of that code."""
+    votes = {}
+    if tgt.r13 is None:
+        return votes
+    for game, ref, addrs in refs:
+        if 'OSExceptionTable' not in addrs or ref.r13 is None:
+            continue
+        off = addrs['OSExceptionTable'][1] - ref.r13
+        if not -0x8000 <= off < 0x8000:
+            continue
+        for f in ref.funcs:
+            ws = ref.words(f['start'])
+            hits = [i for i, w in enumerate(ws)
+                    if (w >> 26) in ADDR_IMM_OPS and (w >> 16) & 31 == 13
+                    and struct.unpack('>h', struct.pack('>H', w & 0xFFFF))[0] == off]
+            if not hits:
+                continue
+            t = anchor(ref, tgt, f['start'])
+            if t is None:
+                continue
+            tw = tgt.words(t)
+            for i in hits:
+                if i < len(tw) and (tw[i] >> 16) & 31 == 13:
+                    d = struct.unpack('>h', struct.pack('>H', tw[i] & 0xFFFF))[0]
+                    a = (tgt.r13 + d) & 0xFFFFFFFF
+                    votes.setdefault(a, []).append(f'+read by the same code as {game} (r13 {d:+d})')
+    return votes
+
+
+def decide(votes):
+    """(address, evidence, conflict) of the best-supported address, or (None, [], False).
+    A unique signature name counts 5, other strong evidence 3, a hint 1. conflict: another address has strong evidence too and
+    at least half the winner's score."""
+    if not votes:
+        return None, [], False
+    score = {a: sum((5 if e == '+signature' else 3) if e.startswith('+') else 1 for e in ev) for a, ev in votes.items()}
+    best = max(votes, key=lambda a: (score[a], -a))
+    conflict = any(a != best and any(e.startswith('+') for e in v) and 2 * score[a] >= score[best]
+                   for a, v in votes.items())
+    return best, votes[best], conflict
+
+
+def summarize(ev):
+    """Short evidence text for game_addrs.txt: 'signature; same code as A, B; position as in C;
+    hint from D (check)'."""
+    if not ev:
+        return ''
+    game = lambda e: e.rsplit(' as ', 1)[1].replace('in ', '', 1).split(' ')[0]
+    parts = []
+    if '+signature' in ev:
+        parts.append('signature')
+    shared = [e for e in ev if e.startswith('signature shared')]
+    if shared:
+        parts.append(shared[0])
+    same = sorted({game(e) for e in ev if e.startswith('+') and 'same code' in e and 'read by' not in e})
+    pos = sorted({game(e) for e in ev if e.startswith('+') and 'position' in e and 'same code' not in e})
+    hint = sorted({game(e) for e in ev if not e.startswith('+') and ' as in ' in e})
+    exc = [e.lstrip('+') for e in ev if 'read by' in e]
+    if same:
+        parts.append('same code as ' + ', '.join(same))
+    if pos:
+        parts.append('position as in ' + ', '.join(pos))
+    if hint:
+        parts.append('position hint from ' + ', '.join(hint))
+    if exc:
+        games = sorted({e.split(' as ')[1].split(' ')[0] for e in exc})
+        parts.append(f'read by the same code as {", ".join(games)} ({exc[0].rsplit("(", 1)[1]}')
+    return '; '.join(parts)
+
+
+def is_sure(name, addr, votes, required):
+    """Whether a result can go in without a person looking at it: a unique signature or the
+    same code; a position confirmed by two references (or by one, for a name the runtime
+    needs); or hints of two references that all point to it and nowhere else."""
+    if addr is None:
+        return False
+    ev = votes[addr]
+    if any(e == '+signature' or 'same code' in e for e in ev if e.startswith('+')):
+        return True
+    games = lambda es: {e.rsplit(' as in ', 1)[1].split(' ')[0] for e in es if ' as in ' in e}
+    strong_pos = games(e for e in ev if e.startswith('+'))
+    if len(strong_pos) >= 2 or (strong_pos and name in required):
+        return True
+    hints = games(e for e in ev if not e.startswith('+'))
+    elsewhere = any(' as in ' in e for a, v in votes.items() if a != addr for e in v)
+    return len(hints | strong_pos) >= 2 and not elsewhere
+
+
+def find_all(tgt, refs, console):
+    """[(name, kind, address or None, how, active)] for every SDK name the references list.
+
+    Two passes: the second also uses the names the first found for sure as neighbours (Super
+    Paper Mario's WPADInit is five functions before WPADGetStatus, which only the first pass
+    finds). Groups the game doesn't link are left out: PAD without PADRead, WPAD/KPAD on a
+    GameCube or without any WPAD function. active: the line is written as an address (found
+    for sure, or required: the runtime can't do without it, so even a "check" result goes in
+    to be confirmed); else it is written as a comment to look at."""
+    names = sdk_names(refs)
+    known = {}
+    rows = {}
+    for pass_no in (1, 2):
+        for name in names:
+            if name == 'OSExceptionTable':
+                votes = find_exception_table(tgt, refs)
+            else:
+                votes = find_func(name, tgt, refs, known if pass_no == 2 else None)
+            rows[name] = (decide(votes), votes)
+        # names found for sure become neighbours for the second pass
+        for name, ((addr, ev, conflict), _) in rows.items():
+            if addr is None or conflict or not any(e.startswith('+') for e in ev) or name == 'OSExceptionTable':
+                continue
+            for game, _, addrs in refs:
+                if addrs.get(name, ('', None))[0] == 'func':
+                    known.setdefault(game, {})[addrs[name][1]] = addr
+    found = lambda n: n in rows and rows[n][0][0] is not None
+    sure = lambda n: found(n) and is_sure(n, rows[n][0][0], rows[n][1], ())
+    drop = set()
+    if not sure('PADRead'):   # Super Paper Mario has the PAD code but doesn't use it
+        drop.add('PAD')
+    if console != 'wii' or not any(found(n) for n in names if n.startswith('WPAD')):
+        drop |= {'WPAD', 'KPAD'}
+    required = set(REQUIRED)
+    if 'PAD' not in drop:
+        required |= {'PADInit', 'PADRead'}
+    if 'WPAD' not in drop:
+        required |= {'WPADInit', 'WPADRead', 'KPADReadCore'}
+    out = []
+    for name in names:
+        if any(name.startswith(g) for g in drop):
+            continue
+        (addr, ev, conflict), votes = rows[name]
+        kind = 'data' if name == 'OSExceptionTable' else 'func'
+        how = summarize(ev)
+        strong = is_sure(name, addr, votes, required)
+        others = [a for a in votes if a != addr]
+        if conflict:
+            how += '; DISAGREEMENT, also ' + ', '.join(f'{a:08X}' for a in others) + ' (check)'
+        elif others and not strong:
+            how += '; or ' + ', '.join(f'{a:08X}' for a in others)
+        if addr is not None and not strong and '(check)' not in how:
+            how += ' (check)'
+        active = addr is None and name in required or (addr is not None and (strong and not conflict or name in required))
+        out.append((name, kind, addr, how, active))
+    return out
+
+
+def format_rows(rows):
+    """game_addrs.txt lines. Found for sure: the address. Required but not found: ????????
+    (tools/game_addrs.py stops until it is filled in). Found without certainty (optional) or
+    not found (optional): a comment, so nothing unconfirmed is replaced by the runtime."""
+    out = []
+    for name, kind, addr, how, active in rows:
+        if addr is not None and active:
+            out.append(f'{name:24} {kind} {addr:08X}   {how}')
+        elif active:
+            out.append(f'{name:24} {kind} ????????   NOT FOUND: find it by hand (docs/adding-a-game.md)')
+        elif addr is not None and '; or ' in how:
+            # several candidates (a function more or less between the neighbours): list them
+            ev, alts = how.split('; or ', 1)
+            alts = alts.replace(' (check)', '')
+            out.append(f'# {name:22} {kind} {addr:08X}   possible, not confirmed (optional; one of {addr:08X}, {alts}; '
+                       f'uncomment the right one): {ev}')
+        elif addr is not None:
+            out.append(f'# {name:22} {kind} {addr:08X}   possible, not confirmed (optional; uncomment if right): {how}')
+        else:
+            out.append(f'# {name:22} {kind} not found (optional: the runtime works without it)')
+    return out
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ('-h', '--help') or len(args) < 2:
+        print(__doc__)
+        return
+    console = args[args.index('--console') + 1] if '--console' in args else 'wii'
+    exclude = []
+    if '--exclude' in args:
+        exclude = [a for a in args[args.index('--exclude') + 1:] if not a.startswith('--')]
+    refs = load_references(exclude)
+    print(f'references: {", ".join(g for g, _, _ in refs) or "none"}', file=sys.stderr)
+    tgt = Game('new', args[0], args[1])
+    for line in format_rows(find_all(tgt, refs, console)):
+        print(line)
+
+
+if __name__ == '__main__':
+    main()

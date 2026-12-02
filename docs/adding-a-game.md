@@ -79,20 +79,47 @@ own code are skipped (the recompiled code doesn't read its instructions from mem
 those in at build time); other code types turn off only that code. Everything skipped is
 logged once in the program's log. Tests: `recomparch_gecko_test`.
 
-## Adding a game (outline)
+## Adding a game
 
-1. Copy `recipes/wii/blackknight/` to `recipes/<console>/<game>/` and edit `recipe.json`: names, releases, and
-   `symbol_file` (set it to `null` if the disc has no symbol table; analysis then names
-   functions only through the signature match).
-2. Install the disc (`out/recomparch_install <image>` puts it in `game/<game ID>/`) and run
-   `RECOMP_GAME=<game> python tools/build_generated.py` to analyse it.
-3. Find the SDK functions the runtime overrides (the OS/WPAD/KPAD entries of
-   `game_addrs.txt`) in the new `main.dol`, and the game's own addresses (frame-rate
-   constant, probes, player pointers) by hand. Empty `hooks.json` until those are known.
-4. Write `releases.inc` and run `tools/gen_file_manifest.py` on each release.
-5. If the log shows "interpreting non-recompiled code" at addresses outside `main.dol`, the
-   game loads a code module at run time: see "Code modules" below.
-6. Build `-DRECOMP_GAMES=<game>` for its standalone program (or with all games).
+1. Install the disc: `out/recomparch_install <image> game/<game ID>`.
+2. `python tools/new_game.py game/<game ID>` writes the whole recipe,
+   `recipes/<console>/<game>/` (options: `--name`, `--title`, `--app-name`; `--help`):
+   - `recipe.json` from the disc header and banner (the banner's title can be short, e.g.
+     "Paper Mario": give `--title`), with the disc's symbol table if it has one (`files/*.sel`);
+   - `releases.inc` with the console settings of the game ID's region, and the file list
+     (`files_<id>.inc`, `tools/gen_file_manifest.py`);
+   - `sdk_names.txt`: the analysis (`tools/analyze.py`) and Dolphin's signature database
+     (`tools/sigdb.py`; `out/totaldb.dsy`, downloaded from Dolphin's repository the first
+     time; `--dsy <file>` or `BKR_TOTALDB` to use another copy);
+   - `game_addrs.txt`: the SDK functions and the variable the runtime needs, found by
+     `tools/sdk_find.py`, which compares the game with every game that has a recipe and is
+     analysed here: Dolphin's signature names, functions with the same code (branch targets and
+     address immediates masked), and the same position among neighbours both games have
+     (tiny functions like `VIGetRetraceCount`, other SDK versions). `OSExceptionTable` is the
+     small-data variable the same exception code reads. Each line says how it was found.
+     Lines marked `(check)` are a position match without the same code; `????????` is a
+     required one not found (`tools/game_addrs.py` stops until it is filled in); optional ones
+     that are only likely are written as comments to look at. Libraries the game doesn't use
+     (the GameCube pad on a Wii game that never reads it, WPAD on a GameCube game) are left out.
+   - `hooks.json` (empty) and `mod_regions.inc`.
+3. `RECOMP_GAME=<game> python tools/build_generated.py`, then build `-DRECOMP_GAMES=<game>` for
+   its standalone program (or with all games).
+4. If the log shows "interpreting non-recompiled code" at addresses outside `main.dol`, the
+   game loads a code module at run time: see "Code modules" below. One module is picked up
+   by itself (the program saves a memory dump, the next `build_generated.py` makes the
+   entry); many at one place: `python tools/new_game.py --modules <game> <the program's log>`.
+5. By hand, if wanted: game-specific addresses (frame-rate constant, probes for TAS scripts,
+   player pointers) with their `hooks.json` patches, `motion_profile` and `input_actions`.
+
+Checked Dec 1 2026 on the four games with recipes, each found with only the other three as
+references: Thousand-Year Door, Super Paper Mario and Zero Gravity come out the same as their
+hand-written `game_addrs.txt` (the two Wii games with one `(check)` each, WPADInit, which was
+right). Black Knight gets every required name; of its optional ones, WPADDisconnect and
+WPADControlDpd are written as "possible" comments with the right address among the
+candidates, and WPADControlExtension, which no other game has, is missing. Super Paper Mario's
+generated recipe built and booted (its own `motion_profile`, `input_actions` and module entry
+are the parts written by hand or found at run time). Every game added makes the next one
+easier to find: it becomes a reference too.
 
 ## Code modules (code the game links at run time)
 
@@ -149,9 +176,11 @@ the modules' range hashes the candidates at that address and uses the one that m
 ...` line (the program logs every module it sees linked), gives the load address and `.bss`
 of one module; when the game puts all of them there,
 `RECOMP_GAME=<game> python tools/modules.py --rel-entries <game ID> <base> <bss>` prints the
-entries for every `.rel` in `files/rel`. A module that turns out to be loaded elsewhere only
-runs in the interpreter (its hash doesn't match), so a wrong guess costs speed, not
-correctness.
+entries for every `.rel` in `files/rel`, and `python tools/new_game.py --modules <game>
+<log>` reads `<base>` and `<bss>` from the log line (the `.bss` address is the section of the
+`.bss`'s size) and writes the entries into `recipe.json`. A module that turns out to be
+loaded elsewhere only runs in the interpreter (its hash doesn't match), so a wrong guess
+costs speed, not correctness.
 
 ## GameCube games
 
