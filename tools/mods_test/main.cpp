@@ -6,7 +6,9 @@
 //    disc files (onto the installed file or a replacing mod's, damaged ones left out, the
 //    patch cache);
 //  * installing archives (zip and 7z written here, RAR from data/): mod folders, files/ layouts, texture packs,
-//    variants, code mods and Dolphin-only archives (refused), unsafe paths, updates, removal;
+//    variants, code mods, patches for the whole disc image (with a stand-in for the image
+//    reader; --install --image does it for real), Dolphin-only archives (refused), unsafe
+//    paths, updates, removal;
 //  * hostile input: injected or edited install records (gamebanana.json, the old .ini), device names, other formats,
 //    entry counts, plain-http downloads;
 //  * reading GameBanana's API answers;
@@ -15,11 +17,12 @@
 // Exit code 0 when every check passes.
 //
 // recomparch_mods_test --install <archive|gamebanana:<mod id>> --data <game data> --mods <dir>
-//               --textures <dir>
+//               --textures <dir> [--game <game ID>] [--image <the game's disc image>]
 // installs a real archive (or a mod's newest GameBanana file) with the same code as the
 // game's mod browser and prints the result.
 #include "ios/disc.h"
 #include "mods/gamebanana.h"
+#include "mods/image_patch.h"
 #include "mods/mod_install.h"
 #include "mods/mods.h"
 #include "net/http.h"
@@ -413,7 +416,50 @@ static void InstallTests()
     WriteArchive(arc / "iso.zip", false, { { "Hack/Hack v1.0 (USA).xdelta", "x" }, { "Hack/readme.txt", "patch your ISO" } });
     r = ModInstall_Archive(arc / "iso.zip", src(17, "Hack"), t);
     printf("  -> %s\n", r.message.c_str());
-    CHECK(!r.ok && r.message.find("whole disc image") != std::string::npos && !fs::exists(t.modsDir / "Hack"));
+    CHECK(!r.ok && r.message.find("can't be used as a mod") != std::string::npos && !fs::exists(t.modsDir / "Hack"));
+
+    // ... unless the installer can apply them to the disc image (InstallTargets::imagePatch):
+    // a stand-in for image_patch.cpp writes the files a patched image would change
+    InstallTargets ti = t;
+    ti.imagePatch = [](const std::vector<ImagePatchJob>& jobs, std::atomic<bool>*) {
+        std::vector<std::string> why;
+        for (auto& j : jobs)
+        {
+            std::string name = j.patch.filename().string();
+            if (name.find("PAL") != std::string::npos)
+            {
+                why.push_back("the patch is made for another file");
+                continue;
+            }
+            CHECK(fs::exists(j.patch));
+            WriteFile(j.outDir / "files" / "dir" / "b.bin", "PATCHED " + name);
+            WriteFile(j.outDir / "sys" / "main.dol", "DOL2");
+            why.push_back("");
+        }
+        return why;
+    };
+    r = ModInstall_Archive(arc / "iso.zip", src(17, "Hack"), ti);   // no disc image known yet: ask
+    printf("  -> %s\n", r.message.c_str());
+    CHECK(!r.ok && r.needsImage && !fs::exists(t.modsDir / "Hack"));
+    ti.discImage = tmp / "game.iso";   // never read: the stand-in doesn't
+    r = ModInstall_Archive(arc / "iso.zip", src(17, "Hack"), ti);
+    printf("  -> %s\n", r.message.c_str());
+    CHECK(r.ok && r.modFolders.size() == 1 && r.modFolders[0] == "Hack");
+    CHECK(ReadText(t.modsDir / "Hack" / "files" / "dir" / "b.bin") == "PATCHED Hack v1.0 (USA).xdelta");
+    CHECK(ReadText(t.modsDir / "Hack" / "sys" / "main.dol") == "DOL2" && !fs::exists(t.modsDir / "Hack" / "Hack v1.0 (USA).xdelta"));
+    CHECK(std::any_of(r.notes.begin(), r.notes.end(), [](const std::string& n) { return n.find("changes the game's code") != std::string::npos; }));
+    CHECK(std::any_of(r.notes.begin(), r.notes.end(), [](const std::string& n) { return n.find("whole disc image") != std::string::npos; }));
+    // variants for two releases: the one that fits is installed, the other noted
+    WriteArchive(arc / "isos.zip", false, { { "Hack 2 (NTSC).bps", "x" }, { "Hack 2 (PAL).bps", "y" } });
+    r = ModInstall_Archive(arc / "isos.zip", src(18, "Hack Two"), ti);
+    printf("  -> %s\n", r.message.c_str());
+    CHECK(r.ok && r.modFolders.size() == 1 && r.modFolders[0] == "Hack 2 (NTSC)");
+    CHECK(ReadText(t.modsDir / "Hack 2 (NTSC)" / "files" / "dir" / "b.bin") == "PATCHED Hack 2 (NTSC).bps");
+    CHECK(std::any_of(r.notes.begin(), r.notes.end(), [](const std::string& n) { return n.find("(PAL).bps was not used") != std::string::npos; }));
+    WriteArchive(arc / "pal.zip", false, { { "Hack (PAL).xdelta", "x" } });
+    r = ModInstall_Archive(arc / "pal.zip", src(19, "Hack PAL"), ti);
+    printf("  -> %s\n", r.message.c_str());
+    CHECK(!r.ok && r.message.find("can't be used with your copy") != std::string::npos);
     WriteArchive(arc / "gecko.zip", false, { { "GameSettings/RENE8P.ini", "[Gecko]\n$Moon jump\n" } });
     r = ModInstall_Archive(arc / "gecko.zip", src(7, "Codes"), t);
     printf("  -> %s\n", r.message.c_str());
@@ -466,10 +512,10 @@ static void InstallTests()
             if (x.modId == id) return &x;
         return nullptr;
     };
-    CHECK(recs.size() == 13);   // 1 2 3 4 5 6 10 11 12 13 14 15 16 (1 only once)
+    CHECK(recs.size() == 15);   // 1 2 3 4 5 6 10 11 12 13 14 15 16 17 18 (1 only once)
     CHECK(rec(1) && rec(1)->fileId == 11 && rec(1)->fileAdded == 2000 && rec(1)->mods.size() == 1);
     CHECK(rec(4) && rec(4)->textures.size() == 1 && rec(4)->mods.empty());
-    CHECK(rec(6) && !rec(7) && !rec(8) && !rec(9) && !rec(17));
+    CHECK(rec(6) && !rec(7) && !rec(8) && !rec(9) && rec(17) && rec(18) && !rec(19));
 
     // what the game makes of it
     std::vector<ModInfo> list = Mods_Scan({ t.modsDir }, {}, "RENE8P");
@@ -490,7 +536,7 @@ static void InstallTests()
     CHECK(ModInstall_RemoveFolder(t, "Cool Skin", msg) && !fs::exists(t.modsDir / "Cool Skin"));
     CHECK(!ModInstall_RemoveFolder(t, "", msg) && !ModInstall_RemoveFolder(t, "..", msg) && fs::exists(t.modsDir));
     recs = ModInstall_Records(t.modsDir);
-    CHECK(recs.size() == 11 && !rec(1) && !rec(4));
+    CHECK(recs.size() == 13 && !rec(1) && !rec(4));
     CHECK(fs::exists(t.modsDir / "Hand Made" / "a.bin"));   // untouched
     CHECK(!fs::exists(t.modsDir / ".staging"));
 
@@ -799,7 +845,7 @@ static void ParseTests()
 // --install: a real archive or GameBanana download, with the game's code
 static int InstallCommand(int argc, char** argv)
 {
-    std::string what, data, mods, textures;
+    std::string what, data, mods, textures, image, game = "RENE8P";
     for (int i = 1; i + 1 < argc; i++)
     {
         std::string a = argv[i];
@@ -807,13 +853,19 @@ static int InstallCommand(int argc, char** argv)
         else if (a == "--data") data = argv[++i];
         else if (a == "--mods") mods = argv[++i];
         else if (a == "--textures") textures = argv[++i];
+        else if (a == "--image") image = argv[++i];   // the disc image, for whole-image patches
+        else if (a == "--game") game = argv[++i];
     }
     InstallTargets t;
     t.modsDir = mods;
     t.texturesDir = textures;
-    t.gameId = "RENE8P";
+    t.gameId = game;
     t.discFiles = ModInstall_DiscFiles(data);
     t.recycle = false;   // a test folder: replaced files are deleted
+    t.discImage = image;
+    t.imagePatch = [&](const std::vector<ImagePatchJob>& jobs, std::atomic<bool>* cancel) {
+        return ImagePatch_Convert(image, data, jobs, cancel);
+    };
     printf("disc: %zu files\n", t.discFiles.size());
     if (t.discFiles.empty()) return 2;
     InstallSource src;

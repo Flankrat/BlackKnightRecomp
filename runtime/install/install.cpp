@@ -9,7 +9,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <format>
+#include <fstream>
+#include <iterator>
 #include <memory>
+#include <new>
 #include <span>
 #include <vector>
 
@@ -284,6 +288,9 @@ InstallResult Install_Run(const fs::path& image, const fs::path& dest, InstallPr
     ok &= WriteFile(tmp / "disc/header.bin", raw.data(), 0x100);
     ok &= WriteFile(tmp / "disc/region.bin", raw.data() + 0x4E000, 0x20);
     ok &= WriteFile(tmp / "disc/unencrypted.bin", raw.data(), raw.size());
+    // where the image is, for mods made as patches for the whole image (Install_SourceImage)
+    std::u8string imagePath = fs::absolute(image, ec).u8string();
+    ok &= WriteFile(tmp / "disc/source_image.txt", imagePath.data(), imagePath.size());
     if (!ok)
     {
         error = "cannot write to " + tmp.string();
@@ -349,4 +356,180 @@ InstallResult Install_Run(const fs::path& image, const fs::path& dest, InstallPr
     }
 
     return CommitInstall(tmp, dest, error) ? InstallResult::Ok : InstallResult::WriteFailed;
+}
+
+// ---------------------------------------------------------------- patches for the whole image
+
+fs::path Install_SourceImage(const fs::path& installDir)
+{
+    std::ifstream f(installDir / "disc" / "source_image.txt", std::ios::binary);
+    std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+    if (s.empty()) return {};
+    fs::path p(std::u8string(s.begin(), s.end()));
+    std::error_code ec;
+    return fs::is_regular_file(p, ec) ? p : fs::path();   // moved or deleted since: unknown
+}
+
+bool Install_SetSourceImage(const fs::path& installDir, const fs::path& image)
+{
+    std::error_code ec;
+    fs::create_directories(installDir / "disc", ec);
+    std::u8string p = fs::absolute(image, ec).u8string();
+    return WriteFile(installDir / "disc" / "source_image.txt", p.data(), p.size());
+}
+
+bool Install_ReadIso(const fs::path& image, std::vector<uint8_t>& out, std::string& error, std::atomic<bool>* cancel)
+{
+    NodPtr disc = OpenDisc(image, error);
+    if (!disc) return false;
+    uint64_t size = nod_disc_size(disc.get());   // the plain image's size, whatever the format
+    if (!size)
+    {
+        error = "cannot read the disc image's size";
+        return false;
+    }
+    try
+    {
+        out.resize(size);
+    }
+    catch (const std::bad_alloc&)
+    {
+        error = std::format("not enough memory to read the {} MB disc image", size >> 20);
+        return false;
+    }
+    if (nod_seek(disc.get(), 0, 0) != 0)
+    {
+        error = NodError();
+        return false;
+    }
+    for (uint64_t at = 0; at < size;)
+    {
+        size_t n = (size_t)std::min<uint64_t>(size - at, 8 << 20);
+        if (!ReadExact(disc.get(), out.data() + at, n))
+        {
+            error = "cannot read the disc image: " + NodError();
+            return false;
+        }
+        at += n;
+        if (cancel && *cancel)
+        {
+            error = "canceled";
+            return false;
+        }
+    }
+    return true;
+}
+
+namespace
+{
+// an image held in memory, read by nod (nod_disc_open_stream)
+int64_t MemReadAt(void* user, uint64_t offset, void* out, size_t len)
+{
+    auto& d = *(const std::vector<uint8_t>*)user;
+    if (offset >= d.size()) return 0;
+    size_t n = (size_t)std::min<uint64_t>(len, d.size() - offset);
+    memcpy(out, d.data() + offset, n);
+    return (int64_t)n;
+}
+int64_t MemLen(void* user) { return (int64_t)((const std::vector<uint8_t>*)user)->size(); }
+void MemClose(void*) {}   // the caller owns the memory
+
+// the file at p holds exactly data
+bool SameFile(const fs::path& p, const uint8_t* data, uint64_t size)
+{
+    std::error_code ec;
+    if (!fs::is_regular_file(p, ec) || fs::file_size(p, ec) != size) return false;
+    std::ifstream f(p, std::ios::binary);
+    std::vector<char> b(1 << 20);
+    for (uint64_t at = 0; at < size;)
+    {
+        size_t n = (size_t)std::min<uint64_t>(size - at, b.size());
+        f.read(b.data(), (std::streamsize)n);
+        if ((size_t)f.gcount() != n || memcmp(b.data(), data + at, n) != 0) return false;
+        at += n;
+    }
+    return true;
+}
+}   // namespace
+
+bool Install_DiffIso(const std::vector<uint8_t>& iso, const fs::path& installDir, const fs::path& outDir,
+                     std::vector<std::string>& changed, std::string& error, std::atomic<bool>* cancel)
+{
+    NodDiscStream stream{ (void*)&iso, MemReadAt, MemLen, MemClose };
+    NodHandle* h = nullptr;
+    if (nod_disc_open_stream(&stream, nullptr, &h) != NOD_RESULT_OK)
+    {
+        error = "the patched image is not a disc image: " + NodError();
+        return false;
+    }
+    NodPtr disc(h);
+    NodHandle* partRaw = nullptr;
+    if (nod_disc_open_partition_kind(disc.get(), NOD_PARTITION_KIND_DATA, nullptr, &partRaw) != NOD_RESULT_OK)
+    {
+        error = "cannot open the patched image's data partition: " + NodError();
+        return false;
+    }
+    NodPtr part(partRaw);
+    NodPartitionMeta meta{};
+    if (nod_partition_meta(part.get(), &meta) != NOD_RESULT_OK)
+    {
+        error = "cannot read the patched image's headers: " + NodError();
+        return false;
+    }
+    // writes one changed file below outDir
+    // "a/b" as a path with the system's separators (a \\?\ long path takes no '/')
+    auto relPath = [](const std::string& rel) { return fs::path(std::u8string(rel.begin(), rel.end())).make_preferred(); };
+    auto emit = [&](const std::string& rel, const uint8_t* data, size_t size) {
+        fs::path p = outDir / relPath(rel);
+        std::error_code ec;
+        fs::create_directories(p.parent_path(), ec);
+        if (!WriteFile(p, data, size))
+        {
+            error = "cannot write " + p.string();
+            return false;
+        }
+        changed.push_back(rel);
+        return true;
+    };
+    if (meta.raw_dol.data && !SameFile(installDir / "sys" / "main.dol", meta.raw_dol.data, meta.raw_dol.size) &&
+        !emit("sys/main.dol", meta.raw_dol.data, meta.raw_dol.size))
+        return false;
+
+    // the data partition's files, compared with the install's (the same walk as Install_Run)
+    std::vector<FstEntry> fst;
+    nod_partition_iterate_fst(part.get(), CollectFst, &fst);
+    std::vector<std::pair<uint32_t, std::string>> dirs = { { UINT32_MAX, "" } };
+    std::vector<uint8_t> buf;
+    for (auto& e : fst)
+    {
+        while (dirs.size() > 1 && e.index >= dirs.back().first) dirs.pop_back();
+        std::string rel = dirs.back().second.empty() ? e.name : dirs.back().second + "/" + e.name;
+        if (e.dir)
+        {
+            dirs.push_back({ e.size, rel });
+            continue;
+        }
+        if (cancel && *cancel)
+        {
+            error = "canceled";
+            return false;
+        }
+        NodHandle* fileRaw = nullptr;
+        if (nod_partition_open_file(part.get(), e.index, &fileRaw) != NOD_RESULT_OK)
+        {
+            error = "cannot read " + rel + " from the patched image: " + NodError();
+            return false;
+        }
+        NodPtr file(fileRaw);
+        buf.resize(e.size);
+        if (e.size && !ReadExact(file.get(), buf.data(), e.size))
+        {
+            error = "cannot read " + rel + " from the patched image: " + NodError();
+            return false;
+        }
+        fs::path installed = installDir / "files" / relPath(rel);
+        if (!SameFile(installed, buf.data(), buf.size()) && !emit("files/" + rel, buf.data(), buf.size())) return false;
+    }
+    return true;
 }

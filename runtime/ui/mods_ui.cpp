@@ -6,10 +6,14 @@
 #include "../log.h"
 #include "../mods/code_mods.h"
 #include "../mods/gamebanana.h"
+#include "../mods/image_patch.h"
 #include "../mods/mod_install.h"
 #include "../mods/mods.h"
+#include "../mods/rebuild.h"
+#include "../game.h"
 #include "../net/http.h"
 #include "../platform/md5.h"
+#include "../platform/platform.h"
 #include "../platform/ui.h"
 
 #include <imgui.h>
@@ -67,7 +71,16 @@ InstallTargets Targets()
     t.modsDir = ModsDir();
     t.texturesDir = ModInstall_TexturesDir(g_config.texturePackDir);
     t.gameId = s_release;   // the installed release (set by the launcher; empty before an install)
-    if (!s_dataDir.empty()) t.discFiles = ModInstall_DiscFiles(s_dataDir);
+    if (!s_dataDir.empty())
+    {
+        t.discFiles = ModInstall_DiscFiles(s_dataDir);
+        // patches for the whole disc image: applied to the image the game came from
+        t.discImage = ImagePatch_SourceImage(s_dataDir);
+        fs::path data = s_dataDir, image = t.discImage;
+        t.imagePatch = [data, image](const std::vector<ImagePatchJob>& jobs, std::atomic<bool>* cancel) {
+            return ImagePatch_Convert(image, data, jobs, cancel);
+        };
+    }
     return t;
 }
 
@@ -239,10 +252,18 @@ struct Job
 std::shared_ptr<Job> s_job;
 std::string s_lastMessage;
 bool s_lastOk = true;
+// the last install was a patch for the whole disc image and the image is unknown: the user
+// picks it and the same file is installed again
+bool s_needsImage = false;
+GbMod s_lastMod;
+GbFile s_lastFile;
 
 void StartInstall(const GbMod& m, const GbFile& f)
 {
     if (s_job && s_job->running) return;
+    s_lastMod = m;
+    s_lastFile = f;
+    s_needsImage = false;
     auto job = std::make_shared<Job>();
     job->running = true;
     job->what = std::format("Downloading {} ({})", m.name, f.name);
@@ -303,6 +324,7 @@ bool PollJob()
     }
     s_job.reset();
     s_lastOk = res.ok;
+    s_needsImage = res.needsImage;
     s_lastMessage = res.message;
     for (auto& n : res.notes) s_lastMessage += "\n" + n;
     if (!res.ok) return false;
@@ -412,10 +434,9 @@ bool InstalledTab(SettingsHost host)
                            ? "\nThis program was built with it, as it is now."
                            : state == CodeModBuild::Outdated
                                  ? "\nThis program was built with an older version of its code: build the game again "
-                                   "with it (tools/build_generated.py --mod <folder>, see the README)."
-                                 : "\nIts code is not in this program: build the game with it "
-                                   "(tools/build_generated.py --mod <folder>, see the README). Its replacement files "
-                                   "and Gecko codes still load.";
+                                   "with it (Rebuild with code mods, below the list)."
+                                 : "\nIts code is not in this program: build the game with it (Rebuild with code "
+                                   "mods, below the list). Its replacement files and Gecko codes still load.";
                 if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) s_help = tip;
             }
             ImGui::TableNextColumn();
@@ -460,6 +481,45 @@ bool InstalledTab(SettingsHost host)
     {
         std::swap(s_mods[move], s_mods[move + moveBy]);
         changed = true;
+    }
+    // code mods: a program built with the ones that are on (an off one that is built in is
+    // left out by building again)
+    bool needsBuild = false;
+    std::vector<fs::path> codeMods;   // on, in load order
+    for (auto& m : s_mods)
+    {
+        auto c = s_code.find(m.folder);
+        if (c == s_code.end() || !c->second.HasCode()) continue;
+        bool on = m.enabled && m.forRelease;
+        CodeModBuild state = CodeMods_BuildState(m.folder, c->second);
+        if (on) codeMods.push_back(m.dir);
+        if (on ? state != CodeModBuild::BuiltIn : state != CodeModBuild::Missing) needsBuild = true;
+    }
+    if (needsBuild && host == SettingsHost::Launcher)
+    {
+        ImGui::SeparatorText("Code mods");
+        std::string why;
+        bool can = Rebuild_Available(why);
+        ImGui::BeginDisabled(!can || s_job != nullptr);
+        if (ImGui::Button("Rebuild with code mods"))
+        {
+            g_config.mods = Mods_Settings(s_mods);
+            Config_Save();   // the mod order and switches the build follows
+            const GameInfo* game = Game_Current();
+            std::string error;
+            if (game && Rebuild_Start(game->id, codeMods, error)) Platform_ExitProcess(0);
+            s_lastOk = false;
+            s_lastMessage = "The rebuild could not start: " + (game ? error : std::string("no game selected"));
+        }
+        ImGui::EndDisabled();
+        Hover("Build the game again with the code mods that are on, in this load order (Python, CMake and the "
+              "compiler from the build setup in the README). It takes a few minutes in a window of its own; the "
+              "launcher closes and opens again with the new program.");
+        ImGui::SameLine();
+        if (can)
+            ImGui::TextWrapped("The program is not built with the code mods as they are set now (%zu on).", codeMods.size());
+        else
+            ImGui::TextWrapped("Rebuilding needs the setup the program was built with: %s.", why.c_str());
     }
     // texture packs installed from GameBanana
     bool header = false;
@@ -791,8 +851,23 @@ bool ModsUI_Draw(SettingsHost host, const char*& help)
         if (ImGui::Button("Cancel")) s_job->progress.cancel = true;
     }
     else if (!s_lastMessage.empty())
+    {
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::TextColored(s_lastOk ? ImVec4(0.45f, 0.80f, 0.40f, 1) : ImVec4(0.90f, 0.55f, 0.30f, 1), "%s",
                            s_lastMessage.c_str());
+        ImGui::PopTextWrapPos();
+        // a whole-image patch: pick the disc image (checked to be this game), then install again
+        if (s_needsImage && ImGui::Button("Choose disc image..."))
+        {
+            fs::path image;
+            if (Dialog_PickDiscImage(image))
+            {
+                std::string why = ImagePatch_SetSourceImage(s_dataDir, image, s_release);
+                if (why.empty()) StartInstall(s_lastMod, s_lastFile);
+                else s_lastMessage = why;
+            }
+        }
+    }
 
     if (ImGui::BeginTabBar("modsView"))
     {
@@ -854,6 +929,14 @@ void ModsUI_SetRelease(const std::string& gameId, const std::string& dataDir)
     s_release = gameId;
     s_dataDir = dataDir;
     Scan();
+    // what the last Rebuild (tools/rebuild.py) did
+    bool ok = false;
+    std::string status = Rebuild_TakeStatus(ok);
+    if (!status.empty())
+    {
+        s_lastOk = ok;
+        s_lastMessage = status;
+    }
 }
 
 std::vector<std::string> ModsUI_ActiveMods()

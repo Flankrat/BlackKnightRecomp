@@ -20,7 +20,13 @@ picture of it is taken: one named "logo" for the release's region, else the one 
 colours. When that is wrong (a logo kept in one texture with other pieces), the recipe names
 the pictures: "icon": [{"texture": "<name>.tpl", "band": n, "regions": "EP"}, ...], stacked
 top to bottom ("band": the n-th picture of a texture holding several above each other,
-split at fully transparent rows; "regions": the game ID 4th characters it is for).
+split at fully transparent rows; "regions": the game ID 4th characters it is for). A part
+without "texture" is the game's own picture, and any part can take "crop": [x, y, w, h]:
+the GameCube banner is a 3:1 strip, so a recipe can pick a square of it
+("icon": [{"crop": [4, 0, 32, 32]}]) instead of a letterboxed strip.
+Xbox 360: the title picture (PNG 0x8000) in the XDBF resource of default.xex, decrypted
+and, when the executable is compressed, LZX-decompressed (tools/lzx.py). Xbox: the
+$$XTIMAGE section of default.xbe.
 The picture keeps its proportions and is centred in a square with transparent sides, at 256,
 128, 64, 48, 32 and 16 pixels (the sizes Windows uses), smoothed when it is made smaller.
 """
@@ -210,14 +216,16 @@ def xex_resource(path, name=None):
     base = struct.unpack_from('>I', d, sec_off + 0x110)[0]   # security info: load address
     fmt = opt[0x000003FF]
     info_size, enc, comp = struct.unpack_from('>IHH', d, fmt)
+    key = aes.decrypt_block(aes.expand_key(XEX_RETAIL_KEY), d[sec_off + 0x150:sec_off + 0x160]) if enc else None
+    want0, want1 = addr - base, addr - base + size
     if comp == 0:
         blocks = [(len(d) - data_off, 0)]
     elif comp == 1:   # basic: (stored bytes, zero bytes) runs
         blocks = [struct.unpack_from('>II', d, fmt + 8 + 8 * i) for i in range((info_size - 8) // 8)]
+    elif comp == 2:   # normal: LZX
+        return _xex_lzx(d, data_off, fmt, key, struct.unpack_from('>I', d, sec_off + 4)[0], want0, want1)
     else:
-        raise IconError('the executable is LZX-compressed (not read)')
-    key = aes.decrypt_block(aes.expand_key(XEX_RETAIL_KEY), d[sec_off + 0x150:sec_off + 0x160]) if enc else None
-    want0, want1 = addr - base, addr - base + size
+        raise IconError(f'the executable uses compression type {comp} (a delta patch?), not read')
     out, img, stream = bytearray(), 0, 0   # image position, position in the stored (encrypted) data
     for stored, zeros in blocks:
         lo, hi = max(want0, img), min(want1, img + stored)
@@ -237,6 +245,41 @@ def xex_resource(path, name=None):
             out += bytes(hi - lo)
         img += zeros
     return bytes(out)
+
+
+def _xex_lzx(d, data_off, fmt, key, image_size, want0, want1):
+    """Image bytes want0..want1 of a "normally" (LZX) compressed XEX. The stored data (one
+    AES-CBC stream from a zero IV when encrypted) is a chain of blocks: each starts with the
+    next block's size and a SHA-1 of it, then chunks (16-bit big-endian size, bytes) up to
+    a zero size; the chunks together are one LZX stream of the whole image."""
+    import aes
+    import lzx
+    window, size = struct.unpack_from('>II', d, fmt + 8)   # LZX window, first block's size
+    raw = d[data_off:]
+    if key:
+        raw = aes.decrypt_cbc(key, bytes(16), raw[:len(raw) // 16 * 16])
+    stream, p = bytearray(), 0
+    while size:
+        if p + 24 > len(raw):
+            raise IconError('the compressed executable is cut short')
+        nxt = struct.unpack_from('>I', raw, p)[0]
+        q = p + 24                                   # past the next size and the SHA-1
+        while q + 2 <= p + size:
+            n = raw[q] << 8 | raw[q + 1]
+            q += 2
+            if not n:
+                break
+            stream += raw[q:q + n]
+            q += n
+        p += size
+        size = nxt
+    try:
+        image = lzx.decompress(bytes(stream), window.bit_length() - 1, image_size, limit=want1)
+    except lzx.LzxError as e:
+        raise IconError(f'the executable\'s compressed image: {e}')
+    if len(image) < want1:
+        raise IconError('the resource is past the end of the image')
+    return image[want0:want1]
 
 
 def xdbf_image(data, image_id=0x8000):
@@ -436,29 +479,53 @@ def bands(w, h, rows):
     return out
 
 
+def _region(install):
+    """The release's region: the game ID's 4th character ('' when the install has no boot.bin)."""
+    path = os.path.join(install, 'sys', 'boot.bin')
+    if not os.path.exists(path):
+        return ''
+    with open(path, 'rb') as fp:
+        return fp.read(4)[3:4].decode('ascii', 'replace')
+
+
 def recipe_picture(install, parts):
-    """The picture a recipe's "icon" names: [{"texture": "<name>.tpl", "band": n (optional),
-    "regions": "EP" (optional: game ID 4th characters it is for)}], stacked top to bottom,
-    centred. For icons whose automatic pick (game_picture) is wrong."""
-    with open(os.path.join(install, 'files', 'opening.bnr'), 'rb') as fp:
-        bnr = fp.read()
-    with open(os.path.join(install, 'sys', 'boot.bin'), 'rb') as fp:
-        region = fp.read(4)[3:4].decode('ascii', 'replace')
-    icon = u8_files(unwrap(u8_files(bnr[0x600:])['meta/icon.bin']))
-    by_name = {os.path.basename(n).lower(): d for n, d in icon.items()}
+    """The picture a recipe's "icon" names, a list of parts stacked top to bottom, centred:
+      {"texture": "<name>.tpl"}  a picture of a Wii channel icon; "band": n picks the nth of
+                                 several pictures above each other in it
+      {}                         the game's own picture (game_picture: GameCube banner, Xbox
+                                 title picture, ...)
+    and on either: "crop": [x, y, width, height] (a piece of it, e.g. a square of the 96x32
+    GameCube banner), "regions": "EP" (only for releases whose game ID's 4th character is
+    listed). For icons whose automatic pick (game_picture) is wrong or too wide."""
+    region = _region(install)
+    by_name = None
     pieces = []
     for part in parts:
         if part.get('regions') and region not in part['regions']:
             continue
-        data = by_name.get(part['texture'].lower())
-        if data is None:
-            raise IconError(f'the icon has no {part["texture"]}')
-        w, h, rows = tpl_images(data)[0]
+        if 'texture' in part:
+            if by_name is None:   # the Wii channel icon's textures, read once
+                with open(os.path.join(install, 'files', 'opening.bnr'), 'rb') as fp:
+                    bnr = fp.read()
+                icon = u8_files(unwrap(u8_files(bnr[0x600:])['meta/icon.bin']))
+                by_name = {os.path.basename(n).lower(): d for n, d in icon.items()}
+            data = by_name.get(part['texture'].lower())
+            if data is None:
+                raise IconError(f'the icon has no {part["texture"]}')
+            w, h, rows = tpl_images(data)[0]
+        else:
+            w, h, rows = game_picture(install)
         if 'band' in part:
             found = bands(w, h, rows)
             if part['band'] >= len(found):
-                raise IconError(f'{part["texture"]} has {len(found)} pictures, not {part["band"] + 1}')
+                raise IconError(f'{part.get("texture", "the picture")} has {len(found)} pictures, '
+                                f'not {part["band"] + 1}')
             w, h, rows = found[part['band']]
+        if 'crop' in part:
+            x, y, cw, ch = part['crop']
+            if x < 0 or y < 0 or cw <= 0 or ch <= 0 or x + cw > w or y + ch > h:
+                raise IconError(f'crop {part["crop"]} is outside the {w}x{h} picture')
+            w, h, rows = cw, ch, [r[x:x + cw] for r in rows[y:y + ch]]
         pieces.append(crop(w, h, rows))
     if not pieces:
         raise IconError('the recipe names no picture for this release')

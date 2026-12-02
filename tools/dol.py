@@ -22,7 +22,11 @@ class Section:
 class Dol:
     def __init__(self, path):
         # a file name, or the DOL's bytes (a patched copy not written anywhere yet)
-        d = bytes(path) if isinstance(path, (bytes, bytearray)) else open(path, 'rb').read()
+        if isinstance(path, (bytes, bytearray)):
+            d = bytes(path)
+        else:
+            with open(path, 'rb') as fp:   # closed right away (no ResourceWarning)
+                d = fp.read()
         self.raw = d
         offs = struct.unpack_from('>18I', d, 0)
         addrs = struct.unpack_from('>18I', d, 72)

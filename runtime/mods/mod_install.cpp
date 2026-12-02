@@ -593,6 +593,68 @@ InstallResult ModInstall_Archive(const fs::path& archive, const InstallSource& s
     std::set<std::string> disc;
     for (auto& d : t.discFiles) disc.insert(Lower(d));
 
+    // patches for the whole disc image (an .xdelta/.bps/... of the .iso rather than of one of
+    // its files, main.dol or a module): applied to the user's own image, the game files they
+    // change become this mod, written next to the patch (<its folder>/files/...,
+    // sys/main.dol), and the archive is then sorted like any mod made of files
+    auto forWholeImage = [&](const std::string& rel) {
+        std::string target = Patch_TargetName(rel);
+        if (target.empty()) return false;
+        std::vector<std::string> tp = Split(target);
+        for (size_t k = 0; k < tp.size(); k++)
+            if (disc.count(Lower(Join(tp, k, tp.size())))) return false;   // for one of the game's files
+        return Lower(tp.back()) != "main.dol" && !PatchedFileIsSmall(staging / FromUtf8(rel));
+    };
+    std::vector<std::string> imagePatches;
+    for (auto& rel : files)
+        if (forWholeImage(rel)) imagePatches.push_back(rel);
+    if (!imagePatches.empty() && t.imagePatch)
+    {
+        if (t.discImage.empty())
+        {
+            res.needsImage = true;
+            res.message = std::format("{} is a patch for the whole disc image ({}). The PC version applies it to your "
+                                      "own disc image: choose the image you installed the game from, and the mod is "
+                                      "installed again.",
+                                      label, FileName(imagePatches[0]));
+            return res;
+        }
+        std::vector<ImagePatchJob> jobs;
+        for (auto& rel : imagePatches)
+        {
+            std::vector<std::string> parts = Split(rel);
+            size_t folder = parts.size() - 1;   // the patch's folder (above a patches/ folder)
+            if (folder > 0 && Lower(parts[folder - 1]) == "patches") folder--;
+            fs::path out = staging / FromUtf8(Join(parts, 0, folder));
+            // several patches are variants: a mod folder each, named after its patch
+            if (imagePatches.size() > 1)
+                out /= FromUtf8(SafeName(Utf8(FromUtf8(Patch_TargetName(parts.back())).stem())));
+            jobs.push_back({ staging / FromUtf8(rel), out });
+        }
+        std::vector<std::string> why = t.imagePatch(jobs, cancel);
+        size_t applied = 0;
+        std::vector<std::string> notes;
+        for (size_t i = 0; i < jobs.size(); i++)
+        {
+            fs::remove(jobs[i].patch, ec);   // the patch itself is not part of the mod
+            if (i < why.size() && why[i].empty()) applied++;
+            else notes.push_back(std::format("{} was not used: {}.", FileName(imagePatches[i]), i < why.size() ? why[i] : "?"));
+        }
+        if (!applied)
+        {
+            res.message = std::format("{}: {} can't be used with your copy of the game: {}.", label,
+                                      FileName(imagePatches[0]), why.empty() ? "?" : why[0]);
+            LOG_WARN("mods: {} not installed: {}", label, res.message);
+            return res;
+        }
+        res.notes = notes;
+        res.notes.push_back(std::format("Made from a patch for the whole disc image ({}): the game files it changes "
+                                        "were taken from your patched image.",
+                                        FileName(imagePatches[0])));
+        files = ListFiles(staging);
+        LOG_INFO("mods: {}: {} whole-image patch(es) turned into {} files", label, applied, files.size());
+    }
+
     // what the archive holds
     std::map<std::string, int> roots;            // game-file mirror root -> files
     std::map<std::string, std::string> texRoots; // texture pack folder -> game ID folder name ("" if none)
@@ -681,19 +743,30 @@ InstallResult ModInstall_Archive(const fs::path& archive, const InstallSource& s
                 break;
             }
     }
+    // "<mod>/files" (its game files) and "<mod>" (its sys/main.dol, hooks/, patches/) are one mod
+    {
+        std::map<std::string, int> merged;
+        for (auto& [root, n] : roots)
+        {
+            std::vector<std::string> p = Split(root);
+            if (!p.empty() && Lower(p.back()) == "files") p.pop_back();
+            merged[Join(p, 0, p.size())] += n;
+        }
+        roots.swap(merged);
+    }
     if (!code.empty())
     {
-        res.message = std::format("{} is a patch for the whole disc image or a program file ({}), which the PC version "
-                                  "can't use as a mod: it needs patches for the game's files (or its main.dol). It "
-                                  "was not installed.",
+        res.message = std::format("{} is a program file or a disc image patch the PC version can't read ({}), so it "
+                                  "can't be used as a mod: it needs the game's files, patches for them, or a patch for "
+                                  "the whole image (.xdelta, .bps, .ups, .ips). It was not installed.",
                                   label, FileName(code[0]));
         LOG_WARN("mods: {} not installed: {}", label, code[0]);
         return res;
     }
     if (!buildParts.empty())
-        res.notes.push_back(std::format("This mod changes the game's code ({}): it takes effect once the game is built "
-                                        "with it (tools/build_generated.py --mod <its folder>, see the README); the Mods "
-                                        "tab shows when it is built in.",
+        res.notes.push_back(std::format("This mod changes the game's code ({}): it takes effect once the game is "
+                                        "rebuilt with it (Rebuild in the Mods tab, or tools/build_generated.py --mod "
+                                        "<its folder>); the Mods tab shows when it is built in.",
                                         FileName(buildParts[0])));
     if (!riivolution.empty())
     {

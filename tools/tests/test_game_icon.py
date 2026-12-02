@@ -119,6 +119,16 @@ class IconTest(unittest.TestCase):
         with self.assertRaises(gi.IconError):
             gi.recipe_picture(path, [{'texture': 'atlas.tpl', 'band': 5}])
 
+    def test_recipe_crop_of_the_banner(self):
+        # a GameCube banner: opaque black on the left, red from x = 40
+        bnr = b'BNR1' + bytes(0x1C) + rgb5a3_texture(96, 32, lambda x, y: RED if x >= 40 else 0x8000)
+        path = self.install(bnr)
+        w, h, rows = gi.recipe_picture(path, [{'crop': [36, 0, 8, 32]}])
+        self.assertEqual((w, h), (8, 32))
+        self.assertEqual((rows[0][3], rows[0][4]), ((0, 0, 0, 255), (255, 0, 0, 255)))
+        with self.assertRaises(gi.IconError):
+            gi.recipe_picture(path, [{'crop': [90, 0, 32, 32]}])   # past the right edge
+
     def test_icon_file(self):
         bnr = b'BNR1' + bytes(0x1C) + rgb5a3_texture(96, 32, lambda x, y: RED)
         out = os.path.join(self.dir, 'out')
@@ -178,6 +188,42 @@ class XboxPictureTest(unittest.TestCase):
             shutil.rmtree(os.path.dirname(path))   # this test's own temporary folder
         self.assertEqual((w, h), (4, 4))
         self.assertEqual(rows[3][3], (255, 0, 0, 255))
+
+    def test_lzx_compressed_xex(self):
+        from test_lzx import stored   # an LZX stream of uncompressed blocks
+        base, res_at, pic = 0x82000000, 0x9000, b'XDBF-RESOURCE'
+        image = bytearray(0xA000)
+        image[res_at:res_at + len(pic)] = pic
+        stream = stored([bytes(image)])
+
+        def block(chunks, next_size):
+            """A block of the stored data: the next block's size, a SHA-1, sized chunks, 0."""
+            return (struct.pack('>I', next_size) + bytes(20)
+                    + b''.join(struct.pack('>H', len(c)) + c for c in chunks) + b'\0\0')
+        half = len(stream) // 2
+        b2 = block([stream[half:]], 0)
+        b1 = block([stream[:1000], stream[1000:half]], len(b2))
+        res_ptr, fmt_ptr, sec_off, data_off = 0x80, 0xC0, 0x100, 0x400
+        d = bytearray(data_off)
+        struct.pack_into('>4sIIIII', d, 0, b'XEX2', 0, data_off, 0, sec_off, 2)
+        struct.pack_into('>IIII', d, 0x18, 0x2FF, res_ptr, 0x3FF, fmt_ptr)   # optional headers
+        struct.pack_into('>I8sII', d, res_ptr, 20, b'TEST', base + res_at, len(pic))
+        # file format: not encrypted, LZX ("normal"), 64 KB window, first block's size
+        struct.pack_into('>IHHII', d, fmt_ptr, 36, 0, 2, 0x10000, len(b1))
+        struct.pack_into('>I', d, sec_off + 4, len(image))      # image size
+        struct.pack_into('>I', d, sec_off + 0x110, base)        # load address
+        path = os.path.join(tempfile.mkdtemp(), 'default.xex')
+        with open(path, 'wb') as fp:
+            fp.write(d + b1 + b2)
+        try:
+            self.assertEqual(gi.xex_resource(path, 'TEST'), pic)
+        finally:
+            shutil.rmtree(os.path.dirname(path))   # this test's own temporary folder
+
+    def test_aes_pure_matches(self):
+        import aes
+        key, iv, data = bytes(range(16)), bytes(range(16, 32)), bytes(range(64))
+        self.assertEqual(aes.decrypt_cbc_pure(key, iv, data), aes.decrypt_cbc(key, iv, data))
 
 
 if __name__ == '__main__':

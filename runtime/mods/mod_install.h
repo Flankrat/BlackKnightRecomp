@@ -2,16 +2,24 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
+#include "image_patch.h"
+
 // Installs a downloaded mod archive (zip, 7z, RAR 4/5): unpacks it, finds what it holds and
 // puts each part where the game loads it:
-//  * game files (mirroring the disc's files/): the mod's folder goes to mods/ (mods.h),
+//  * game files (mirroring the disc's files/) and patches for them: the mod's folder goes to
+//    mods/ (mods.h),
+//  * code parts (main.dol, main.dol patches, hooks/*.cpp): with the mod, built in by
+//    tools/build_generated.py --mod (or the launcher's Rebuild),
+//  * a patch for the whole disc image: applied to the user's image and turned into the
+//    game files it changes (image_patch.h),
 //  * Dolphin-format textures (tex1_*.png/.dds): textures/<game ID>/<mod>/ (gx/hires.cpp).
-// Code patches (main.dol, .dol/.elf, xdelta/BPS/IPS) cannot work with the recompiled game:
-// such archives are refused. Dolphin settings and Gecko/Action Replay codes are skipped with
-// a note. What was installed is recorded in mods/gamebanana.json for updates and removal.
+// .dol/.elf programs and .ppf patches are refused. Dolphin settings and Gecko/Action Replay
+// codes are skipped with a note. What was installed is recorded in mods/gamebanana.json for
+// updates and removal.
 
 struct InstallSource
 {
@@ -28,11 +36,17 @@ struct InstallTargets
     std::string gameId;                 // installed release, the texture folder when a pack has none
     std::vector<std::string> discFiles; // paths of the disc's files relative to files/
     bool recycle = true;                // replaced and removed files go to the Recycle Bin (tests: deleted)
+    // patches for the whole disc image: the image the game was installed from (empty when
+    // unknown: the user is asked for it) and what turns them into files (image_patch.h's
+    // ImagePatch_Convert for that image and install; unset: such patches are refused)
+    std::filesystem::path discImage;
+    std::function<std::vector<std::string>(const std::vector<ImagePatchJob>&, std::atomic<bool>*)> imagePatch;
 };
 
 struct InstallResult
 {
     bool ok = false;
+    bool needsImage = false;            // a whole-image patch and no known disc image: ask, then retry
     std::string message;                // what happened, for the user
     std::vector<std::string> modFolders;   // folders in mods/ (more than one: the archive had variants)
     std::vector<std::string> textureFolders;   // folders in textures/ (relative)

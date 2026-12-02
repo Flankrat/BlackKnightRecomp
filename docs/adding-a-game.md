@@ -195,12 +195,34 @@ over the mod's code parts) in the generated code. The Mods tab compares that wit
 folder: **built in**, **changed, rebuild** (its code parts changed since the build) or
 **needs a rebuild** (not in the build). The asset files of a code mod load like any mod.
 
-The GameBanana installer (`runtime/mods/mod_install.cpp`) installs code mods with a note
-that they need a build; it refuses only patches for a whole disc image (named after no game
-file and not main.dol; for BPS/UPS: made for something larger than 64 MiB). Tests:
-`python -m unittest discover -s tools/tests` (`test_patches.py`, `test_code_mods.py`),
-`recomparch_patch_test` (the C++ patch code) and `recomparch_mods_test` (patches in the disc
-overlay, the installer).
+**Rebuilding from the launcher.** The Mods tab's **Rebuild with code mods** (shown when the
+code mods that are on differ from the ones built in) starts `tools/rebuild.py`
+(`runtime/mods/rebuild.cpp`): the program knows the source, build and output folders it was
+made from (`AppInfo::kSourceDir`/`kBuildDir`/`kOutDir` in the generated `app_info.h`), passes
+them with the recipe folder, its process ID and the mod folders in load order, and exits.
+The script waits for it, runs `build_generated.py --mod ...` with `RECOMP_GAME`, runs
+`cmake --build` (on Windows inside Visual Studio's x64 environment, found with vswhere, when
+a Ninja build's compiler isn't on the PATH), copies `<out>/<program>` over the running copy
+(a `dist/` folder's) and starts it; `rebuild_status.txt` tells the Mods tab the outcome once.
+The button is greyed out, with the reason, when the source or build folder is gone or Python
+isn't installed.
+
+**Patches for a whole disc image.** The GameBanana installer (`runtime/mods/mod_install.cpp`)
+installs code mods with a note that they need a build. A patch named after no game file and
+not main.dol (for BPS/UPS: made for something larger than 64 MiB) is for the whole image:
+`runtime/mods/image_patch.cpp` reads the user's image through nod as the plain ISO
+(`Install_ReadIso`; the install records the image's path in `disc/source_image.txt`, and the
+Mods tab asks for it when it is unknown), applies the patch in memory, opens the result with
+`nod_disc_open_stream` and writes each file that differs from the install
+(`Install_DiffIso`): `files/...`, and `sys/main.dol` when the program changed. Those files
+are then sorted like any archive's. A patch that doesn't fit the image is tried on main.dol
+(IPS, which has no checksums and reaches only 16 MB, the other way round). Several such
+patches in one archive are variants: one mod folder each, and the ones that don't fit this
+release are noted. Tests: `python -m unittest discover -s tools/tests` (`test_patches.py`,
+`test_code_mods.py`, `test_rebuild.py`), `recomparch_patch_test` (the C++ patch code) and
+`recomparch_mods_test` (patches in the disc overlay, the installer with a stand-in for the
+image reader; `--install <archive> --image <disc image> --data <install> --game <ID>` does
+it with a real image).
 
 ## The program's icon
 
@@ -210,7 +232,10 @@ the exe (Windows: resource 1, which the launcher and game windows load) or next 
 `<program>.png` (Linux: the windows load it). The Xbox cores do the same at configure time
 (`cmake/game_icon.cmake`). Where the picture comes from:
 
-- GameCube: `opening.bnr`'s 96x32 banner.
+- GameCube: `opening.bnr`'s 96x32 banner. It is a 3:1 strip, so it ends up letterboxed in the
+  square icon; a recipe can take a square of it instead: `"icon": [{"crop": [x, y, w, h]}]`
+  (a part without `texture` is the game's own picture; `crop` works on any part).
+  Thousand-Year Door takes Mario's face: `[{"crop": [4, 0, 32, 32]}]`.
 - Wii: the Wii Menu icon's pictures (`opening.bnr` → `meta/icon.bin` → `arc/timg/*.tpl`): the
   one named `logo` for the release's region, else the most colourful. When that is wrong
   (Black Knight keeps its logo in one texture with the Japanese subtitle), the recipe names
@@ -219,7 +244,10 @@ the exe (Windows: resource 1, which the launcher and game windows load) or next 
   `regions`: the game ID 4th characters it is for). `python tools/game_icon.py game/<ID>
   --list` lists the pictures.
 - Xbox 360: the title picture in `default.xex` (the title's XDBF resource, decrypted with the
-  public retail key by `tools/aes.py`; LZX-compressed executables aren't read).
+  public retail key by `tools/aes.py`, which uses the `cryptography` package when it is
+  installed; a "normally" compressed executable's image is LZX-decompressed by
+  `tools/lzx.py` up to the resource, `python tools/lzx.py --cab <file>` checks the decoder
+  against a CAB made with Windows' `makecab /D CompressionType=LZX`).
 - Xbox: `default.xbe`'s `$$XTIMAGE` (an XPR0 texture, DXT1/3/5 or ARGB).
 
 ## Adding a game

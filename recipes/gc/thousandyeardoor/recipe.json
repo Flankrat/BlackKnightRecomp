@@ -6,6 +6,8 @@
     "app_name": "ThousandYearDoorRecomp",
     "app_title": "Paper Mario: The Thousand-Year Door - Recompiled",
     "release_names": "USA",
+    "_icon": "the exe's icon (tools/game_icon.py): Mario's face, a square of the 96x32 disc banner, rather than the whole strip letterboxed",
+    "icon": [ { "crop": [4, 0, 32, 32] } ],
     "gamebanana_id": 0,
     "motion_profile": "",
     "symbol_file": null,

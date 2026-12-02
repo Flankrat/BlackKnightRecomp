@@ -196,8 +196,13 @@ Attach that folder to a bug report: it holds nothing from the game itself.
 * **GameBanana**: the Mods tab's "Get mods" lists the game's mods with screenshots, installs
   them (zip, 7z or RAR), shows updates and removes them. Mods that change the game's code
   are installed too, with a note that they take effect once the game is built with them
-  (see code mods below). A patch for a whole disc image (an `.xdelta` made for the ISO) isn't
-  a mod the PC version can use and is refused.
+  (see code mods below). A mod shared as a patch for the whole disc image (an `.xdelta`,
+  `.bps`, `.ups` or `.ips` made for the ISO) is applied to your own disc image (the one the
+  game was installed from; the Mods tab asks for it once if it doesn't know it), and the game
+  files it changes become the mod: an ordinary mod folder, plus a code mod when it changes
+  `main.dol`. This works with any image format the installer reads (RVZ, WBFS, ...): the
+  image is read as the plain ISO the patch was made for. It needs memory for about two copies
+  of the image while it works (3 GB for a GameCube game, 10 GB for a single-layer Wii disc).
 * **By hand**: put each mod's folder in `mods/` next to the exe (or `game/mods/`). Its files
   mirror the disc's `files/` folder; an optional `mod.ini` gives its name, author, version
   and description, and `releases = <game IDs>` if it only fits some releases. Storybook Mod
@@ -224,9 +229,14 @@ Attach that folder to a bug report: it holds nothing from the game itself.
   if-block runs once the program reaches it with the if true, so keep that file next to the
   program too). The log names every skipped code and why.
 * **Code mods**: mods that change the game's code are built into the program. Put the mod's
-  folder in `mods/` and rebuild with `tools/build_generated.py --mod <folder>` (repeat
-  `--mod` for several, in load order). A code mod can have a replacement `sys/main.dol` (or
-  `main.dol`), patches for it (`main.dol.bps|ups|ips|xdelta`, or an unnamed `.bps`/`.ups`
+  folder in `mods/` and press **Rebuild with code mods** in the launcher's Mods tab, or run
+  `tools/build_generated.py --mod <folder>` yourself (repeat `--mod` for several, in load
+  order) and build again. The button runs `tools/rebuild.py` in a window of its own (Linux: in
+  the background, logged to `rebuild.log`) from the source and build folders the program was
+  made from, so it needs the build setup below on this PC: it waits for the launcher to
+  close, generates the code with the code mods that are on, builds, copies the new program
+  over the old one and starts it again; the Mods tab then says how it went. A code mod can
+  have a replacement `sys/main.dol` (or `main.dol`), patches for it (`main.dol.bps|ups|ips|xdelta`, or an unnamed `.bps`/`.ups`
   matched by its checksum, at the top or in `patches/`), replacements or patches for the
   code modules the game loads (`.rel`/`.rso` files, e.g. `rel/aaa.rel.xdelta`: the build
   recompiles the modded module next to the original, and the program uses whichever is

@@ -14,4 +14,9 @@ constexpr bool kHasGameCube = @APP_HAS_gc@;
 constexpr bool kHasWii = @APP_HAS_wii@;
 constexpr bool kHasXbox360 = @APP_HAS_x360@;
 constexpr bool kHasXbox = @APP_HAS_xbox@;
+// where this program was built from, for the Mods tab's Rebuild (runtime/mods/rebuild.h):
+// the source folder, the build folder and the folder the build writes the program to
+constexpr const char* kSourceDir = "@CMAKE_SOURCE_DIR@";
+constexpr const char* kBuildDir = "@CMAKE_BINARY_DIR@";
+constexpr const char* kOutDir = "@RECOMP_OUT_DIR@";
 }   // namespace AppInfo

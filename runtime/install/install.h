@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 // Installs the game data from the user's disc image (ISO, RVZ, WIA, WBFS, CISO, GCZ, ...)
 // using nod. The output is the layout DolphinTool's "extract -g" produces, which the
@@ -12,6 +13,7 @@
 //   <dest>/{ticket,tmd,cert,h3}.bin
 //   <dest>/disc/{header,region}.bin
 //   <dest>/disc/unencrypted.bin           (first 0x50000 bytes of the disc, for raw reads)
+//   <dest>/disc/source_image.txt          (the image's path, for whole-image patch mods)
 // so the disc image is not needed afterwards.
 // Xbox and Xbox 360 games (cores/xbox, cores/x360) are installed by xbox_disc.cpp instead:
 // the disc's files as they are (default.xex or default.xbe at the top), plus
@@ -44,3 +46,22 @@ InstallResult Install_Run(const std::filesystem::path& image, const std::filesys
 
 // File dialog filter description of the supported image types
 extern const wchar_t* const kInstallImageFilter;
+
+// The image a GameCube/Wii game was installed from (Install_Run writes its path to
+// <install>/disc/source_image.txt; the Mods tab can set it), or empty when unknown or gone.
+// Mods made as patches for the whole disc image are applied to it (runtime/mods/image_patch.h).
+std::filesystem::path Install_SourceImage(const std::filesystem::path& installDir);
+bool Install_SetSourceImage(const std::filesystem::path& installDir, const std::filesystem::path& image);
+
+// A GameCube/Wii image (any format nod reads: ISO, RVZ, WBFS, ...) as the plain ISO a patch
+// for the whole image is made for (Wii partitions encrypted, as on the disc).
+bool Install_ReadIso(const std::filesystem::path& image, std::vector<uint8_t>& out, std::string& error,
+                     std::atomic<bool>* cancel = nullptr);
+
+// The files of an ISO held in memory that differ from an install: each changed or added file
+// of its data partition is written to outDir/files/<path>, a changed main.dol to
+// outDir/sys/main.dol; changed lists them (relative to outDir). Files the image no longer
+// has are not listed (a mod can't remove files).
+bool Install_DiffIso(const std::vector<uint8_t>& iso, const std::filesystem::path& installDir,
+                     const std::filesystem::path& outDir, std::vector<std::string>& changed, std::string& error,
+                     std::atomic<bool>* cancel = nullptr);

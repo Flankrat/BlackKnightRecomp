@@ -1,6 +1,6 @@
 """AES-128 decryption (FIPS-197), for the Xbox 360 executable's encrypted data
-(tools/game_icon.py reads the title's picture from it). Pure Python: slow, but only a few
-hundred kilobytes are ever decrypted.
+(tools/game_icon.py reads the title's picture from it). Pure Python (slow) unless the
+cryptography package is installed, which decrypt_cbc then uses.
 
   python tools/aes.py --help
   python tools/aes.py --selftest      checks the FIPS-197 example (C.1)
@@ -76,7 +76,20 @@ def decrypt_block(rk, block):
 
 def decrypt_cbc(key, iv, data):
     """AES-128-CBC: each block decrypted, then XORed with the ciphertext block before it (the
-    IV for the first), so any stretch can be decrypted given the block in front of it."""
+    IV for the first), so any stretch can be decrypted given the block in front of it.
+    Uses the cryptography package when it is installed (a compressed executable is decrypted
+    whole: megabytes, about 1.4 s each in pure Python)."""
+    data = data[:len(data) - len(data) % 16]
+    try:
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        dec = Cipher(algorithms.AES(bytes(key)), modes.CBC(bytes(iv))).decryptor()
+        return dec.update(bytes(data)) + dec.finalize()
+    except ImportError:
+        return decrypt_cbc_pure(key, iv, data)
+
+
+def decrypt_cbc_pure(key, iv, data):
+    """decrypt_cbc without the cryptography package."""
     rk = expand_key(key)
     out, prev = bytearray(), iv
     for i in range(0, len(data) - len(data) % 16, 16):

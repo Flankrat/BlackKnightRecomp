@@ -30,6 +30,13 @@ void Platform_LogHost();
 // AppImage stays mounted); Windows: a new process, then this one exits.
 bool Platform_ExecProgram(const std::filesystem::path& exe, const std::vector<std::string>& args,
                           const std::filesystem::path& workDir, std::string& error);
+// Starts another program next to this one, which keeps running: Windows: in a console
+// window of its own; Linux: in the background (its own session), its output appended to
+// log. exe without a folder is looked up on the PATH. Returns false if it can't be started.
+bool Platform_StartProgram(const std::filesystem::path& exe, const std::vector<std::string>& args,
+                           const std::filesystem::path& workDir, const std::filesystem::path& log, std::string& error);
+// The full path of a program on the PATH (Windows: with .exe), or empty.
+std::filesystem::path Platform_FindProgram(const std::string& name);
 
 // ---------------------------------------------------------------- paths and files
 // The directory of the executable (read-only files shipped with it).

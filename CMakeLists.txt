@@ -351,16 +351,19 @@ if(WIN32 OR LINUX)
     add_executable(recomparch_mods_test tools/mods_test/main.cpp runtime/ios/disc.cpp runtime/mods/mods.cpp
                                  runtime/install/releases.cpp ${GAME_REGISTRY}
                                  runtime/mods/mod_install.cpp runtime/mods/gamebanana.cpp runtime/net/http.cpp
-                                 runtime/mods/patch_apply.cpp
-                                 ${BKR_PLATFORM_DIR}/http.cpp ${BKR_PLATFORM_DIR}/image_decode.cpp)
-    target_link_libraries(recomparch_mods_test PRIVATE bkr_archive bkr_json bkr_xdelta)
+                                 runtime/mods/patch_apply.cpp runtime/mods/image_patch.cpp
+                                 runtime/install/install.cpp runtime/install/xbox_disc.cpp
+                                 ${BKR_PLATFORM_DIR}/http.cpp ${BKR_PLATFORM_DIR}/image_decode.cpp
+                                 ${BKR_PLATFORM_DIR}/sha1.cpp)
+    # nod: --install --image applies a whole-image patch for real
+    target_link_libraries(recomparch_mods_test PRIVATE bkr_archive bkr_json bkr_xdelta nod::nod_static)
     target_include_directories(recomparch_mods_test PRIVATE runtime)
     target_compile_definitions(recomparch_mods_test PRIVATE BKR_MODS_TEST_DATA="${CMAKE_SOURCE_DIR}/tools/mods_test/data")
     if(WIN32)
         target_link_libraries(recomparch_mods_test PRIVATE winhttp bcrypt shell32 windowscodecs ole32)
         target_compile_definitions(recomparch_mods_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
     else()
-        target_link_libraries(recomparch_mods_test PRIVATE dl)
+        target_link_libraries(recomparch_mods_test PRIVATE dl pthread m)   # as bkr_installer: nod needs them
         target_link_options(recomparch_mods_test PRIVATE -static-libstdc++ -static-libgcc)   # as the game: runs on older systems
         target_compile_options(recomparch_mods_test PRIVATE -include ${CMAKE_SOURCE_DIR}/runtime/platform/compat.h)
     endif()
