@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>   // uint32_t (MSVC brings it in through other headers, libstdc++ doesn't)
 #include <set>
 #include <sstream>
 
