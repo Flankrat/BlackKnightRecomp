@@ -16,7 +16,14 @@ enum class DiscoveredKind
 
 // CPU thread: the interpreter is about to run addr (called from lr) for the first time this
 // session (the caller remembers which it has seen: this takes a lock and may write the file).
+// The middle of a module that runs recompiled is noted as an "entry" of that module (name
+// and stand-in address), which the next build makes a function start (tools/patch_sites.py).
 void Discovered_Note(uint32_t addr, uint32_t lr, DiscoveredKind kind);
+// CPU thread: the game patched an instruction of recompiled code while playing (a plugin
+// loader's hook; cpu.cpp ppc_icbi): addr is main.dol's address, or with module the
+// module's stand-in address (tools/rel_modules.py). Noted as "patch" so the next build
+// checks that instruction at run time (tools/patch_sites.py); the player is told once.
+void Discovered_NotePatch(uint32_t addr, uint32_t word, const char* module);
 // UI thread: the notice to show now (once per new event); false if none.
 bool Discovered_TakeNotice(std::string& text);
 // Distinct addresses that ran in the interpreter this session.

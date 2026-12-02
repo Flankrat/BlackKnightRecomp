@@ -7,6 +7,8 @@
 #include "../../kernel/memory.h"
 #include "../../log.h"
 #include "../../cpu/cpu.h"
+#include "../platform.h"
+#include <filesystem>
 
 #include <algorithm>
 #include <atomic>
@@ -141,6 +143,17 @@ static LONG CrashReport(EXCEPTION_POINTERS* ep)
     }
     if (g_curThread)
         Crash_DumpContext(g_curThread->ctx);
+    // BKR_CRASH_DUMPMEM=1: the game's memory too (crash_dump/ next to the exe; game data, for
+    // debugging on one's own copy: what the crashing code was reading)
+    if (getenv("BKR_CRASH_DUMPMEM") && g_base)
+    {
+        std::filesystem::path dir = Platform_UserDir() / "crash_dump";
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        if (FILE* f = _wfopen((dir / "mem1.bin").c_str(), L"wb")) { fwrite(g_base + 0x80000000, 1, MEM1_SIZE, f); fclose(f); }
+        if (FILE* f = _wfopen((dir / "mem2.bin").c_str(), L"wb")) { fwrite(g_base + 0x90000000, 1, MEM2_SIZE, f); fclose(f); }
+        LOG_ERROR("  saved the game's memory to {}", dir.string());
+    }
     fflush(stdout);
     // the crash report with a minidump (crash_report.h)
     std::filesystem::path report = CrashReport_Write(

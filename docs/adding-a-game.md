@@ -161,6 +161,32 @@ card, `sd.raw` (FAT32, rebuilt when `sd/` changes), which the program serves thr
 `/dev/sdio/slot0` (`runtime/ios/dev_sdio.cpp`) to the game's own SD code, so the mod's file
 loading works as on a console. Its `.rel` modules in `sd/` are recompiled like the disc's.
 
+### Code patched while playing (plugin loaders: Syringe)
+
+Project+ loads plugins with Syringe, which hooks the game as it runs: it writes a branch to a
+hook's trampoline over an instruction of `main.dol` or of a module, then invalidates the
+instruction cache (`icbi`). Recompiled code can't see such a write, so the recipe lists those
+instructions as **patch sites** (`"patch_sites"`: `main.dol` addresses, or
+`<module>:<stand-in address>`). At each one the recompiled code compares the word in memory
+with the one it was built from; when they differ, the interpreter runs the patched
+instruction and the hook until the code comes back to the next instruction
+(`runtime/cpu/cpu.cpp ppc_patch_site`). A module's sites are left out of its hash, so the
+hooked module still runs recompiled.
+
+The program finds new ones itself: on `icbi` it compares `main.dol`'s code with what the
+build had (a new branch there) and looks in a module for branches out of it that the linker
+didn't put there (not its hash: Project+'s code lists keep data in module code too). Each is noted as a `patch` line in `recomp_discovered.txt`, with the
+rebuild notice; the next build checks it (`tools/patch_sites.py` reads both). A site costs
+one compare, and nothing changes while the game leaves it alone.
+
+Hooks also do things ordinary code doesn't, which the recompiled code follows:
+- a hook may replace the rest of a function and return for it: the patch ends when the
+  code returns with that function's stack frame gone (`Interp_RunTo`'s `sp`);
+- a plugin may jump into the middle of a module's function to run the rest of it (often
+  with `bctrl`, whose "return" is really that function returning to its own caller): such
+  places are recipe `"module_entries"` (or noted by the program as `entry` lines) and become
+  function starts, and after a `bctrl` whose callee left lr elsewhere, the caller returns too.
+
 ### Game options (Gecko codes switched while playing)
 
 A recipe can make Gecko codes into options the player switches on and off while the game

@@ -6,6 +6,7 @@
 #include "../log.h"
 #include "../region.h"
 #include "../cpu/ppc_context.h"
+#include "../cpu/cpu.h"
 
 #include <cstring>
 #include <vector>
@@ -156,7 +157,11 @@ static uint32_t LoadDolAndFst(const std::string& dataDir, uint32_t fstTop)
         uint32_t addr = BE32(&dol[0x48 + i * 4]);
         uint32_t size = BE32(&dol[0x90 + i * 4]);
         if (size)
+        {
             memcpy(GuestPtr(addr), dol.data() + off, size);
+            // its code as the program was built from it (patches made while playing: cpu.cpp)
+            if (i < 7) Cpu_SetOriginalCode(addr, dol.data() + off, size);
+        }
     }
     uint32_t bss = BE32(&dol[0xD8]);
     uint32_t bssSize = BE32(&dol[0xDC]);

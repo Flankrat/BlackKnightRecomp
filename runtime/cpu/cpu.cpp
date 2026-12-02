@@ -16,8 +16,11 @@
 #include <bit>
 #include <cstdio>
 #include <filesystem>
+#include <format>
 #include <limits>
+#include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 static constexpr uint32_t CODE_BEGIN = 0x80003000;   // GameCube DOLs start at 0x80003100, Wii ones at 0x80004000
@@ -116,6 +119,7 @@ struct RelActive
     uint32_t header, id, secInfo;   // the module's header in memory (checked on each use)
     uint32_t lo, hi;                // its code there
     RelModule* mod;                 // nullptr: not recompiled (or different code)
+    bool recheck = false;           // the game invalidated its code (icbi): compare it again
 };
 static std::vector<RelModule> s_rel;
 static std::unordered_multimap<uint32_t, RelModule*> s_relById;
@@ -139,6 +143,33 @@ static bool RelModuleMatches(const RelModule& m, uint32_t lo)
         for (int b = 0; b < 4; b++) h = (h ^ (masked ? 0 : p[4 * i + b])) * 0x100000001B3ull;
     }
     return h == c.hash;
+}
+
+static bool CompiledPatchSite(const std::string& key);
+
+// A recompiled module whose code in memory differs: notes the hooks a plugin loader put in
+// it (Discovered_NotePatch, for the next build): branches out of the module where the
+// linker put none (its own branches stay inside it; the ones to other code are
+// linker-filled, so masked; a patch site the build checks is masked too). Returns how many.
+static size_t NoteModuleHooks(const RelModule& m, uint32_t lo)
+{
+    const PPCRelModule& c = *m.code;
+    uint32_t hi = lo + (c.textEnd - c.textBegin);
+    std::vector<std::pair<uint32_t, uint32_t>> hooks;   // (stand-in address, word)
+    for (uint32_t i = 0, k = 0, n = (c.textEnd - c.textBegin) / 4; i < n; i++)
+    {
+        if (k < c.maskedCount && c.masked[k] == i) { k++; continue; }
+        uint32_t at = lo + 4 * i, w = Read32(at);
+        if (w >> 26 != 18 || (w & 2)) continue;
+        uint32_t t = at + (uint32_t)((int32_t)((w & 0x03FFFFFC) << 6) >> 6);
+        if (t >= lo && t < hi) continue;
+        hooks.push_back({ c.textBegin + 4 * i, w });
+    }
+    // many: not hooks but a different file of the same size (a mod's own version)
+    if (hooks.size() > 64) return hooks.size();
+    for (auto [canon, w] : hooks)
+        if (!CompiledPatchSite(std::format("{} {:08x}", c.name, canon))) Discovered_NotePatch(canon, w, c.name);
+    return hooks.size();
 }
 
 // BKR_INTERPRET_MODULES=name,name (or *): run those modules in the interpreter even though
@@ -189,6 +220,10 @@ static void RelRefresh()
         {
             s_relChecked[((uint64_t)id << 32) | 1] = true;
             LOG_INFO("module id {} at {:08x} differs from the recompiled one: interpreting it", id, lo);
+            // the same file, hooked by a plugin loader before it was first used: its hooks
+            for (auto it = range.first; it != range.second; ++it)
+                if (it->second->code->textEnd - it->second->code->textBegin == hi - lo)
+                    NoteModuleHooks(*it->second, lo);
             // BKR_DUMP_MISMATCH=1: save its code as it is in memory, to compare with the
             // recompiled module (which words differ: a code list's write, a different file)
             if (getenv("BKR_DUMP_MISMATCH"))
@@ -208,6 +243,112 @@ static bool InLinkedModule(uint32_t addr)
 {
     for (const RelActive& a : s_relActive)
         if (addr >= a.lo && addr < a.hi && !a.mod) return true;
+    return false;
+}
+
+// ---- code the game patches while playing (a plugin loader such as Syringe writes a branch
+// to its hook into main.dol's or a module's code, then invalidates the instruction cache).
+// The recompiled code can't see such a write: icbi tells us where to look.
+static std::vector<std::pair<uint32_t, std::vector<uint8_t>>> s_origText;   // main.dol's code as built
+static std::unordered_set<uint32_t> s_patchNoted;
+
+void Cpu_SetOriginalCode(uint32_t addr, const uint8_t* data, uint32_t size)
+{
+    s_origText.push_back({ addr, std::vector<uint8_t>(data, data + size) });
+}
+
+// A patch site this build checks already (PPCRegionCode::patchSites): "<address>" for
+// main.dol, "<module> <stand-in address>" for a module
+static bool CompiledPatchSite(const std::string& key)
+{
+    static const std::unordered_set<std::string> sites = [] {
+        std::unordered_set<std::string> s;
+        const char* p = Region_Code().patchSites;
+        std::string all = p ? p : "", line;
+        for (size_t i = 0; i <= all.size(); i++)
+            if (i == all.size() || all[i] == '\n') { if (!line.empty()) s.insert(line); line.clear(); }
+            else line += all[i];
+        return s;
+    }();
+    return sites.count(key) != 0;
+}
+
+static const uint8_t* OriginalWord(uint32_t a)
+{
+    for (auto& [s, d] : s_origText)
+        if (a >= s && a + 4 <= s + d.size()) return d.data() + (a - s);
+    return nullptr;
+}
+
+extern "C" void ppc_icbi(uint8_t* base, uint32_t ea)
+{
+    uint32_t line = ea & ~31u;
+    // main.dol: a word that is now a branch somewhere the build didn't put one. Only
+    // branches: that's what hooks write, and the code engine's own writes (compiled in
+    // already) aren't mistaken for one
+    if (OriginalWord(line))
+    {
+        for (uint32_t a = line; a < line + 32; a += 4)
+        {
+            const uint8_t* o = OriginalWord(a);
+            uint32_t now = ld32n(base, a);
+            if (!o || now == ((uint32_t)o[0] << 24 | o[1] << 16 | o[2] << 8 | o[3]) || now >> 26 != 18) continue;
+            if (s_patchNoted.insert(a).second)
+            {
+                bool compiled = CompiledPatchSite(std::format("{:08x}", a));
+                LOG_INFO("main.dol code at {:08x} was patched while playing ({:08x}){}", a, now,
+                         compiled ? ": the recompiled code checks it" : "");
+                if (!compiled) Discovered_NotePatch(a, now, nullptr);
+            }
+        }
+        return;
+    }
+    // a recompiled module: checked again on its next use (a hook makes it differ: interpreted)
+    // (only marked here: a whole module's range is invalidated line by line when it's linked)
+    for (RelActive& a : s_relActive)
+        if (a.mod && line + 32 > a.lo && line < a.hi)
+        {
+            a.recheck = true;
+            break;
+        }
+}
+
+// A module marked by ppc_icbi: looked at again for hooks the build doesn't check; false if
+// it has some (it is interpreted from here on). Not its hash: a code list's data writes
+// into its code (Project+ keeps data there; not code the module runs) change that too.
+static bool RelRecheck(RelActive& a)
+{
+    a.recheck = false;
+    if (NoteModuleHooks(*a.mod, a.lo) == 0) return true;
+    s_relChecked[((uint64_t)a.id << 32) | a.lo] = false;
+    LOG_INFO("module {} (id {}) at {:08x} was patched while playing: interpreting it", a.mod->code->name, a.id, a.lo);
+    a.mod = nullptr;
+    return false;
+}
+
+// A patch site of the recompiled code (tools/recomp.py patch_sites) found its instruction
+// changed: the interpreter runs it and whatever it branches to until the code returns to
+// the next instruction (a hook's trampoline branches back there), or returns for the
+// function to ret (a hook that replaces the rest of it: Project+'s AsyncRSP does that)
+extern "C" bool ppc_patch_site(PPCContext& ctx, uint8_t* base, uint32_t addr, uint32_t ret)
+{
+    // BKR_PATCH_LOG=1: each patch run (where, how it ended), for debugging a plugin's hooks
+    static const bool log = getenv("BKR_PATCH_LOG") != nullptr;
+    if (log) LOG_INFO("patch {:08x} (word {:08x}, lr {:08x}, ret {:08x}, r1 {:08x}, r3 {:08x})", addr, Read32(addr), ctx.lr, ret, ctx.r[1], ctx.r[3]);
+    bool returned = !Interp_RunPatch(ctx, base, addr, ret);
+    if (log) LOG_INFO("patch {:08x} {} (lr {:08x}, r1 {:08x}, r3 {:08x})", addr, returned ? "returned" : "goes on", ctx.lr, ctx.r[1], ctx.r[3]);
+    return returned;
+}
+
+bool Cpu_ModuleStandIn(uint32_t addr, const char** name, uint32_t* standIn)
+{
+    for (const RelActive& a : s_relActive)
+        if (a.mod && addr >= a.lo && addr < a.hi)
+        {
+            *name = a.mod->code->name;
+            *standIn = a.mod->code->textBegin + (addr - a.lo);
+            return true;
+        }
     return false;
 }
 
@@ -237,12 +378,15 @@ static PPCFunc RelLookup(uint32_t addr)
 {
     for (int pass = 0; pass < 2; pass++)
     {
-        for (const RelActive& a : s_relActive)
+        for (RelActive& a : s_relActive)
         {
             if (addr < a.lo || addr >= a.hi) continue;
             // still that module (its header unchanged): use it
             if (Read32(a.header) == a.id && Read32(a.header + 0x10) == a.secInfo)
+            {
+                if (a.mod && a.recheck && !RelRecheck(a)) return nullptr;
                 return a.mod ? a.mod->table[(addr - a.lo) / 4] : nullptr;
+            }
             break;
         }
         // not found, or the module there changed: look at the module list again (only when

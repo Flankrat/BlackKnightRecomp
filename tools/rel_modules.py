@@ -270,6 +270,14 @@ def main():
         for e in st.get('module_switched', []):
             for k in range(0, len(e['bytes']) // 2, 4):
                 baked.setdefault(e['module'], []).append((int(e['addr'], 16) + k, ''))
+    # instructions a plugin loader patches while playing (tools/patch_sites.py): the code
+    # checks them itself, so they are left out of the hash too (the patched module still
+    # counts as the recompiled one)
+    import patch_sites
+    for mod, addrs in patch_sites.load(region).items():
+        for a in sorted(addrs) if mod else ():
+            baked.setdefault(mod, []).append((a, ''))
+    entries = patch_sites.module_entries(region)
     # the addresses modules call or point at in other modules (module id, section, offset):
     # function starts there, which its own analysis can't see (nothing in it calls them)
     linked = {}
@@ -306,6 +314,9 @@ def main():
         if lo is not None:
             begin, end, _ = m.code_range()
             s |= {a - lo + begin for a in fixed if lo <= a < lo + (end - begin)}
+        # where other code enters it mid-function (a plugin calling the rest of a function it
+        # hooked; tools/patch_sites.py module_entries)
+        s |= entries.get(names[files.index(p)], set())
         seeds[p] = sorted(s)
     jobs = [(region.game_id, root, p, region.out('relmods', n), baked.get(n), seeds.get(p),
              {f'{a:08x}': v for a, v in fn_names.get(p, {}).items()})

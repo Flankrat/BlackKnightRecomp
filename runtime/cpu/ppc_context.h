@@ -121,6 +121,9 @@ struct PPCRegionCode
     // ifs) every frame (runtime/gecko/gecko.cpp); nullptr if none
     const uint8_t* builtinGct;
     uint32_t builtinGctSize;
+    // Instructions the game patches while playing that the code checks (tools/patch_sites.py):
+    // "<address>" (main.dol) or "<module> <stand-in address>" lines; nullptr if none
+    const char* patchSites;
 };
 
 // A module recompiled at a stand-in address (tools/rel_modules.py). Its code reads the
@@ -244,6 +247,13 @@ void ppc_lswx(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t rd);
 void ppc_stswx(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t rs);
 double ppc_fres(double v);
 double ppc_frsqrte(double v);
+// icbi: the game made changed code live (a plugin loader's hook): cpu.cpp notes patched
+// main.dol instructions and re-checks a linked module
+void ppc_icbi(uint8_t* base, uint32_t ea);
+// a patch site (tools/recomp.py): the instruction at addr was patched; runs it in the
+// interpreter (ret: the lr the function was called with). True: the function returned
+// there (the recompiled one returns too)
+bool ppc_patch_site(PPCContext& ctx, uint8_t* base, uint32_t addr, uint32_t ret);
 }
 
 #define PPC_CALL_INDIRECT(addr) ppc_call_indirect(ctx, base, (addr))

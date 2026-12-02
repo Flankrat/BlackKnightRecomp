@@ -54,15 +54,23 @@ static inline bool NativeCall(PPCContext& ctx, uint8_t* base, uint32_t target)
 
 volatile uint32_t g_interpPC = 0;   // sampled by the profiler
 
-extern "C" void Interp_Run(PPCContext& ctx, uint8_t* base, uint32_t entry)
+// Runs from entry until the code returns, or (stop != 0) until it reaches stop: a patched
+// instruction of recompiled code (ppc_patch_site) runs here and the recompiled code goes on
+// after it. ret: where a return goes (0: here, the call's own; else the patched function's
+// return address, its lr is left as the code has it: a hook may return for it). sp (a
+// patch: the stack pointer where it began): a return with the stack above it ends the
+// patched function too. Returns true if it stopped at stop.
+static bool Interp_RunTo(PPCContext& ctx, uint8_t* base, uint32_t entry, uint32_t stop, uint32_t ret, uint32_t sp)
 {
     uint32_t savedLr = ctx.lr;
-    ctx.lr = RETURN_MAGIC;
+    if (!ret) ctx.lr = ret = RETURN_MAGIC;
     uint32_t pc = entry;
     uint64_t steps = 0;
+    bool stopped = false;
     for (;;)
     {
-        if (pc == RETURN_MAGIC) break;
+        if (pc == ret) break;
+        if (pc == stop && stop) { stopped = true; break; }
         g_interpPC = pc;
         uint32_t w = ld32n(base, pc);
         uint32_t op = w >> 26;
@@ -113,11 +121,13 @@ extern "C" void Interp_Run(PPCContext& ctx, uint8_t* base, uint32_t entry)
                 pc = t;
                 continue;
             }
-            // tail branch: if it targets a native function, run it and return
-            if (PPCFunc f = ppc_lookup(t))
+            // tail branch: if it targets a native function, run it and return (not the stop:
+            // a patch's way back into recompiled code)
+            if (PPCFunc f = t != stop && t != ret ? ppc_lookup(t) : nullptr)
             {
                 f(ctx, base);
-                pc = ctx.lr;
+                // (a patch: with the patched function's frame gone, that function returned)
+                pc = sp && ctx.r[1] > sp ? ret : ctx.lr;
                 continue;
             }
             if (t <= pc) PPC_CHECK_IRQ();
@@ -140,6 +150,11 @@ extern "C" void Interp_Run(PPCContext& ctx, uint8_t* base, uint32_t entry)
                         ctx.lr = nxt;
                         if (NativeCall(ctx, base, t)) break;
                     }
+                    // a patch: a return with the patched function's frame gone (the stack
+                    // above where the patch began) is that function returning, wherever
+                    // (its lr may not be the one the recompiled code knows)
+                    else if (sp && ctx.r[1] > sp)
+                        t = ret;
                     pc = t;
                     continue;
                 }
@@ -157,10 +172,11 @@ extern "C" void Interp_Run(PPCContext& ctx, uint8_t* base, uint32_t entry)
                         pc = t;
                         continue;
                     }
-                    if (PPCFunc f = ppc_lookup(t))
+                    // (not the stop or the return: a hook jumping back by address)
+                    if (PPCFunc f = t != stop && t != ret ? ppc_lookup(t) : nullptr)
                     {
                         f(ctx, base);
-                        pc = ctx.lr;
+                        pc = sp && ctx.r[1] > sp ? ret : ctx.lr;
                         continue;
                     }
                     pc = t;
@@ -314,7 +330,8 @@ extern "C" void Interp_Run(PPCContext& ctx, uint8_t* base, uint32_t entry)
             case 1014: ppc_dcbz(base, X()); break;
             case 597: ppc_lswi(ctx, base, RA0(), rd, rb); break;
             case 725: ppc_stswi(ctx, base, RA0(), rd, rb); break;
-            case 54: case 86: case 246: case 278: case 470: case 982: case 598: case 854: case 306: case 566: case 370: break;
+            case 982: ppc_icbi(base, X()); break;   // a code patch is being made live (cpu.cpp)
+            case 54: case 86: case 246: case 278: case 470: case 598: case 854: case 306: case 566: case 370: break;
             case 595: ctx.r[rd] = ctx.sr[(w >> 16) & 15]; break;
             case 210: ctx.sr[(w >> 16) & 15] = S; break;
             default: FATAL("interp: unhandled op31 xo {} at {:08x}", xo, pc);
@@ -463,5 +480,14 @@ extern "C" void Interp_Run(PPCContext& ctx, uint8_t* base, uint32_t entry)
         }
         pc = nxt;
     }
-    ctx.lr = savedLr;
+    // a call: its caller's lr back (a patch keeps the lr the code left, as the CPU would)
+    if (ret == RETURN_MAGIC) ctx.lr = savedLr;
+    return stopped;
+}
+
+extern "C" void Interp_Run(PPCContext& ctx, uint8_t* base, uint32_t entry) { Interp_RunTo(ctx, base, entry, 0, 0, 0); }
+
+bool Interp_RunPatch(PPCContext& ctx, uint8_t* base, uint32_t addr, uint32_t ret)
+{
+    return Interp_RunTo(ctx, base, addr, addr + 4, ret, ctx.r[1]);
 }

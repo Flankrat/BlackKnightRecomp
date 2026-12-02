@@ -130,7 +130,8 @@ def discovered_main(r, dol_bytes):
             continue
         for line in open(path, errors='replace'):
             parts = line.split()
-            if len(parts) < 2 or line.startswith('#'):
+            # ("patch" lines: instructions the game changed, not functions; tools/patch_sites.py)
+            if len(parts) < 2 or line.startswith('#') or parts[1] == 'patch':
                 continue
             try:
                 a = int(parts[0], 16)

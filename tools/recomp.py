@@ -87,6 +87,10 @@ class FuncGen:
         # game options' writes into this function: {address: [(new word, option), ...]}
         # (Release.switched), compiled both ways
         self.sw = {a: v for a, v in getattr(rc, 'switched', {}).items() if self.start <= a < self.end}
+        # instructions the game patches while playing (tools/patch_sites.py): checked at run
+        # time. Not one the linker fills in (its value in memory isn't the built one).
+        self.ps = {a for a in getattr(rc, 'patch_sites', ()) if self.start <= a < self.end
+                   and a not in (getattr(rc, 'dyn', None) or {}) and a not in self.ins}
 
     def inside(self, t):
         return self.start <= t < self.end
@@ -282,6 +286,9 @@ class FuncGen:
             for t in self.jt.get(a, ()):
                 if self.inside(t):
                     self.labels.add(t)
+            # a patch site: the code goes on after it once the patch has run
+            if a in self.ps and self.inside(a + 4):
+                self.labels.add(a + 4)
         for a, codes in self.ins.items():
             for cave, words, *_ in codes:
                 # the C2 code's branches (all but its last word, the branch back to a + 4)
@@ -308,6 +315,9 @@ class FuncGen:
                 self.labels.add(a + 4)
         # one entry per instruction, between the call count and the fall-through tail call
         entries = [f'\tPPC_COUNT_CALL({h(self.start)});']
+        if self.ps:
+            # where the function returns to: a hook at a patch site may return for it
+            entries[0] += '\n\tconst uint32_t entry_lr_ = ctx.lr;'
         last_term = False
         for a in range(self.start, self.end, 4):
             self.out = []
@@ -368,6 +378,15 @@ class FuncGen:
         (Release.switched), each of them in if (PPC_OPTION_ON(n)) { ... } else ... with the
         game's own last; the latest option that is on wins, as its write would. Returns True
         if control never falls through (whichever instruction runs)."""
+        if a in self.ps:
+            # a patch site (tools/patch_sites.py): when the word in memory isn't the one built
+            # here, the interpreter runs it (a hook's branch) and the code goes on after it,
+            # or returns if the patch returned (runtime/cpu/cpu.cpp ppc_patch_site). The word
+            # in decimal: the release merge treats hex literals as addresses (LIT).
+            self.emit(f'if (ld32n(base, {self.pc(a)}) != {self.dol.read32(a)}u) {{   // patch site')
+            self.emit(f'\tif (ppc_patch_site(ctx, base, {self.pc(a)}, entry_lr_)) return;')
+            self.emit('\t' + self.goto(a, a + 4))
+            self.emit('}')
         orig = decode(self.dol.read32(a))
         options = self.sw.get(a)
         if not options:
@@ -467,7 +486,11 @@ class FuncGen:
         if op == 'bcctr':
             pre, c = self.cond(i.bo, i.bi)
             if i.lk:
-                e(f'{pre}if ({c}) {{ ctx.lr = {self.pc(nxt)}; PPC_CALL_INDIRECT(ctx.ctr); }}')
+                # bctrl used as a jump: a plugin "calls" the rest of a function it hooked,
+                # whose epilogue returns to that function's caller, not here. The lr it
+                # leaves says so: return too (runtime/cpu/cpu.cpp ppc_patch_site)
+                e(f'{pre}if ({c}) {{ ctx.lr = {self.pc(nxt)}; PPC_CALL_INDIRECT(ctx.ctr); '
+                  f'if (ctx.lr != {self.pc(nxt)}) [[unlikely]] return; }}')
                 return False
             t = self.cave_ctr_target(a)
             if t is not None and c == 'true' and (self.inside(t) or self.rc.is_func(t)):
@@ -721,7 +744,11 @@ class FuncGen:
             return False
 
         # ------------------------------------------------------ cache / sync
-        if op in ('dcbf', 'dcbst', 'dcbt', 'dcbtst', 'icbi', 'sync', 'isync', 'eieio',
+        if op == 'icbi':
+            # changed code made live: the runtime looks for a patch (cpu.cpp ppc_icbi)
+            e(f'ppc_icbi(base, {self.ra0(A)} + {R(B)});')
+            return False
+        if op in ('dcbf', 'dcbst', 'dcbt', 'dcbtst', 'sync', 'isync', 'eieio',
                   'tlbie', 'tlbsync', 'tlbia', 'eciwx', 'ecowx'):
             e(f'PPC_NOP(); // {op}')
             return False
@@ -1110,6 +1137,14 @@ class Release:
         # game options (tools/stage.py load_options): their instructions, and the table the
         # program reads (write_release)
         self.switched = self.load_switched(staged)
+        # instructions the game patches while playing (plugin hooks): checked at run time
+        # (FuncGen.plain), in main.dol and in the modules recompiled for any load address
+        import patch_sites
+        ps = patch_sites.load(region)
+        self.patch_sites = ps.get(None, set())
+        for m in self.relmods:
+            m.patch_sites = ps.get(m.name, set())
+        self.patch_text = patch_sites.runtime_text(ps)
         self.options = staged.get('options', [])
         self.presets = staged.get('presets', [])
         self.restores = staged.get('restores', [])
@@ -1482,6 +1517,10 @@ class Generator:
             if all(t == texts[0] for t in texts[1:]):
                 out.append(texts[0])
                 continue
+            if i == 0 and len({'entry_lr_' in t for t in texts}) > 1:
+                # a patch site's entry_lr_ in only some: a declaration can't go inside a
+                # release's if, so each release gets its own copy
+                return None
             t = self.merge_literals(members, texts)
             if t is None:
                 selects += 1
@@ -1804,6 +1843,9 @@ class Generator:
             opt_init += f', BuiltinGct, {len(gct)}u'
         else:
             opt_init += ', nullptr, 0'
+        # the patch sites this build checks (tools/patch_sites.py), so the program only tells
+        # the player about others
+        opt_init += ', ' + (c_str(rel.patch_text) if rel.patch_text else 'nullptr')
         m.append('// rso: the HOME menu module recompiled at its boot-time link address (tools/rso.py),\n'
                  '// text begin, end and FNV-1a hash; used only once the module in memory matches.\n'
                  '// Then the modules that take turns at one place, the main.dol changes, and the\n'
