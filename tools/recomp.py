@@ -11,6 +11,7 @@ the body is emitted as fn_XXXXXXXX_impl, which the runtime calls as PPC_ORIGINAL
 fn_XXXXXXXX forwards to the runtime's ovr_NAME.
 """
 import copy
+import hashlib
 import json
 import multiprocessing
 import os
@@ -1400,6 +1401,8 @@ def release_bodies(args):
 
 # a hex literal of the generated code (h(), optionally unsigned)
 LIT = re.compile(r'(?<![\w])0x[0-9A-F]+(?:ull|u)?')
+# a recompiled function's name in the generated code (every one starts with fn_)
+FN_NAME = re.compile(r'\bfn_\w+')
 # instructions of a shared function that may differ by more than literals (each becomes
 # an if on g_ppcRelease); a function with more is generated per release
 SELECT_LIMIT = 8
@@ -1459,6 +1462,91 @@ class Generator:
         for name, g in self.groups:
             for k, a in g.items():
                 self.rels[k].names[a] = name
+
+    def share_modules(self, bodies):
+        """Module functions that are the same in several releases (a module the mod left
+        alone, or the parts of one it didn't change) get one body: same module, same stand-in
+        address, and the same code once the calls to other shared functions use the shared
+        name. Nothing is approximated: every member compiles to exactly what it did on its
+        own, so the releases simply point at one copy (fewer functions to compile). The
+        shared function keeps the name of the first release's copy. Changes self.groups,
+        the releases' names and the bodies' call names; returns how many copies it saved."""
+        # candidates: (module name, stand-in start) -> [(group index, release, key)]
+        cand = {}
+        for gi, (name, g) in enumerate(self.groups):
+            if len(g) != 1:
+                continue
+            (k, a), = g.items()
+            rel = self.rels[k]
+            if not isinstance(a, tuple) or rel.overrides.get(a) or rel.hooks.get(a):
+                continue   # main.dol (pair() already shares those), or wrapped
+            cand.setdefault((rel.mods[a[0]].name, a[1]), []).append((gi, k, a))
+        # each candidate: its code with the called names taken out, and those names in order
+        skel, calls = {}, {}
+        for ms in cand.values():
+            if len(ms) < 2:
+                continue
+            for gi, k, a in ms:
+                b = bodies[k][a]
+                text = '\n'.join(b.entries)
+                skel[gi] = hashlib.sha256((FN_NAME.sub('@', text) + repr(sorted(b.labels))).encode()).digest()
+                calls[gi] = FN_NAME.findall(text)
+        # classes: first by module, address and code; then split until every member's calls
+        # reach the same functions (a shared callee by its class, any other by its exact name)
+        cls = {}
+        for ms in cand.values():
+            by, seen = {}, set()
+            for gi, k, _ in ms:
+                # one member per release (two of a release's modules can share a name)
+                if gi in skel and (skel[gi], k) not in seen:
+                    seen.add((skel[gi], k))
+                    by.setdefault(skel[gi], []).append(gi)
+            for members in by.values():
+                if len(members) > 1:
+                    for gi in members:
+                        cls[gi] = members[0]
+        group_of = {self.groups[gi][0]: gi for gi in skel}
+        changed = True
+        while changed:
+            changed = False
+            by = {}
+            for gi, c in cls.items():
+                sig = tuple(('c', cls[group_of[n]]) if n in group_of and group_of[n] in cls else ('n', n)
+                            for n in calls[gi])
+                by.setdefault((c, sig), []).append(gi)
+            new = {}
+            for members in by.values():
+                if len(members) > 1:
+                    for gi in members:
+                        new[gi] = members[0]
+            if new != cls:
+                cls, changed = new, True
+        # one group per class (in the first member's place), its members' calls renamed
+        members_of = {}
+        for gi, c in cls.items():
+            members_of.setdefault(c, []).append(gi)
+        rename, drop = {}, set()
+        for c, ms in members_of.items():
+            ms.sort()
+            shared, g = self.groups[ms[0]][0], {}
+            for gi in ms:
+                name, mg = self.groups[gi]
+                (k, a), = mg.items()
+                g[k] = a
+                self.rels[k].names[a] = shared
+                if gi != ms[0]:
+                    rename[name] = shared
+                    drop.add(gi)
+            self.groups[ms[0]] = (shared, g)
+        self.groups = [x for gi, x in enumerate(self.groups) if gi not in drop]
+        if rename:
+            sub = lambda m: rename.get(m.group(), m.group())
+            # only a later release's names are renamed, and a release only calls its own
+            for per in bodies[1:]:
+                for a, b in per.items():
+                    if any(n in rename for e in b.entries if 'fn_' in e for n in FN_NAME.findall(e)):
+                        per[a] = b._replace(entries=[FN_NAME.sub(sub, e) if 'fn_' in e else e for e in b.entries])
+        return len(drop)
 
     # ---------------------------------------------------------------- merging
     def delta(self, members, vals):
@@ -1648,12 +1736,19 @@ class Generator:
         # each code file declares only the functions it defines or calls: adding or removing a
         # function then recompiles just the files that use it, not every file (and no file
         # parses the whole list)
+        cost = {}
         for name, code in pending:
             used = sorted({decl_of[n] for n in set(re.findall(r'\bfn_\w+', code)) if n in decl_of})
             out(name, f'#include "ppc_recomp_base.h"\n\nnamespace {NS} {{\n\n' + ''.join(decls[i] for i in used)
                 + '\n' + code + f'}}   // namespace {NS}\n')
+            # compile time grows faster than a function's size (the optimizer on one huge
+            # function), so sum the squares of the function sizes
+            starts = [m.start() for m in re.finditer(r'^PPC_GEN_FUNC\(', code, re.M)] + [len(code)]
+            cost[name] = sum((b - a) ** 2 for a, b in zip(starts, starts[1:]))
 
-        srcs = ['ppc_regions.cpp'] + files
+        # slowest files first: the build starts them early, so the last minutes aren't one
+        # big file compiling alone (ninja starts files in about the order they are listed)
+        srcs = ['ppc_regions.cpp'] + sorted(files, key=lambda n: -cost[n])
         # a REPLACE hook's <name>_original: the recompiled function it replaces, in the
         # release being played
         if originals:
@@ -1896,12 +1991,13 @@ def main():
     gen.pair()
     with multiprocessing.Pool(len(rels)) as pool:
         bodies = pool.map(release_bodies, [(r.region.game_id, r.names) for r in rels])
+    saved = gen.share_modules(bodies) if len(rels) > 1 else 0
     files = gen.write(bodies, os.path.join(ROOT, 'generated', GAME))   # one folder per game
     st = gen.stats
     print(f'{", ".join(r.region.game_id for r in rels)}: wrote {len(files)} source files; functions: '
           f'{st["shared"]} shared, {st["per release"]} per release, {st["single"]} in one release; '
           f'{st["delta"]} instructions with release offsets ({len(gen.deltas)} offsets), '
-          f'{st["select"]} picked by release', file=sys.stderr)
+          f'{st["select"]} picked by release; {saved} module function copies shared', file=sys.stderr)
 
 
 if __name__ == '__main__':
