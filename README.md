@@ -62,6 +62,13 @@ A folder is self-contained and portable: the installed game, saves, settings and
 stay inside it, so it can be copied or moved. It holds files from your own copy of the
 game, so keep it for yourself.
 
+GameCube saves are kept the way Dolphin's "GCI Folder" memory card keeps them: one `.gci`
+file per save in `nand/memcard/USA/Card A/` (`EUR` or `JAP` for those releases). Copy a
+save from Dolphin's `GC/USA/Card A/` folder (or one exported from its Memory Card Manager)
+into it to continue there, and copy ours to Dolphin the same way. A memory card file from an
+earlier version (`nand/memcard/<game ID>_A.raw`) has its saves moved into the folder on the
+next start and is renamed to `<game ID>_A.raw.converted`.
+
 1. Start the game's exe. On the first start its launcher asks for your disc image; pick it
    wherever it is, nothing needs copying:
    * GameCube and Wii: ISO, RVZ, WIA, WBFS, CISO or GCZ.

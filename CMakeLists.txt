@@ -299,6 +299,18 @@ if(WIN32 OR LINUX)
                                                   RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
                                                   RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
 
+    # recomparch_gci_test: checks the .gci memory card folder on made-up saves (tools/gci_test)
+    add_executable(recomparch_gci_test tools/gci_test/main.cpp runtime/hw/gci_folder.cpp)
+    target_include_directories(recomparch_gci_test PRIVATE runtime)
+    if(MSVC_FRONTEND)
+        target_compile_options(recomparch_gci_test PRIVATE /EHsc /utf-8 /std:c++latest)
+    else()
+        target_link_options(recomparch_gci_test PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
+    set_target_properties(recomparch_gci_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
+                                                RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
+                                                RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
+
     # recomparch_mods_test: checks the mod overlay of the disc layer on a synthetic disc (tools/mods_test)
     if(WIN32)
         set(BKR_PLATFORM_DIR runtime/platform/win32)

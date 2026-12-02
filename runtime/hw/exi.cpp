@@ -1,7 +1,8 @@
 // Expansion Interface: the IPL device (RTC / SRAM / UART) on channel 0, and for a GameCube
-// game a memory card in slot A (channel 0, device 0), kept in a file next to the saves.
-// The memory card follows Dolphin's CEXIMemoryCard (GPL-2.0-or-later).
+// game a memory card in slot A (channel 0, device 0), whose saves are kept as .gci files
+// (gci_folder.h). The memory card follows Dolphin's CEXIMemoryCard (GPL-2.0-or-later).
 #include "hw.h"
+#include "gci_folder.h"
 #include "../ios/disc.h"
 #include "../ios/ios.h"
 #include "../cpu/cpu.h"
@@ -15,6 +16,7 @@
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -118,28 +120,9 @@ struct IPLDevice : EXIDevice
 
 IPLDevice s_ipl;
 
-// SRAM holds the flash ID of the card in each slot, which the memory card library checks
-// against the card's header when it mounts it. It is worked out from the header the same
-// way the library makes the header from it when it formats a card (Dolphin's SetCardFlashID).
-void SetCardFlashID(const uint8_t* header, int slot)
-{
-    uint64_t rand = 0;
-    for (int i = 0; i < 8; i++) rand = (rand << 8) | header[12 + i];   // format time
-    uint8_t csum = 0;
-    for (int i = 0; i < 12; i++)
-    {
-        rand = ((rand * 0x41C64E6Dull) + 0x3039ull) >> 16;
-        uint8_t id = (uint8_t)(header[i] - (uint8_t)rand);
-        s_ipl.sram[4 + 0x14 + slot * 12 + i] = id;
-        csum += id;
-        rand = ((rand * 0x41C64E6Dull) + 0x3039ull) >> 16;
-        rand &= 0x7FFF;
-    }
-    s_ipl.sram[4 + 0x3A + slot] = csum ^ 0xFF;
-}
-
-// A Nintendo memory card (16 Mbit, 251 blocks), as Dolphin's "raw" card file. A new card is
-// formatted and empty.
+// A Nintendo memory card (16 Mbit, 251 blocks). The card is built in memory from the game's
+// .gci files at start (formatted, so the game never asks to format it), and its saves are
+// written back to .gci files after the game writes to it.
 struct MemoryCard : EXIDevice
 {
     static constexpr uint32_t kSizeMbit = 16;
@@ -152,49 +135,74 @@ struct MemoryCard : EXIDevice
     };
 
     std::vector<uint8_t> data;
-    std::filesystem::path file;
+    gci::Folder folder;   // where the saves live, one .gci file each
     uint8_t command = 0, status = ST_BUSY | ST_UNLOCKED | ST_READY;   // unlocked: no DSP handshake needed
     uint32_t position = 0, address = 0;
     std::array<uint8_t, 128> program{};
     uint8_t interruptSwitch = 0;
     bool interrupt = false;
 
-    void Open(const std::filesystem::path& path)
+    static void LogNotes(const std::vector<std::string>& notes)
     {
-        file = path;
-        data.assign(kSize, 0xFF);   // erased flash
-        FILE* f = nullptr;
-        if (!_wfopen_s(&f, path.c_str(), L"rb") && f)
-        {
-            fread(data.data(), 1, kSize, f);
-            fclose(f);
-            LOG_INFO("memory card: slot A is {}", path.string());
-        }
-        else
-        {
-            Format(&s_ipl.sram[4 + 0x14]);
-            LOG_INFO("memory card: slot A is a new, formatted card ({}), saved on first write", path.string());
-        }
-        // a blank card keeps SRAM's default ID; formatting it writes a header from that
-        bool blank = std::all_of(data.begin(), data.begin() + 0x20, [](uint8_t v) { return v == 0xFF; });
-        if (!blank) SetCardFlashID(data.data(), 0);
+        for (const std::string& n : notes) LOG_INFO("memory card: {}", n);
     }
 
-    // the GameCube's checksum of a card area: the sum of its 16-bit words and of their
-    // inverses (0xFFFF is stored as 0)
-    static void Checksum(uint8_t* area, size_t size, uint8_t* out)
+    // Builds the card from the game's .gci files in memcard/<region>/Card A/. A card file from
+    // before saves were kept this way (memcard/<ID>_A.raw) has its saves moved into the folder
+    // once, and is then renamed to <ID>_A.raw.converted (kept, not deleted).
+    void Open(const std::string& gameId, const std::filesystem::path& memcardDir)
     {
-        uint16_t sum = 0, inv = 0;
-        for (size_t i = 0; i < size; i += 2)
+        namespace fs = std::filesystem;
+        folder.dir = memcardDir / gci::RegionFolder(gameId) / "Card A";
+        folder.gameCode = gameId.substr(0, 4);
+        std::vector<std::string> notes;
+        std::vector<gci::File> files = folder.Load(notes);
+        size_t fromFolder = files.size();
+
+        fs::path raw = memcardDir / (gameId + "_A.raw");
+        std::vector<uint8_t> old;
+        bool convert = false;
+        std::error_code ec;
+        if (fs::exists(raw, ec))
         {
-            uint16_t d = (uint16_t)((area[i] << 8) | area[i + 1]);
-            sum += d;
-            inv += (uint16_t)(d ^ 0xFFFF);
+            old.assign(kSize, 0xFF);
+            FILE* f = nullptr;
+            if (!_wfopen_s(&f, raw.c_str(), L"rb") && f)
+            {
+                fread(old.data(), 1, kSize, f);
+                fclose(f);
+            }
+            std::vector<gci::File> rawFiles;
+            if (gci::ReadCard(old.data(), kSize, rawFiles, notes))
+            {
+                convert = true;
+                std::set<std::string> have;
+                for (const gci::File& g : files) have.insert(g.Key());
+                for (gci::File& g : rawFiles)   // a save in both places: the .gci file wins
+                    if (have.insert(g.Key()).second) files.push_back(std::move(g));
+            }
+            else
+                notes.push_back(raw.filename().string() + " is not a formatted card; left as it is");
         }
-        if (sum == 0xFFFF) sum = 0;
-        if (inv == 0xFFFF) inv = 0;
-        out[0] = sum >> 8; out[1] = (uint8_t)sum; out[2] = inv >> 8; out[3] = (uint8_t)inv;
+
+        data.assign(kSize, 0xFF);   // erased flash
+        Format(&s_ipl.sram[4 + 0x14]);
+        gci::WriteCard(data.data(), kSize, files, notes);
+        if (convert)
+        {
+            folder.Sync(data.data(), kSize, notes);   // writes the card file's saves as .gci files
+            fs::path done = raw;
+            done += ".converted";
+            fs::rename(raw, done, ec);
+            notes.push_back("moved the saves of " + raw.filename().string() + " into the folder; the old file is now " +
+                            done.filename().string());
+        }
+        LogNotes(notes);
+        LOG_INFO("memory card: slot A holds {} saves ({} from .gci files) in {}", files.size(), fromFolder,
+                 folder.dir.string());
     }
+
+    static void Checksum(uint8_t* area, size_t size, uint8_t* out) { gci::Checksum(area, size, out); }
 
     // An empty, formatted card, as the memory card library's CARDFormat makes one (Dolphin's
     // GCMemcard::Format): the header with the serial from the slot's flash ID, then two copies
@@ -215,57 +223,27 @@ struct MemoryCard : EXIDevice
         memset(h + 0x0C, 0, 0x1A);                            // format time, SRAM bias, language, ...
         h[0x22] = 0; h[0x23] = (uint8_t)kSizeMbit;             // size in Mbit; encoding 0 (ANSI)
         Checksum(h, 0x1FC, h + 0x1FC);
-        for (int copy = 0; copy < 2; copy++)
-        {
-            uint8_t* dir = data.data() + 0x2000 * (1 + copy);   // 127 empty entries (all 0xFF)
-            dir[0x1FFA] = 0; dir[0x1FFB] = 0;                   // update counter
-            Checksum(dir, 0x1FFC, dir + 0x1FFC);
-            uint8_t* bat = data.data() + 0x2000 * (3 + copy);
-            memset(bat, 0, 0x2000);
-            uint16_t freeBlocks = (uint16_t)(kSizeMbit * 16 - 5);
-            bat[6] = freeBlocks >> 8; bat[7] = (uint8_t)freeBlocks;
-            bat[9] = 4;                                          // last allocated block
-            Checksum(bat + 4, 0x2000 - 4, bat);
-        }
+        gci::FormatTables(data.data(), kSize);   // empty directories and allocation tables
     }
 
-    // Writes [off, off+len) of the card back to its file. The file stays open and its
-    // buffer is flushed a moment later (FlushSoon): creating a save writes thousands of
-    // 128-byte pages, and opening the file for each one stalled the game for seconds.
-    FILE* fp = nullptr;
-    uint64_t dirtySince = 0;   // timebase of the first write not flushed yet (0: none)
+    // The game wrote to [off, off+len) of the card. The .gci files are written once the
+    // game has stopped writing for half a second (FlushSoon): creating a save writes
+    // thousands of 128-byte pages, and the directory is only updated at the end, so reading
+    // the card back in the middle would see a save that is half there.
+    uint64_t lastWrite = 0;   // timebase of the last write not written out yet (0: none)
 
-    void Save(uint32_t off, uint32_t len)
-    {
-        if (!fp)
-        {
-            std::error_code ec;
-            std::filesystem::create_directories(file.parent_path(), ec);
-            if (_wfopen_s(&fp, file.c_str(), L"r+b") || !fp)
-            {
-                // first write: the whole card
-                if (_wfopen_s(&fp, file.c_str(), L"w+b") || !fp)
-                {
-                    fp = nullptr;
-                    LOG_ERROR("memory card: cannot write {}", file.string());
-                    return;
-                }
-                fwrite(data.data(), 1, kSize, fp);
-            }
-        }
-        fseek(fp, (long)off, SEEK_SET);
-        fwrite(data.data() + off, 1, len, fp);
-        if (!dirtySince) dirtySince = Timebase_Now() | 1;
-    }
+    void Save(uint32_t, uint32_t) { lastWrite = Timebase_Now() | 1; }
 
-    // flushes the file half a second after the first unflushed write (runs on every
-    // scheduler pass, kernel/scheduler.h)
+    // writes the saves out half a second after the game's last write to the card (runs on
+    // every scheduler pass, kernel/scheduler.h)
     void FlushSoon()
     {
-        if (fp && dirtySince && Timebase_Now() - dirtySince > TB_FREQ / 2)
+        if (lastWrite && Timebase_Now() - lastWrite > TB_FREQ / 2)
         {
-            fflush(fp);
-            dirtySince = 0;
+            lastWrite = 0;
+            std::vector<std::string> notes;
+            folder.Sync(data.data(), kSize, notes);
+            LogNotes(notes);
         }
     }
 
@@ -417,7 +395,7 @@ MemoryCard* CardA()
     {
         s_cardOpened = true;
         std::string id((const char*)Disc_Header(), 6);
-        s_cardA.Open(std::filesystem::path(IOS_NandRoot()) / "memcard" / (id + "_A.raw"));
+        s_cardA.Open(id, std::filesystem::path(IOS_NandRoot()) / "memcard");
         Sched_AddPollHook([] { s_cardA.FlushSoon(); });
     }
     return &s_cardA;

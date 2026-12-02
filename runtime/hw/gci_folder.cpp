@@ -1,0 +1,322 @@
+// GameCube memory card saves as a folder of .gci files (see gci_folder.h). The card format
+// (directory, block allocation table, checksums) follows Dolphin's GCMemcard and its GCI
+// folder (GPL-2.0-or-later).
+#include "gci_folder.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <set>
+
+namespace fs = std::filesystem;
+
+namespace gci
+{
+namespace
+{
+uint16_t BE16(const uint8_t* p) { return (uint16_t)((p[0] << 8) | p[1]); }
+void PutBE16(uint8_t* p, uint16_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
+
+// Directory block layout: 127 entries, then the update counter at 0x1FFA and the checksum
+// of everything before it at 0x1FFC.
+bool DirValid(const uint8_t* dir)
+{
+    uint8_t sum[4];
+    Checksum(dir, 0x1FFC, sum);
+    return memcmp(sum, dir + 0x1FFC, 4) == 0;
+}
+// Allocation table layout: checksum of the rest at 0, update counter at 4, free blocks at 6,
+// last allocated block at 8, then one 16-bit entry per data block from 0x0A: the next block
+// of the same save, 0xFFFF for a save's last block, 0 for a free block.
+bool BatValid(const uint8_t* bat)
+{
+    uint8_t sum[4];
+    Checksum(bat + 4, kBlockSize - 4, sum);
+    return memcmp(sum, bat, 4) == 0;
+}
+
+// the valid copy with the higher update counter (counters compare as signed, so they may wrap)
+const uint8_t* Newest(const uint8_t* a, bool aValid, const uint8_t* b, bool bValid, size_t counterAt)
+{
+    if (!aValid) return bValid ? b : nullptr;
+    if (!bValid) return a;
+    return (int16_t)BE16(b + counterAt) > (int16_t)BE16(a + counterAt) ? b : a;
+}
+
+std::vector<uint8_t> ReadAll(const fs::path& p)
+{
+    std::ifstream f(p, std::ios::binary);
+    return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+// Two .gci files hold the same save. The first-block field (entry 0x36) only says where the
+// save sat on the card it was exported from, so a save from Dolphin that the game has not
+// touched is not rewritten just because our card put it somewhere else.
+bool SameSave(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b)
+{
+    if (a.size() != b.size() || a.size() < kEntrySize) return false;
+    return memcmp(a.data(), b.data(), 0x36) == 0 && memcmp(a.data() + 0x38, b.data() + 0x38, a.size() - 0x38) == 0;
+}
+
+// writes a whole file safely: to <name>.tmp, then renamed over the old one
+bool WriteAll(const fs::path& p, const std::vector<uint8_t>& bytes)
+{
+    fs::path tmp = p;
+    tmp += ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        f.write((const char*)bytes.data(), (std::streamsize)bytes.size());
+        if (!f) return false;
+    }
+    std::error_code ec;
+    fs::rename(tmp, p, ec);
+    return !ec;
+}
+}   // namespace
+
+void Checksum(const uint8_t* area, size_t size, uint8_t* out)
+{
+    uint16_t sum = 0, inv = 0;
+    for (size_t i = 0; i < size; i += 2)
+    {
+        uint16_t d = BE16(area + i);
+        sum += d;
+        inv += (uint16_t)(d ^ 0xFFFF);
+    }
+    if (sum == 0xFFFF) sum = 0;
+    if (inv == 0xFFFF) inv = 0;
+    PutBE16(out, sum);
+    PutBE16(out + 2, inv);
+}
+
+void FormatTables(uint8_t* card, size_t size)
+{
+    const uint32_t blocks = (uint32_t)(size / kBlockSize);
+    for (int copy = 0; copy < 2; copy++)
+    {
+        uint8_t* dir = card + kBlockSize * (1 + copy);
+        memset(dir, 0xFF, kBlockSize);             // every entry free (game code FFFFFFFF)
+        PutBE16(dir + 0x1FFA, 0);                  // update counter
+        Checksum(dir, 0x1FFC, dir + 0x1FFC);
+        uint8_t* bat = card + kBlockSize * (3 + copy);
+        memset(bat, 0, kBlockSize);                // every block free
+        PutBE16(bat + 6, (uint16_t)(blocks - kFirstDataBlock));   // free blocks
+        PutBE16(bat + 8, kFirstDataBlock - 1);     // last allocated block
+        Checksum(bat + 4, kBlockSize - 4, bat);
+    }
+}
+
+std::string File::GameCode() const { return std::string((const char*)entry.data(), 4); }
+
+std::string File::Key() const
+{
+    // game code (0-3), maker code (4-5), file name (0x08, 32 bytes, NUL-padded)
+    std::string name((const char*)entry.data() + 8, 32);
+    name.resize(strnlen(name.c_str(), 32));
+    return std::string((const char*)entry.data(), 6) + "/" + name;
+}
+
+std::string File::DolphinName() const
+{
+    // Dolphin: "<maker>-<gamecode>-<filename>.gci", with characters that can't be in a file
+    // name written as __xx__ (their hex value)
+    std::string raw = std::string((const char*)entry.data() + 4, 2) + "-" + GameCode() + "-";
+    std::string name((const char*)entry.data() + 8, 32);
+    raw += name.substr(0, strnlen(name.c_str(), 32));
+    std::string out;
+    for (unsigned char c : raw)
+    {
+        if (c < 0x20 || c >= 0x7F || strchr("\"*/:<>?\\|", c))
+        {
+            char hex[8];
+            snprintf(hex, sizeof hex, "__%02x__", c);
+            out += hex;
+        }
+        else
+            out += (char)c;
+    }
+    return out + ".gci";
+}
+
+std::vector<uint8_t> File::Bytes() const
+{
+    std::vector<uint8_t> b(entry.begin(), entry.end());
+    b.insert(b.end(), data.begin(), data.end());
+    return b;
+}
+
+bool ParseGci(const std::vector<uint8_t>& bytes, File& out, std::string& why)
+{
+    if (bytes.size() < kEntrySize) { why = "shorter than a directory entry"; return false; }
+    memcpy(out.entry.data(), bytes.data(), kEntrySize);
+    size_t want = kEntrySize + (size_t)out.BlockCount() * kBlockSize;
+    if (out.BlockCount() == 0 || bytes.size() != want)
+    {
+        why = "size " + std::to_string(bytes.size()) + " does not match its " + std::to_string(out.BlockCount()) +
+              " blocks (not a .gci file, or a .gcs/.sav that needs converting in Dolphin first)";
+        return false;
+    }
+    out.data.assign(bytes.begin() + kEntrySize, bytes.end());
+    return true;
+}
+
+bool ReadCard(const uint8_t* card, size_t size, std::vector<File>& out, std::vector<std::string>& notes)
+{
+    out.clear();
+    const uint32_t blocks = (uint32_t)(size / kBlockSize);
+    const uint8_t* d0 = card + kBlockSize * 1;
+    const uint8_t* d1 = card + kBlockSize * 2;
+    const uint8_t* b0 = card + kBlockSize * 3;
+    const uint8_t* b1 = card + kBlockSize * 4;
+    const uint8_t* dir = Newest(d0, DirValid(d0), d1, DirValid(d1), 0x1FFA);
+    const uint8_t* bat = Newest(b0, BatValid(b0), b1, BatValid(b1), 4);
+    if (!dir || !bat) return false;
+
+    for (int i = 0; i < kMaxEntries; i++)
+    {
+        const uint8_t* e = dir + i * kEntrySize;
+        if (BE16(e) == 0xFFFF && BE16(e + 2) == 0xFFFF) continue;   // empty entry: game code FFFFFFFF
+        File f;
+        memcpy(f.entry.data(), e, kEntrySize);
+        uint16_t count = f.BlockCount();
+        uint16_t block = BE16(e + 0x36);
+        bool ok = count > 0;
+        for (uint16_t n = 0; ok && n < count; n++)
+        {
+            if (block < kFirstDataBlock || block >= blocks) { ok = false; break; }
+            const uint8_t* src = card + (size_t)block * kBlockSize;
+            f.data.insert(f.data.end(), src, src + kBlockSize);
+            block = BE16(bat + 0x0A + 2 * (block - kFirstDataBlock));   // next block of this save
+        }
+        if (!ok)
+        {
+            notes.push_back("save \"" + f.Key() + "\" has a broken block chain on the card; not written out");
+            continue;
+        }
+        out.push_back(std::move(f));
+    }
+    return true;
+}
+
+void WriteCard(uint8_t* card, size_t size, const std::vector<File>& files, std::vector<std::string>& notes)
+{
+    const uint32_t blocks = (uint32_t)(size / kBlockSize);
+    uint8_t* dir = card + kBlockSize * 1;
+    uint8_t* bat = card + kBlockSize * 3;
+    int index = 0;
+    uint32_t next = kFirstDataBlock;
+    for (const File& f : files)
+    {
+        uint16_t count = f.BlockCount();
+        if (index >= kMaxEntries || next + count > blocks)
+        {
+            notes.push_back("save \"" + f.Key() + "\" (" + std::to_string(count) +
+                            " blocks) does not fit on the card with the others; left in the folder untouched");
+            continue;
+        }
+        uint8_t* e = dir + index++ * kEntrySize;
+        memcpy(e, f.entry.data(), kEntrySize);
+        PutBE16(e + 0x36, (uint16_t)next);   // first block
+        memcpy(card + (size_t)next * kBlockSize, f.data.data(), (size_t)count * kBlockSize);
+        for (uint16_t n = 0; n < count; n++)   // chain: each block points to the next, the last to FFFF
+        {
+            uint32_t b = next + n;
+            PutBE16(bat + 0x0A + 2 * (b - kFirstDataBlock), n + 1 < count ? (uint16_t)(b + 1) : 0xFFFF);
+        }
+        next += count;
+    }
+    PutBE16(bat + 6, (uint16_t)(blocks - next));    // free blocks
+    PutBE16(bat + 8, (uint16_t)(next - 1));         // last allocated block (4 when the card is empty)
+    Checksum(dir, 0x1FFC, dir + 0x1FFC);
+    Checksum(bat + 4, kBlockSize - 4, bat);
+    // the backup copies are the same
+    memcpy(card + kBlockSize * 2, dir, kBlockSize);
+    memcpy(card + kBlockSize * 4, bat, kBlockSize);
+}
+
+std::vector<File> Folder::Load(std::vector<std::string>& notes)
+{
+    std::vector<File> files;
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) return files;
+    std::vector<fs::path> list;
+    for (const auto& it : fs::directory_iterator(dir, ec))
+    {
+        std::string ext = it.path().extension().string();
+        for (char& c : ext) c = (char)tolower((unsigned char)c);
+        if (it.is_regular_file(ec) && ext == ".gci") list.push_back(it.path());
+    }
+    std::sort(list.begin(), list.end());   // same card layout every time
+    for (const fs::path& p : list)
+    {
+        std::vector<uint8_t> bytes = ReadAll(p);
+        File f;
+        std::string why;
+        if (!ParseGci(bytes, f, why))
+        {
+            notes.push_back(p.filename().string() + ": " + why);
+            continue;
+        }
+        if (f.GameCode() != gameCode) continue;   // another game's save
+        if (paths.count(f.Key()))
+        {
+            notes.push_back(p.filename().string() + ": same save as " + paths[f.Key()].filename().string() +
+                            "; ignored");
+            continue;
+        }
+        paths[f.Key()] = p;
+        contents[f.Key()] = std::move(bytes);
+        files.push_back(std::move(f));
+    }
+    return files;
+}
+
+void Folder::Sync(const uint8_t* card, size_t size, std::vector<std::string>& notes)
+{
+    std::vector<File> files;
+    if (!ReadCard(card, size, files, notes)) return;
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+
+    std::set<std::string> present;
+    for (const File& f : files)
+    {
+        std::string key = f.Key();
+        present.insert(key);
+        std::vector<uint8_t> bytes = f.Bytes();
+        auto old = contents.find(key);
+        if (old != contents.end() && SameSave(old->second, bytes)) continue;   // unchanged
+        auto p = paths.find(key);
+        fs::path path = p != paths.end() ? p->second : dir / f.DolphinName();
+        if (!WriteAll(path, bytes))
+        {
+            notes.push_back("could not write " + path.string());
+            continue;
+        }
+        notes.push_back("saved " + path.filename().string());
+        paths[key] = path;
+        contents[key] = std::move(bytes);
+    }
+    // saves the game deleted (or renamed): remove their files, as Dolphin does
+    for (auto it = paths.begin(); it != paths.end();)
+    {
+        if (present.count(it->first)) { ++it; continue; }
+        fs::remove(it->second, ec);
+        notes.push_back("removed " + it->second.filename().string() + " (the game deleted that save)");
+        contents.erase(it->first);
+        it = paths.erase(it);
+    }
+}
+
+std::string RegionFolder(const std::string& gameId)
+{
+    char r = gameId.size() > 3 ? gameId[3] : 'E';
+    if (r == 'J') return "JAP";
+    if (r == 'E') return "USA";
+    return "EUR";
+}
+}   // namespace gci

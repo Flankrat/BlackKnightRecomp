@@ -195,8 +195,9 @@ costs speed, not correctness.
 A GameCube disc is told apart by its header, and the runtime then looks like a GameCube to
 the game: the boot ROM's low-memory globals instead of IOS's, the DVD driven through the DI
 registers (`runtime/hw/di.cpp`), 16 MiB of ARAM behind the DSP, the GameCube version of the
-AX sound microcode (`runtime/audio/ax_gc.cpp`) and a memory card in slot A
-(`<nand folder>/memcard/<game ID>_A.raw`, formatted when new). A GameCube game reads its
+AX sound microcode (`runtime/audio/ax_gc.cpp`) and a memory card in slot A whose saves are
+`.gci` files in `<nand folder>/memcard/<USA|EUR|JAP>/Card A/`, Dolphin's GCI folder layout
+(`runtime/hw/gci_folder.cpp`). A GameCube game reads its
 controllers through PAD (`PADRead` etc. in `game_addrs.txt`). Its main.dol starts at
 0x80003100. The disc is installed like a Wii disc (`recomparch_install`).
 
