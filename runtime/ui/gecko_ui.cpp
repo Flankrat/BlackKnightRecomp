@@ -11,6 +11,7 @@
 #include <imgui.h>
 
 #include <atomic>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
