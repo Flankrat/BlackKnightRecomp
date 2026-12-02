@@ -87,7 +87,8 @@ static Bytes Ups(const Bytes& src, const Bytes& dst)
             continue;
         }
         Enc(p, i - last);
-        while (i < dst.size() && at(src, i) != dst[i]) p.push_back(at(src, i) ^ dst[i++]);
+        // i moves on after the byte is read: in one expression the order is unspecified
+        for (; i < dst.size() && at(src, i) != dst[i]; i++) p.push_back(at(src, i) ^ dst[i]);
         p.push_back(0);   // the end of the run: one unchanged byte
         last = ++i;
     }
