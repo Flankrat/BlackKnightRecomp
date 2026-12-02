@@ -54,7 +54,8 @@ static bool Has(const std::vector<std::string>& v, const std::string& s)
 int main()
 {
     // a game option's codes (codeCompiledIn): writes into the code are compiled both ways, so
-    // they are skipped without a report, and its data writes still happen
+    // there is no report; the word still goes into memory (codes keep data in the game's
+    // code: Project+), and data writes happen as usual
     {
         std::fill(s_mem.begin(), s_mem.end(), 0);
         GeckoMemory m = Mem();
@@ -63,7 +64,7 @@ int main()
         e.SetCodes(Gecko_ParseText("$opt\n04003104 38600001\n04001700 00000042\n"));
         std::vector<std::string> problems = e.RunFrame();
         CHECK(problems.empty());
-        CHECK(R32(0x80003104) == 0 && R32(0x80001700) == 0x42);
+        CHECK(R32(0x80003104) == 0x38600001 && R32(0x80001700) == 0x42);
     }
 
     // plain writes and fills
