@@ -1,5 +1,6 @@
 {
-    "_comment": "Super Smash Bros. Melee (GameCube). Made by tools/new_game.py from the USA disc (GALE01). See docs/adding-a-game.md.",
+    "_comment": "Super Smash Bros. Melee (GameCube). Made by tools/new_game.py from the USA disc (GALE01). See docs/adding-a-game.md. options: the game options (Slippi's and Melee Unlocked's codes, switched while playing; options/README.md).",
+    "options": "options/options.json",
     "title": "Super Smash Bros. Melee",
     "console": "gc",
     "core": "core_gc_wii",

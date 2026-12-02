@@ -74,18 +74,43 @@ class FuncGen:
         self.out = []
         self.labels = set()
         self.calls = set()
-        # Gecko C2 codes hooking an instruction of this function: {address: (cave, words, name)}
-        # (Release.inserts). Their PowerPC is recompiled in place of that instruction; their
-        # own branch targets are labels gk_<cave address> inside that instruction's code.
+        # Gecko C2 codes hooking an instruction of this function: {address: [(cave, words,
+        # name, guard), ...]} (Release.inserts). Their PowerPC is recompiled in place of that
+        # instruction; their own branch targets are labels gk_<cave address> inside that
+        # instruction's code.
         self.ins = {a: v for a, v in getattr(rc, 'inserts', {}).items() if self.start <= a < self.end}
-        self.caves = [(c, c + 4 * len(ws)) for c, ws, *_ in self.ins.values()]
+        self.caves = [(c, c + 4 * len(ws)) for v in self.ins.values() for c, ws, *_ in v]
+        self.cave_words = {c + 4 * k: w for v in self.ins.values() for c, ws, *_ in v for k, w in enumerate(ws)}
         self.cave_labels = set()
+        self.cave_returns = set()   # return points of calls inside a code (bl to its own routine)
+        # game options' writes into this function: {address: [(new word, option), ...]}
+        # (Release.switched), compiled both ways
+        self.sw = {a: v for a, v in getattr(rc, 'switched', {}).items() if self.start <= a < self.end}
 
     def inside(self, t):
         return self.start <= t < self.end
 
     def in_cave(self, t):
         return any(s <= t < e for s, e in self.caves)
+
+    def same_cave(self, a, b):
+        return any(s <= a < e and s <= b < e for s, e in self.caves)
+
+    def cave_ctr_target(self, a):
+        """The constant a Gecko code's bctr at a jumps to, when the three words before it are
+        lis rX,hi / ori rX,rX,lo / mtctr rX (how the codes reach a game address); else None."""
+        if not self.in_cave(a):
+            return None
+        w = [self.cave_words.get(a - 4 * k) for k in (3, 2, 1)]
+        if None in w:
+            return None
+        lis, ori, mtctr = w
+        rx = (mtctr >> 21) & 31
+        if mtctr != (0x7C0903A6 | rx << 21):
+            return None
+        if lis >> 16 != (0x3C00 | rx << 5) or ori >> 16 != (0x6000 | rx << 5 | rx):
+            return None
+        return ((lis & 0xFFFF) << 16) | (ori & 0xFFFF)
 
     def emit(self, s):
         self.out.append('\t' + s)
@@ -162,24 +187,38 @@ class FuncGen:
     # ---------------------------------------------------------------- main
     def gen(self):
         # first pass: labels
-        for a in range(self.start, self.end, 4):
-            ins = decode(self.dol.read32(a))
+        def branch_target(a, word):
+            ins = decode(word)
             if ins.op in ('b', 'bc') and not ins.lk:
                 t = (ins.li if ins.aa else a + ins.li) if ins.op == 'b' else (ins.bd if ins.aa else a + ins.bd)
-                t &= 0xFFFFFFFF
-                if self.inside(t):
+                return t & 0xFFFFFFFF
+            return None
+
+        for a in range(self.start, self.end, 4):
+            # the instruction, and the ones game options put there
+            for w in [self.dol.read32(a)] + [w for w, _ in self.sw.get(a, ())]:
+                t = branch_target(a, w)
+                if t is not None and self.inside(t):
                     self.labels.add(t)
             for t in self.jt.get(a, ()):
                 if self.inside(t):
                     self.labels.add(t)
-        for a, (cave, words, *_) in self.ins.items():
-            # the C2 code's branches (all but its last word, the branch back to a + 4)
-            for k, w in enumerate(words[:-1]):
-                c = cave + 4 * k
-                ins = decode(w)
-                if ins.op in ('b', 'bc') and not ins.lk:
-                    t = (ins.li if ins.aa else c + ins.li) if ins.op == 'b' else (ins.bd if ins.aa else c + ins.bd)
-                    t &= 0xFFFFFFFF
+        for a, codes in self.ins.items():
+            for cave, words, *_ in codes:
+                # the C2 code's branches (all but its last word, the branch back to a + 4)
+                for k, w in enumerate(words[:-1]):
+                    c = cave + 4 * k
+                    ins = decode(w)
+                    if ins.op == 'b' and ins.lk and not ins.aa:
+                        t = (c + ins.li) & 0xFFFFFFFF
+                        if self.in_cave(t) and self.cave_words.get(t) != 0x4E800021:
+                            # a call to a routine of the code itself: it and the return
+                            # point get labels (insn: bl and blr inside a cave)
+                            self.cave_labels.update((t, c + 4))
+                            self.cave_returns.add(c + 4)
+                    t = branch_target(c, w)
+                    if t is None:
+                        continue
                     if self.in_cave(t):
                         self.cave_labels.add(t)
                     elif self.inside(t):
@@ -194,7 +233,7 @@ class FuncGen:
             if a in self.ins:
                 last_term = self.inserted(a)
             else:
-                last_term = self.insn(a, decode(self.dol.read32(a)))
+                last_term = self.plain(a)
             entries.append('\n'.join(self.out))
         self.out = []
         if not last_term:
@@ -212,29 +251,54 @@ class FuncGen:
         becomes that jump. Returns True: control always leaves through that jump (or the
         code's own branches).
 
-        A guarded code (inside an if-block of its code list) is wrapped in
-        if (Gecko_HookOn(key)) { ... } followed by the original instruction: the code engine
-        turns it on the first time it reaches the code with the if true, as the real handler
-        writes the branch then. Returns what the original instruction returns."""
-        cave, words, name, guard = self.ins[a]
-        safe = ''.join(ch if ch.isprintable() and ch not in '*/\\' else '_' for ch in name)
-        # (no 0x literals in the comment: the release merge rewrites those, see LIT)
-        self.emit(f'// Gecko code "{safe}": inserted assembly in place of '
-                  f'{self.dol.read32(a):08X} at {a:08X}' + (' once turned on' if guard is not None else ''))
-        if guard is not None:
-            self.emit(f'if (Gecko_HookOn({h(guard)}u)) {{')
-        for k, w in enumerate(words):
-            c = cave + 4 * k
-            if c in self.cave_labels:
-                self.out.append(f'gk_{c:X}:')
-            if k == len(words) - 1:
-                self.emit(self.goto(c, a + 4))      # the branch back
-            else:
-                self.insn(c, decode(w))
-        if guard is None:
-            return True
+        A guarded code is wrapped in if (...) { ... } followed by what runs when it is off: a
+        code inside an if-block of its code list in if (Gecko_HookOn(key)), which the code
+        engine turns on the first time it reaches the code with the if true (as the real
+        handler writes the branch then); a game option's code in if (PPC_OPTION_ON(n)).
+        Several codes at one address: the latest one that is on runs, then an unguarded one,
+        else the original instruction. Returns what the last of those returns."""
+        codes = self.ins[a]
+        # the guarded ones latest first, then the unguarded one (at most one: gecko.py keeps
+        # only the latest code with the same switch)
+        order = [e for e in reversed(codes) if e[3] is not None] + [e for e in codes if e[3] is None]
+        for cave, words, name, guard in order:
+            safe = ''.join(ch if ch.isprintable() and ch not in '*/\\' else '_' for ch in name)
+            # (no 0x literals in the comment: the release merge rewrites those, see LIT)
+            when = {None: '', 'hook': ' once turned on'}.get(guard[0] if guard else None, ' while its option is on')
+            self.emit(f'// Gecko code "{safe}": inserted assembly in place of {self.dol.read32(a):08X} at {a:08X}{when}')
+            if guard is not None:
+                cond = f'Gecko_HookOn({h(guard[1])}u)' if guard[0] == 'hook' else f'PPC_OPTION_ON({guard[1]})'
+                self.emit(f'if ({cond}) {{')
+            for k, w in enumerate(words):
+                c = cave + 4 * k
+                if c in self.cave_labels:
+                    self.out.append(f'gk_{c:X}:')
+                if k == len(words) - 1:
+                    self.emit(self.goto(c, a + 4))      # the branch back
+                else:
+                    self.insn(c, decode(w))
+            if guard is None:
+                return True                             # always runs: nothing after it
+            self.emit('}')
+        return self.plain(a)   # none turned on: the game's own instruction
+
+    def plain(self, a):
+        """Emit the game's instruction at a, or, where game options write a different one
+        (Release.switched), each of them in if (PPC_OPTION_ON(n)) { ... } else ... with the
+        game's own last; the latest option that is on wins, as its write would. Returns True
+        if control never falls through (whichever instruction runs)."""
+        orig = decode(self.dol.read32(a))
+        options = self.sw.get(a)
+        if not options:
+            return self.insn(a, orig)
+        term = True
+        for k, (word, opt) in enumerate(reversed(options)):
+            self.emit(f'{"} else " if k else ""}if (PPC_OPTION_ON({opt})) {{   // game option {opt}: {word:08X}')
+            term = self.insn(a, decode(word)) and term
+        self.emit('} else {')
+        term = self.insn(a, orig) and term
         self.emit('}')
-        return self.insn(a, decode(self.dol.read32(a)))   # not turned on yet: the game's own instruction
+        return term
 
     def insn(self, a, i):
         """Emit one instruction. Returns True if control never falls through."""
@@ -256,6 +320,16 @@ class FuncGen:
                 if t == nxt:
                     e(f'ctx.lr = {h(nxt)};')
                     return False
+                if self.in_cave(t) and self.cave_words.get(t) == 0x4E800021:
+                    # a Gecko code finding its own data: "bl X" to a "blrl" at X comes straight
+                    # back with lr = X + 4, the data after it (the program puts the codes'
+                    # words at their cave addresses: PPCRegionCode caves)
+                    e(f'ctx.lr = {h(t + 4)};   // bl to blrl: the address of the code\'s data')
+                    return False
+                if self.in_cave(t):
+                    # a routine of the code itself: its blr comes back here (bclr below)
+                    e(f'ctx.lr = {h(nxt)}; goto gk_{t:X};')
+                    return True
                 if self.rc.is_func(t):
                     self.call(t, nxt)
                 else:
@@ -283,16 +357,27 @@ class FuncGen:
             if i.lk:
                 e(f'{pre}if ({c}) {{ uint32_t t_ = ctx.lr; ctx.lr = {h(nxt)}; PPC_CALL_INDIRECT(t_); }}')
                 return False
+            # inside a Gecko code with routines of its own: a return to one of its calls goes
+            # back there (the calls set lr to their next instruction), anything else returns
+            back = ''.join(f'if (ctx.lr == {h(r)}) goto gk_{r:X}; ' for r in sorted(self.cave_returns)
+                           if self.in_cave(a) and self.same_cave(a, r))
             if c == 'true':
-                e(pre + 'return;')
+                e(pre + (f'{{ {back}return; }}' if back else 'return;'))
                 return True
-            e(f'{pre}if ({c}) return;')
+            e(f'{pre}if ({c}) {{ {back}return; }}' if back else f'{pre}if ({c}) return;')
             return False
         if op == 'bcctr':
             pre, c = self.cond(i.bo, i.bi)
             if i.lk:
                 e(f'{pre}if ({c}) {{ ctx.lr = {h(nxt)}; PPC_CALL_INDIRECT(ctx.ctr); }}')
                 return False
+            t = self.cave_ctr_target(a)
+            if t is not None and c == 'true' and (self.inside(t) or self.rc.is_func(t)):
+                # a Gecko code jumping back into the game's code by address (lis/ori/mtctr/
+                # bctr): often into the middle of the function it hooks, which only a label
+                # reaches (an indirect jump there would run the interpreter)
+                e(f'ctx.ctr = {h(t)}; ' + self.goto(a, t))
+                return True
             if a in self.jt:
                 # cases by offset from the function start: the same in every release
                 lines = [f'switch (ctx.ctr - {h(self.start)}) {{']
@@ -853,6 +938,20 @@ X_LDST = {
 }
 
 
+def c_str(s):
+    """A C++ string literal for s (UTF-8): quotes, backslashes and non-ASCII bytes escaped
+    (octal, which can't run into the next character like \\x can), one literal per line of s
+    (adjacent literals join; MSVC limits one literal's length)."""
+    if not s:
+        return '""'
+    parts = []
+    for line in s.encode('utf-8').split(b'\n'):
+        esc = ''.join(chr(b) if 32 <= b < 127 and b not in (34, 92) else f'\\{b:03o}' for b in line)
+        parts.append(esc)
+    lines = [p + '\\n' for p in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
+    return ' '.join(f'"{p}"' for p in lines)
+
+
 def write_if_changed(path, text):
     try:
         with open(path, 'r', newline='\n') as fp:
@@ -904,6 +1003,11 @@ class Release:
         # code mods (tools/stage.py): their C++ hooks, the changes to main.dol the program
         # applies when it loads it, and which mods (with which content) this build has
         staged = self.staged_info()
+        # game options (tools/stage.py load_options): their instructions, and the table the
+        # program reads (write_release)
+        self.switched = self.load_switched(staged)
+        self.options = staged.get('options', [])
+        self.restores = staged.get('restores', [])
         self.hooks, self.hook_files = self.load_hooks(staged)
         self.dol_patch, self.dol_size = self.make_dol_patch()
         self.code_mods = '\\n'.join(f'{m["name"]}={m["fingerprint"]}'.replace('\\', '\\\\').replace('"', '\\"')
@@ -1004,8 +1108,10 @@ class Release:
 
     def load_inserts(self):
         """Gecko C2 codes of this release (tools/stage.py, out/<id>/staging/staged.json
-        "inserted"): {address: (cave address, words, code name, switch key or None)}. A code whose address is
-        not inside one of main.dol's functions is left out with a warning."""
+        "inserted"): {address: [(cave address, words, code name, guard), ...]} in list order.
+        guard: None (always on), ('hook', key) (inside an if-block: the code engine turns it
+        on) or ('option', n) (game option n). A code whose address is not inside one of
+        main.dol's functions is left out with a warning."""
         path = self.region.out('staging', 'staged.json')
         if not os.path.exists(path):
             return {}
@@ -1016,8 +1122,22 @@ class Release:
                 print(f'{self.region.game_id}: warning: Gecko C2 code {e["code"]!r} at {a:08X} is not '
                       'inside a function; not applied', file=sys.stderr)
                 continue
-            guard = int(e['guard'], 16) if e.get('guard') else None
-            out[a] = (int(e['cave'], 16), [int(w, 16) for w in e['words']], e['code'], guard)
+            guard = (('hook', int(e['guard'], 16)) if e.get('guard') else
+                     ('option', e['option']) if e.get('option') is not None else None)
+            out.setdefault(a, []).append((int(e['cave'], 16), [int(w, 16) for w in e['words']], e['code'], guard))
+        return out
+
+    def load_switched(self, staged):
+        """The game options' writes into main.dol's code (staged.json "switched"): {address:
+        [(new word, option index), ...]} in list order (recompiled both ways, FuncGen.plain)."""
+        out = {}
+        for e in staged.get('switched', []):
+            a = int(e['addr'], 16)
+            if not any(s <= a < end for s, end in self.main_funcs):
+                print(f'{self.region.game_id}: warning: game option code {e["code"]!r} writes {a:08X}, which is '
+                      'not inside a function; not applied', file=sys.stderr)
+                continue
+            out.setdefault(a, []).append((int(e['word'], 16), e['option']))
         return out
 
     def is_func(self, a):
@@ -1418,13 +1538,52 @@ class Generator:
                 pos += len(d)
             m.append('};\n\n')
         dol_init = (f'DolPatches, {len(rel.dol_patch)}, {rel.dol_size}u' if rel.dol_patch else 'nullptr, 0, 0')
+        # the game's options (tools/stage.py load_options): what the settings show, the codes
+        # the program's code engine runs while one is on, and main.dol's data it puts back
+        # when one is turned off (runtime/gecko/gecko.cpp)
+        if rel.options:
+            for n, o in enumerate(rel.options):
+                rs = [r for r in rel.restores if r['option'] == n]
+                if rs:
+                    m.append(f'static const uint8_t OptionData{n}[] = {{ '
+                             + ','.join(f'0x{b:02X}' for r in rs for b in bytes.fromhex(r['bytes'])) + ' };\n')
+                    m.append(f'static const PPCOptionRestore OptionRestores{n}[] = {{\n')
+                    pos = 0
+                    for r in rs:
+                        size = len(r['bytes']) // 2
+                        m.append(f'\t{{ 0x{int(r["addr"], 16):08X}u, {size}u, OptionData{n} + {pos} }},\n')
+                        pos += size
+                    m.append('};\n')
+            m.append('// id, name, group, about, credit, setting it follows, on by default, Gecko codes,\n'
+                     '// data to put back when turned off\nstatic const PPCGameOption Options[] = {\n')
+            for n, o in enumerate(rel.options):
+                nr = sum(1 for r in rel.restores if r['option'] == n)
+                m.append(f'\t{{ {c_str(o["id"])}, {c_str(o["name"])}, {c_str(o["group"])}, {c_str(o["about"])}, '
+                         f'{c_str(o["credit"])}, {c_str(o["setting"])}, {"true" if o["default"] else "false"},\n'
+                         f'\t  {c_str(o["codes"])},\n'
+                         f'\t  {f"OptionRestores{n}" if nr else "nullptr"}, {nr} }},\n')
+            m.append('};\n\n')
+        opt_init = f'Options, {len(rel.options)}' if rel.options else 'nullptr, 0'
+        # the inserted (C2) codes' words at their cave addresses: some read data from their own
+        # PowerPC ("bl" to a "blrl" just before it), so the program puts them in memory there
+        cave_words = {c + 4 * k: w for codes in rel.inserts.values() for c, ws, *_ in codes
+                      for k, w in enumerate(ws)}
+        if cave_words:
+            first, last = min(cave_words), max(cave_words)
+            m.append('// the inserted Gecko codes\' words, from their first cave address on\n'
+                     'static const uint32_t CaveWords[] = {\n')
+            words = [cave_words.get(x, 0) for x in range(first, last + 4, 4)]
+            for o in range(0, len(words), 8):
+                m.append('\t' + ', '.join(f'0x{w:08X}u' for w in words[o:o + 8]) + ',\n')
+            m.append('};\n\n')
+            opt_init += f', CaveWords, 0x{first:08X}u, {len(words)}'
         m.append('// rso: the HOME menu module recompiled at its boot-time link address (tools/rso.py),\n'
                  '// text begin, end and FNV-1a hash; used only once the module in memory matches.\n'
                  '// Then the modules that take turns at one place, the main.dol changes, and the\n'
-                 '// code mods built in ("folder=fingerprint" lines).\n'
+                 '// code mods built in ("folder=fingerprint" lines), the game options.\n'
                  f'extern const PPCRegionCode Code = {{ "{gid}", {rel.index}, FuncMappings, Originals, '
                  f'{len(rel.addrs)}, AddrNames, Addrs, Deltas, {len(self.deltas)}, {rso_init}, {mods_init}, '
-                 f'{dol_init}, "{rel.code_mods}" }};\n\n'
+                 f'{dol_init}, "{rel.code_mods}", {opt_init} }};\n\n'
                  f'}}   // namespace {ns}\n')
         out(f'{ns}/ppc_func_mapping.cpp', ''.join(m))
 

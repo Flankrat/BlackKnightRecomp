@@ -49,6 +49,7 @@ guest time.
 | `calls NAME` / `calls -` | write call counts since the last `calls` to `out/dumps/NAME.calls` / reset (call-counting build only) |
 | `watch NAME TYPE EXPR` | telemetry column (sampled once per presented frame) |
 | `include FILE` | include another script (relative path) |
+| `option ID on\|off` | switch the game option ID (recipe `options`) from the next frame, as the Game options tab does; for this run only (not saved to `config.ini`) |
 | `quit [CODE]` | exit the game |
 
 INPUT: `A B X Y LB RB START BACK UP DOWN LEFT RIGHT HOME LS RS` joined with `+`, and

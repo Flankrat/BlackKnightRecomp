@@ -3,14 +3,17 @@
 // handler on a console. The engine itself is gecko_engine.cpp.
 #include "gecko.h"
 #include "gecko_engine.h"
+#include "../config.h"
 #include "../kernel/memory.h"
 #include "../log.h"
 #include "../mods/code_mods.h"
 #include "../mods/mods.h"
 #include "../platform/platform.h"
+#include "../region.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 
 #include <atomic>
 #include <filesystem>
@@ -81,9 +84,118 @@ extern "C" bool Gecko_HookOn(uint32_t key)
     return false;
 }
 
+// ------------------------------------------------------------------ game options
+
+extern "C" volatile uint8_t g_ppcOptions[PPC_MAX_OPTIONS] = {};
+
+namespace
+{
+std::unique_ptr<GeckoEngine> s_optionEngine;   // runs the options' data writes while they are on
+bool s_optionApplied[PPC_MAX_OPTIONS] = {};      // what the game sees (CPU thread only)
+bool s_optionsReady = false;                     // Gecko_Init has set up the options
+// what the player chose, for the CPU thread (the settings change g_config on the UI thread)
+std::atomic<bool> s_optionWanted[PPC_MAX_OPTIONS];
+
+bool Wanted(uint32_t i)
+{
+    // an option that follows Video > Widescreen reads that setting (changed by the Video tab)
+    return !strcmp(GameOptions_Get(i).setting, "widescreen") ? g_config.widescreen
+                                                             : s_optionWanted[i].load(std::memory_order_relaxed);
+}
+
+std::string OptionKey(uint32_t i)
+{
+    return Region_Current().gameId + std::string(".") + GameOptions_Get(i).id;
+}
+
+GeckoMemory GameMemory()
+{
+    GeckoMemory m;
+    m.read8 = [](uint32_t a) { return Read8(a); };
+    m.read16 = [](uint32_t a) { return Read16(a); };
+    m.read32 = [](uint32_t a) { return Read32(a); };
+    m.write8 = [](uint32_t a, uint8_t v) { Write8(a, v); };
+    m.write16 = [](uint32_t a, uint16_t v) { Write16(a, v); };
+    m.write32 = [](uint32_t a, uint32_t v) { Write32(a, v); };
+    m.isCode = IsCode;
+    m.hookOn = HookActivate;
+    return m;
+}
+
+// Brings the game in line with the chosen options (start of a frame, CPU thread): the switch
+// the code compiled both ways reads, main.dol's data put back for an option turned off, and
+// the code engine's list (the options' data writes, run every frame while they are on).
+void ApplyOptions()
+{
+    uint32_t n = std::min<uint32_t>(GameOptions_Count(), PPC_MAX_OPTIONS);
+    bool changed = !s_optionEngine;
+    for (uint32_t i = 0; i < n; i++)
+    {
+        bool on = Wanted(i);
+        if (on == s_optionApplied[i]) continue;
+        const PPCGameOption& o = GameOptions_Get(i);
+        if (!on)
+            for (uint32_t r = 0; r < o.restoreCount; r++)
+                for (uint32_t k = 0; k < o.restores[r].size; k++) Write8(o.restores[r].addr + k, o.restores[r].data[k]);
+        s_optionApplied[i] = on;
+        g_ppcOptions[i] = on ? 1 : 0;
+        changed = true;
+        LOG_INFO("game option {}: {}", o.name, on ? "on" : "off");
+    }
+    if (!changed) return;
+    std::vector<GeckoCode> codes;
+    for (uint32_t i = 0; i < n; i++)
+        if (s_optionApplied[i])
+            for (auto& c : Gecko_ParseText(GameOptions_Get(i).codes)) codes.push_back(std::move(c));
+    if (!s_optionEngine)
+    {
+        GeckoMemory m = GameMemory();
+        m.codeCompiledIn = true;   // their writes into the code are compiled both ways
+        s_optionEngine = std::make_unique<GeckoEngine>(std::move(m));
+    }
+    s_optionEngine->SetCodes(std::move(codes));
+}
+}   // namespace
+
+uint32_t GameOptions_Count()
+{
+    return Region_Selected() && Region_Code().options ? Region_Code().optionCount : 0;
+}
+
+const PPCGameOption& GameOptions_Get(uint32_t i) { return Region_Code().options[i]; }
+
+bool GameOptions_IsOn(uint32_t i)
+{
+    const PPCGameOption& o = GameOptions_Get(i);
+    if (!strcmp(o.setting, "widescreen")) return g_config.widescreen;   // follows Video > Widescreen
+    auto it = g_config.gameOptions.find(OptionKey(i));
+    return it != g_config.gameOptions.end() ? it->second : o.defaultOn;
+}
+
+void GameOptions_Set(uint32_t i, bool on, bool save)
+{
+    const PPCGameOption& o = GameOptions_Get(i);
+    if (i < PPC_MAX_OPTIONS) s_optionWanted[i].store(on, std::memory_order_relaxed);
+    if (!strcmp(o.setting, "widescreen")) g_config.widescreen = on;   // the setting is the switch
+    else if (save && on == o.defaultOn) g_config.gameOptions.erase(OptionKey(i));   // back to the default
+    else if (save) g_config.gameOptions[OptionKey(i)] = on;
+    if (save) Config_Save();
+}
+
 void Gecko_Init(const std::string& gameId, const std::string& dataDir)
 {
     s_engine.reset();
+    s_optionEngine.reset();
+    std::fill(std::begin(s_optionApplied), std::end(s_optionApplied), false);
+    for (auto& v : g_ppcOptions) v = 0;
+    s_optionsReady = GameOptions_Count() > 0;
+    if (s_optionsReady)
+    {
+        ReadTextSections(std::filesystem::path(dataDir) / "sys" / "main.dol");
+        for (uint32_t i = 0; i < std::min<uint32_t>(GameOptions_Count(), PPC_MAX_OPTIONS); i++)
+            s_optionWanted[i].store(GameOptions_IsOn(i), std::memory_order_relaxed);
+        LOG_INFO("game options: {} (Game options tab)", GameOptions_Count());
+    }
     std::filesystem::path dir = Platform_UserDir() / "gecko";
     std::vector<GeckoCode> codes;
     std::string from;
@@ -139,6 +251,20 @@ void Gecko_Init(const std::string& gameId, const std::string& dataDir)
 
 void Gecko_RunFrame()
 {
+    // the inserted codes' words at their cave addresses (PPCRegionCode::caveWords), once the
+    // game runs: a code that reads data from its own PowerPC finds it there, as on a console
+    // where the code handler copies the codes into this area
+    static const PPCRegionCode* cavesFor = nullptr;
+    if (Region_Selected() && cavesFor != &Region_Code())
+    {
+        cavesFor = &Region_Code();
+        for (uint32_t k = 0; k < cavesFor->caveCount; k++) Write32(cavesFor->caveBase + 4 * k, cavesFor->caveWords[k]);
+    }
+    if (s_optionsReady)
+    {
+        ApplyOptions();
+        for (auto& p : s_optionEngine->RunFrame()) LOG_WARN("game option code: {}", p);
+    }
     if (!s_engine) return;
     for (auto& p : s_engine->RunFrame()) LOG_WARN("Gecko: {}", p);
 }

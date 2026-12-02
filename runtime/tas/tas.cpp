@@ -1,6 +1,8 @@
 #include "tas.h"
 #include "../cpu/cpu.h"
+#include "../cpu/ppc_context.h"
 #include "../game_addrs.h"
+#include "../gecko/gecko.h"
 #include "../input/gamepad.h"
 #include "../kernel/memory.h"
 #include "../log.h"
@@ -143,7 +145,7 @@ bool ReadValue(VType t, const std::string& expr, double& out)
 }
 
 // ------------------------------------------------------------------ script
-enum class Op { FileMark, Wait, Hold, Tap, Mash, Set, Until, Check, Log, Shot, Dump, Calls, Repeat, End, Quit };
+enum class Op { FileMark, Wait, Hold, Tap, Mash, Set, Until, Check, Log, Shot, Dump, Calls, Repeat, End, Quit, Option };
 
 struct Input
 {
@@ -357,6 +359,15 @@ void LoadFile(const std::filesystem::path& path, int depth)
             while (!c.text.empty() && c.text[0] == ' ') c.text.erase(0, 1);
             if (c.op != Op::Log && c.text.empty()) bad();
         }
+        else if (w == "option")
+        {
+            // option <id> on|off: switches a game option while playing (gecko.h), as the
+            // Game options tab does
+            std::string state;
+            c.op = Op::Option;
+            if (!(ss >> c.text >> state) || (state != "on" && state != "off")) bad();
+            c.count = state == "on";
+        }
         else if (w == "repeat") { c.op = Op::Repeat; if (!(ss >> c.count)) bad(); }
         else if (w == "end") c.op = Op::End;
         else if (w == "quit") { c.op = Op::Quit; ss >> c.count; }
@@ -497,6 +508,19 @@ void Step(GamepadState* out)
             continue;
         }
         case Op::Log: Marker(c.text); next(); continue;
+        case Op::Option:
+        {
+            bool found = false;
+            for (uint32_t i = 0; i < GameOptions_Count(); i++)
+                if (c.text == GameOptions_Get(i).id)
+                {
+                    GameOptions_Set(i, c.count != 0, false);   // for this run only
+                    found = true;
+                }
+            if (!found) LOG_WARN("TAS: no game option {}", c.text);
+            next();
+            continue;
+        }
         case Op::Shot: { std::lock_guard lk(s_shotMutex); s_shotName = c.text; } next(); continue;
         case Op::Dump: DumpMemory(c.text); next(); continue;
         case Op::Calls: DumpCalls(c.text); next(); continue;

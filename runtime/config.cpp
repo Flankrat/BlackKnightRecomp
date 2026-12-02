@@ -109,6 +109,10 @@ std::string Config_Text(const Config& c)
     s += "; When two enabled mods replace the same file, the one listed first wins. Mods not listed\n";
     s += "; here load after these, enabled. Also editable in the Mods tab.\n";
     for (auto& m : c.mods) s += std::format("{} = {}\n", m.enabled ? "on" : "off", m.folder);
+    s += "\n[Options]\n";
+    s += "; the game's options (Game options tab), <game ID>.<option> = on/off; options not\n";
+    s += "; listed keep their default\n";
+    for (auto& [k, v] : c.gameOptions) s += std::format("{} = {}\n", k, v ? "on" : "off");
     s += "\n[Paths]\n";
     s += "; leave empty to search next to the executable (game/extracted/DATA, game/*.iso;\n";
     s += "; mods: mods/ next to the executable and game/mods). Relative paths are relative to\n";
@@ -229,6 +233,12 @@ void Config_Load(const std::string& path)
         else if (section == "mods")
         {
             if (!val.empty() && (key == "on" || key == "off")) c.mods.push_back({ val, key == "on" });
+        }
+        else if (section == "options")
+        {
+            // the key as written (not lower-cased like the others): game IDs are upper case
+            std::string raw = Trim(line.substr(0, eq));
+            if (!raw.empty()) c.gameOptions[raw] = ParseBool(val);
         }
         else if (section == "paths")
         {

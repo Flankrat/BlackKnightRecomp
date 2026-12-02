@@ -606,6 +606,17 @@ add_custom_command(TARGET RecompArch POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/xz/src/bkr_lzma/COPYING.0BSD ${RECOMP_OUT_DIR}/licenses/liblzma-COPYING.0BSD.txt
     COMMAND ${CMAKE_COMMAND} -E copy ${xdelta_SOURCE_DIR}/xdelta3/LICENSE ${RECOMP_OUT_DIR}/licenses/xdelta3-LICENSE.txt
     VERBATIM)
+# a built-in game's options under their own licence (recipes/<console>/<game>/options/LICENSE,
+# e.g. Melee's Slippi codes, GPL-3.0): shipped next to the others as <game>-options-LICENSE.txt
+foreach(json ${GAME_JSONS})
+    get_filename_component(dir ${json} DIRECTORY)
+    get_filename_component(id ${dir} NAME)
+    if(id IN_LIST GENERATED_GAMES AND EXISTS ${dir}/options/LICENSE)
+        add_custom_command(TARGET RecompArch POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy ${dir}/options/LICENSE ${RECOMP_OUT_DIR}/licenses/${id}-options-LICENSE.txt
+            VERBATIM)
+    endif()
+endforeach()
 if(WIN32)
     target_compile_definitions(RecompArch PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 endif()

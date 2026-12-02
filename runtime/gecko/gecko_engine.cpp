@@ -291,6 +291,7 @@ void GeckoEngine::Write(GeckoCode& c, uint32_t addr, const uint8_t* data, uint32
     }
     if (m_mem.isCode && (m_mem.isCode(addr) || m_mem.isCode(addr + size - 1)))
     {
+        if (m_mem.codeCompiledIn) return;   // a game option's: compiled both ways
         Report(c, std::format("writes the game's code at {:08X}: the recompiled code doesn't see that; "
                               "bake the code in when building the game (tools/stage.py --gecko)", addr), out);
         return;

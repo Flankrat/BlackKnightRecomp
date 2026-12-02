@@ -119,7 +119,7 @@ class GeckoTest(unittest.TestCase):
     def test_insert_assembly_is_inserted_and_skipped_correctly(self):
         res = gecko.classify([code('asm', 'C2003104 00000001', '38600001 00000000', '04003108 38600002')],
                              self.dol)
-        self.assertEqual(res.inserted, [('asm', 0x80003104, [0x38600001, 0], False)])
+        self.assertEqual(res.inserted, [('asm', 0x80003104, [0x38600001, 0], None)])
         self.assertEqual(res.unsupported, [])
         self.assertIsNone(res.to_json()['inserted'][0]['guard'])
         self.assertEqual([a for _, a, _ in res.baked], [0x80003108])   # line after the asm
@@ -150,10 +150,55 @@ class GeckoTest(unittest.TestCase):
     def test_inserted_assembly_in_an_if_block_is_guarded(self):
         res = gecko.classify([code('if', '20003100 60000000', 'C2003104 00000001', '38600001 00000000',
                                    'E2000001 00000000', '04003108 38600002')], self.dol)
-        self.assertEqual(res.inserted, [('if', 0x80003104, [0x38600001, 0], True)])
+        self.assertEqual(res.inserted, [('if', 0x80003104, [0x38600001, 0], 'hook')])
         # the switch key matches the runtime's Gecko_HookKey (tools/gecko_test checks the same value)
         self.assertEqual(res.to_json()['inserted'][0]['guard'], '3F92964B')
         self.assertEqual([a for _, a, _ in res.baked], [0x80003108])    # after the endif: baked again
+
+    # ------------------------------------------------------------ game options
+
+    def option_code(self, name, option, *lines):
+        c = code(name, *lines)
+        c.option = option
+        return c
+
+    def test_option_write_into_text_is_switched_not_baked(self):
+        res = gecko.classify([self.option_code('o', 3, '04003104 38600001')], self.dol)
+        self.assertEqual(res.baked, [])
+        self.assertEqual(res.switched, [('o', 0x80003104, 0x38600001, 3)])
+        self.assertEqual(res.to_json()['switched'], [{'code': 'o', 'addr': '80003104', 'word': '38600001', 'option': 3}])
+
+    def test_option_byte_write_keeps_the_rest_of_the_instruction(self):
+        # an 8-bit write at the third byte of a nop (60000000): only that byte changes
+        res = gecko.classify([self.option_code('o', 0, '00003106 000000AB')], self.dol)
+        self.assertEqual(res.switched, [('o', 0x80003104, 0x6000AB00, 0)])
+
+    def test_option_branch_write_is_switched(self):
+        res = gecko.classify([self.option_code('o', 1, 'C6003104 80003110')], self.dol)
+        self.assertEqual(res.switched, [('o', 0x80003104, 0x4800000C, 1)])
+
+    def test_option_data_write_runs_and_is_put_back(self):
+        res = gecko.classify([self.option_code('o', 2, '04004010 12345678')], self.dol)
+        self.assertEqual(len(res.runtime), 1)
+        self.assertEqual(res.restores, [(2, 0x80004010, bytes(4))])    # main.dol's zeros
+        # memory the DOL doesn't fill: nothing to put back
+        res = gecko.classify([self.option_code('o', 2, '04100000 12345678')], self.dol)
+        self.assertEqual(res.restores, [])
+
+    def test_option_insert_is_guarded_by_its_option(self):
+        res = gecko.classify([self.option_code('o', 5, 'C2003104 00000001', '38600001 00000000')], self.dol)
+        self.assertEqual(res.inserted, [('o', 0x80003104, [0x38600001, 0], 5)])
+        e = res.to_json()['inserted'][0]
+        self.assertEqual((e['guard'], e['option']), (None, 5))
+
+    def test_inserts_with_different_switches_at_one_address_stay(self):
+        res = gecko.classify([code('always', 'C2003104 00000001', '38600001 00000000'),
+                              self.option_code('o1', 0, 'C2003104 00000001', '38600002 00000000'),
+                              self.option_code('o2', 1, 'C2003104 00000001', '38600003 00000000'),
+                              self.option_code('o2b', 1, 'C2003104 00000001', '38600004 00000000')], self.dol)
+        # the same switch: the later code wins; different switches: all kept
+        self.assertEqual([(n, g) for n, _, _, g in res.inserted], [('always', None), ('o1', 0), ('o2b', 1)])
+        self.assertEqual([n for n, _ in res.unsupported], ['o2'])
 
     def test_checksum_insert(self):
         # the DOL's code is all 60000000: XOR of 2 halfwords 6000 ^ 0000 = 6000

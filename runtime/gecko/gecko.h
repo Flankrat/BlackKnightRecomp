@@ -8,3 +8,15 @@
 void Gecko_Init(const std::string& gameId, const std::string& dataDir);
 // Runs every enabled code once; called by the VI at the start of each frame.
 void Gecko_RunFrame();
+
+// Game options: Gecko codes the build compiled both ways (recipe "options", tools/stage.py),
+// switched while playing. These read the release being played (Region_Code); none before
+// one is selected.
+struct PPCGameOption;
+uint32_t GameOptions_Count();
+const PPCGameOption& GameOptions_Get(uint32_t i);
+// as chosen: config.ini [Options], else the option's default (or the setting it follows)
+bool GameOptions_IsOn(uint32_t i);
+// the game sees the choice from the start of the next frame; save: write it to config.ini
+// (a TAS script's switch is for that run only)
+void GameOptions_Set(uint32_t i, bool on, bool save = true);

@@ -1,6 +1,7 @@
 #pragma once
 #include "mods/mods.h"
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,9 @@ struct Config
     // [Mods] load order and on/off state by mod folder (mods/mods.h); mods not listed load
     // after these, enabled
     std::vector<ModSetting> mods;
+    // [Options] the game options switched on or off (PPCGameOption, gecko.h), by
+    // "<game ID>.<option id>"; options not listed keep their default
+    std::map<std::string, bool> gameOptions;
     // [Paths]
     std::string dataDir;
     std::string isoPath;

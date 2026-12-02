@@ -51,6 +51,22 @@ The launcher's reader of Xbox and Xbox 360 discs (runtime/install/xbox_disc.cpp:
 file system, XEX2 and XBE headers for the title ID) is written for RecompArch from public
 descriptions of those formats.
 
+## Game patches (recipes)
+
+- **[Slippi](https://slippi.gg)**: Melee's game options are Slippi's Gecko codes, from
+  [Slippi Ishiiruka](https://github.com/project-slippi/Ishiiruka)'s `GALE01r2.ini`, many built
+  from [slippi-ssbm-asm](https://github.com/project-slippi/slippi-ssbm-asm) (GPL-3.0): UCF,
+  widescreen, the tournament rule defaults, Salty Runback, Lagless FoD and more, by Fizzi,
+  Achilles, UnclePunch, Dan Salvato, tauKhan, Magus, Myougi, mirrorbender, Zauron, Datel,
+  donny2112, Jorgasms, strikebowler585, Ptomerty, Cilan and the other Slippi contributors
+  (`recipes/gc/melee/options/`, under the GPL-3.0).
+- **[Melee Unlocked](https://github.com/Hero88go/melee-unlocked)** by Hero88go and its
+  contributors (GPL-3.0-or-later): the PAL stock icon codes, and the reference for how to
+  recompile Melee with patches as options (each code compiled both ways, switched while
+  playing). Its copy of the Melee decompilation's symbol list (from
+  [doldecomp/melee](https://github.com/doldecomp/melee)) was used to check the recipe's
+  SDK addresses.
+
 ## Ideas and references
 
 These projects inspired parts of RecompArch's design or plans. No code from the GPL-3.0

@@ -96,12 +96,44 @@ struct PPCRegionCode
     uint32_t dolSize;
     // The code mods built in, one "folder=fingerprint" line each (tools/code_mods.py), or ""
     const char* codeMods;
+    // The game's options (recipe "options", tools/stage.py): Gecko codes compiled both ways,
+    // switched while playing (runtime/gecko/gecko.cpp); nullptr if none (or older code)
+    const struct PPCGameOption* options;
+    uint32_t optionCount;
+    // The inserted Gecko codes' (C2) words, put at their cave addresses (from caveBase, in
+    // the code handler's area) when the game starts: codes that read data from their own
+    // PowerPC find it there; nullptr if none
+    const uint32_t* caveWords;
+    uint32_t caveBase, caveCount;
 };
 
 struct PPCDolPatch
 {
     uint32_t offset, size;           // where in main.dol, how many bytes
     const uint8_t* data;
+};
+
+// main.dol's bytes where a game option writes data: put back when it is turned off
+struct PPCOptionRestore
+{
+    uint32_t addr, size;
+    const uint8_t* data;
+};
+
+struct PPCGameOption
+{
+    const char* id;                  // config.ini key ("ucf")
+    const char* name;                // shown in the settings
+    const char* group;               // heading it is listed under ("" = none)
+    const char* about;               // what it does (help text)
+    const char* credit;              // who made it
+    const char* setting;             // a setting it follows instead of its own switch
+                                     // ("widescreen": Video > Widescreen), or ""
+    bool defaultOn;
+    const char* codes;               // its Gecko codes as text: the code engine runs their
+                                     // data writes every frame while it is on
+    const PPCOptionRestore* restores;
+    uint32_t restoreCount;
 };
 
 struct PPCModuleCode
@@ -134,6 +166,11 @@ extern uint32_t g_tasProbe[16];   // read-only test probes (tools/recomp.py PROB
 // a Gecko insert-assembly code inside an if-block, compiled in by tools/recomp.py: true once
 // the code engine has reached it with the execution on (runtime/gecko/gecko.cpp)
 bool Gecko_HookOn(uint32_t key);
+// Game options (PPCGameOption): 1 while option n is on. Written by the code engine at the
+// start of a frame (runtime/gecko/gecko.cpp), read by the code compiled both ways.
+#define PPC_MAX_OPTIONS 256
+extern volatile uint8_t g_ppcOptions[PPC_MAX_OPTIONS];
+#define PPC_OPTION_ON(n) (g_ppcOptions[n] != 0)
 // Set by Region_Select for the shared code: the release being played, and per address that
 // differs between a game's releases its offset from the first one's. Defined by the runtime
 // (cpu.cpp) and shared by every game in the exe, so the array has a fixed capacity.

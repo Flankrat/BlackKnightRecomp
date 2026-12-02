@@ -81,6 +81,8 @@ struct GeckoMemory
     std::function<void(uint32_t, uint32_t)> write32;
     std::function<bool(uint32_t)> isCode;     // address inside the game's recompiled code (.text)
     std::function<void(uint32_t)> hookOn;     // an insert-assembly code was reached (Gecko_HookKey)
+    // writes into the code are compiled in already (game options): skip them without a report
+    bool codeCompiledIn = false;
 };
 
 // True for addresses the engine may touch: MEM1 and MEM2, cached or uncached.

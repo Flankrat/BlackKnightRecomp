@@ -1,0 +1,36 @@
+* Codes from Melee Unlocked (https://github.com/Hero88go/melee-unlocked, port/recomp/gecko.py
+* PORT_CODES, Dec 1 2026; GPL-3.0-or-later), for the game options in options.json. Melee
+* Unlocked's other port codes are covered by Slippi's parts here: its unlock-all switch is
+* "Unlock All Characters and Stages", its offline results screen is "Salty Runback" turned
+* off, and its screen-shake switch is "Disable Screen Shake". See README.md and LICENSE.
+
+$Melee Unlocked: PAL Stock Icons
+*The stock row's root joint at 0.85 scale and y -21, as on PAL.
+*Credit: UnclePunch (PAL stock icons), Melee Unlocked (port)
+C22F9A3C 00000007
+48000021 7C8802A6
+80640000 907D002C
+907D0030 80640004
+907D003C 48000010
+4E800021 3F59999A
+C1A80000 801D0014
+60000000 00000000
+
+$Melee Unlocked: PAL Stock Icons, lost stocks leave the screen
+*With the row scaled down, a lost stock's icon would end its drop still on screen: at
+*802F84C8 (ifStock_802F8298, lost-stock branch) the icon is hidden (HSD_JObjSetFlagsAll,
+*JOBJ_HIDDEN) once its drop counter reaches 9. A stock that comes back is shown again by
+*the game's own loop.
+*Credit: Melee Unlocked
+C22F84C8 0000000B
+38830209 89840000
+280C0009 41800044
+7C0802A6 9421FFE0
+90010024 90610008
+9081000C 7F63DB78
+38800010 3D808037
+618C1D9C 7D8903A6
+4E800421 80610008
+8081000C 80010024
+7C0803A6 38210020
+60000000 00000000

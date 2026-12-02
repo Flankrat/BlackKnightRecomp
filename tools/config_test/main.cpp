@@ -95,6 +95,18 @@ int main()
     CHECK(Config_Save());
     CHECK(PathsValue(b / "config.ini", "data") == "game/RENE8P");
 
+    // game options ([Options]): saved and read back by "<game ID>.<id>", keys kept as written
+    g_config = Config{};
+    Config_Load((a / "config.ini").string());
+    g_config.gameOptions["GALE01.ucf"] = true;
+    g_config.gameOptions["GALE01.salty_runback"] = false;
+    CHECK(Config_Save());
+    g_config = Config{};
+    Config_Load((a / "config.ini").string());
+    CHECK(g_config.gameOptions.size() == 2);
+    CHECK(g_config.gameOptions.count("GALE01.ucf") && g_config.gameOptions["GALE01.ucf"]);
+    CHECK(g_config.gameOptions.count("GALE01.salty_runback") && !g_config.gameOptions["GALE01.salty_runback"]);
+
     // a folder whose name only starts like the program folder ("ProgramA2") is outside it
     fs::create_directories(tmp / "ProgramA2" / "game");
     g_config = Config{};

@@ -3,6 +3,8 @@
 #include "../config.h"
 #include "../game.h"
 #include "../game_addrs.h"
+#include "../cpu/ppc_context.h"
+#include "../gecko/gecko.h"
 #include "../gx/video.h"
 #include "../input/gamepad.h"
 #include "../input/wiimote_real.h"
@@ -395,6 +397,35 @@ void SystemTab(SettingsHost host)
     ImGui::TextDisabled("Settings file: %s", Config_Path().c_str());
 }
 
+// Game options (gecko.h): the game's own patches the build compiled in, each on or off at
+// once while playing, under its group's heading; the help line says what it does and who
+// made it. An option that follows a setting (Video > Widescreen) is switched there.
+void OptionsTab(SettingsHost host)
+{
+    (void)host;   // options switch at the next frame in game, and apply from the start otherwise
+    static std::string help;   // the hovered option's text (s_help points here)
+    const char* lastGroup = nullptr;
+    for (uint32_t i = 0; i < GameOptions_Count(); i++)
+    {
+        const PPCGameOption& o = GameOptions_Get(i);
+        if (*o.setting) continue;
+        if (!lastGroup || strcmp(lastGroup, o.group) != 0)
+        {
+            ImGui::SeparatorText(*o.group ? o.group : "Options");
+            lastGroup = o.group;
+        }
+        bool on = GameOptions_IsOn(i);
+        ImGui::PushID((int)i);
+        if (ImGui::Checkbox(o.name, &on)) GameOptions_Set(i, on);
+        ImGui::PopID();
+        if (ImGui::IsItemHovered() || ImGui::IsItemFocused())
+        {
+            help = std::string(o.about) + (*o.credit ? std::string(" (by ") + o.credit + ")" : "");
+            s_help = help.c_str();
+        }
+    }
+}
+
 void ModsTab(SettingsHost host)
 {
     const char* help = nullptr;
@@ -468,6 +499,7 @@ void SettingsUI_Draw(SettingsHost host)
         {
             if (UiWii()) tabs.push_back({ "Audio", AudioTab });
             tabs.push_back({ "System", SystemTab });
+            if (GameOptions_Count()) tabs.push_back({ "Game options", OptionsTab });
         }
         // test aid: BKR_UI_SHOT_SUBTAB=<tab name> opens that tab first (UI screenshots)
         static const char* shotTab = getenv("BKR_UI_SHOT_SUBTAB");

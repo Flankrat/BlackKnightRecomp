@@ -38,6 +38,7 @@ prebuilt game programs: you build them from your own disc images.
 | Sonic Riders: Zero Gravity | Wii | USA `RS9E8P` | **Playable**: story races with a controller; Wii Remote and GameCube controller input |
 | Super Paper Mario | Wii | USA `R8PE01` | Runs fully recompiled at 60 fps through the opening cutscenes; play-testing in progress |
 | Paper Mario: The Thousand-Year Door | GameCube | USA `G8ME01` | **Plays** from a new file into Rogueport: cutscenes, the stage curtains, the boat flipping around and battles work; play-testing in progress |
+| Super Smash Bros. Melee | GameCube | USA `GALE01` (1.02) | **Plays**: menus, character and stage select, VS. matches. 31 game options from [Slippi](https://slippi.gg) and [Melee Unlocked](https://github.com/Hero88go/melee-unlocked) (UCF, widescreen, unlock all, tournament rules, PAL stock icons, ...), switched while playing; play-testing in progress |
 | Sonic Free Riders | Xbox 360 | USA/Europe (title `5345084D`) | Builds and runs the opening movie and attract mode. **Not playable yet**: the game is Kinect-only; gamepad controls are being added |
 | Sonic Riders | Xbox | USA (title `53450087`) | Recompiled (7,244 functions) and builds; the game code runs, but it stalls before opening its window. Bring-up in progress |
 
@@ -168,8 +169,19 @@ internal resolution and rumble; it passes them to the game's program on every st
 * `language`, `pause_on_focus_loss`, `rumble`, `remote_speaker`.
 * `controller1` ... `controller4`: auto, gamecube, wiiremote, realwiiremote or none.
 * `[Input]` and `[Keyboard]`: button, key and mouse bindings.
+* `[Options]`: the game options, `<game ID>.<option> = on` or `off` (see below).
 * `[Paths]` `data`, `iso`, `mods`: stored relative to the program's folder, so a program
   folder can be copied or moved.
+
+**Game options.** A game's recipe can bring patches the player switches on and off while
+playing, in the settings' **Game options** tab (in game: View button or F1). They are Gecko
+codes compiled into the program both ways: each changed instruction is recompiled in its
+original and its patched form, each inserted code (C2) inside an `if` on its switch, and
+the codes' writes to data run every frame while the option is on (and main.dol's values are
+put back when it is turned off). Most take effect at once; some at the next match or screen
+that sets them up. Melee has 31 (Slippi's General Codes split into their parts, Slippi's
+optional codes and Melee Unlocked's PAL stock icons; `recipes/gc/melee/options/README.md`);
+its widescreen code follows the Video tab's Widescreen setting.
 
 ## Crash reports
 
@@ -422,6 +434,13 @@ Thanks to the Dolphin team.
 combined with GPL-2.0-only code in one program, so Xbox and Xbox 360 games are separate
 programs that the launcher only starts, and their files never take code from the rest of
 RecompArch.
+
+**Exception: `recipes/gc/melee/options/` is under the GPL-3.0** (its LICENSE file): Melee's
+game options are Gecko codes from Slippi (built from slippi-ssbm-asm, GPL-3.0) and Melee
+Unlocked (GPL-3.0-or-later), with their authors' credit. They are data the build compiles
+into Melee's program, so that program combines GPL-3.0 code with this GPL-2.0-only runtime;
+like every game's program it also contains the game's own code, so it is for your own use
+and is never shared.
 
 The programs also contain [Dear ImGui](https://github.com/ocornut/imgui) (MIT),
 [nod](https://github.com/encounter/nod) (MIT), [libarchive](https://libarchive.org)

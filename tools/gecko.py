@@ -22,6 +22,12 @@ in place of the hooked instruction, and the code's last word, which the real han
 overwrites with a branch back, becomes a jump to the next instruction. Assembly run every
 frame (C0) is not supported yet ("unsupported").
 
+A game option's codes (Code.option set: recipe "options", tools/stage.py) are never baked:
+their writes into the code are "switched" (compiled both ways, the option picks the
+instruction while playing), their C2 codes are inserted with the option as the switch, and
+their data writes stay runtime codes, with main.dol's bytes there kept ("restores") so the
+program can put them back when the option is turned off.
+
 The runtime and unsupported codes are listed in the result (tools/stage.py writes them to
 out/<id>/staging/staged.json) so they are never silently dropped. The program itself runs
 runtime codes every frame from gecko/<game ID>.ini/.txt/.gct next to the exe
@@ -59,6 +65,7 @@ from dol import Dol   # noqa: E402
 DEFAULT_BA = 0x80000000          # base address after boot and after every E0 terminator
 GCT_MAGIC = b'\x00\xd0\xc0\xde\x00\xd0\xc0\xde'
 CAVE_BASE = 0x80001800           # where inserted (C2) assembly is placed (see Result.caves)
+CAVE_END = 0x80003000            # the OS's globals start here: the caves must end before it
 
 
 class Code:
@@ -69,6 +76,7 @@ class Code:
         self.lines = lines
         self.source = source     # file it came from, for reports
         self.placeholder = None  # a line with a value still to fill in ("0000XXXX"), if any
+        self.option = None       # index of the game option it belongs to (switched while playing)
 
     def __repr__(self):
         return f'<Code {self.name!r} {len(self.lines)} lines>'
@@ -170,19 +178,26 @@ class Result:
 
     def __init__(self):
         self.baked = []        # (code name, address, bytes) applied to main.dol
-        self.inserted = []     # (code name, address, [words], guarded) C2/F2 assembly, lifted into the function
+        # (code name, address, [words], guard) C2/F2 assembly, lifted into the function.
+        # guard: None (always), 'hook' (inside an if-block: the code engine turns it on) or
+        # the index of the game option that switches it
+        self.inserted = []
+        # (code name, address, new word, option index): a game option's write into the
+        # game's code, compiled both ways (the option picks the instruction while playing)
+        self.switched = []
+        self.restores = []     # (option index, address, bytes): main.dol's data an option writes
         self.runtime = []      # (code name, [(hi, lo), ...] of the entry, reason)
         self.unsupported = []  # (code name, reason)
 
     def caves(self):
-        """(code name, address, cave address, words, guarded) of each inserted code. The cave
+        """(code name, address, cave address, words, guard) of each inserted code. The cave
         address is where the inserted PowerPC "is" for the recompiler: its own branch targets
         and return addresses. Nothing is written there; the addresses are the Gecko code
         handler's area (from 80001800), which no game's code uses, so they never meet a real
-        function. guarded: inside an if-block, so the program turns it on at run time."""
+        function. guard: see inserted."""
         out, cave = [], CAVE_BASE
-        for n, a, words, guarded in self.inserted:
-            out.append((n, a, cave, words, guarded))
+        for n, a, words, guard in self.inserted:
+            out.append((n, a, cave, words, guard))
             cave += 4 * len(words)
         return out
 
@@ -190,8 +205,12 @@ class Result:
         return {
             'baked': [{'code': n, 'addr': f'{a:08X}', 'size': len(b)} for n, a, b in self.baked],
             'inserted': [{'code': n, 'addr': f'{a:08X}', 'cave': f'{c:08X}', 'words': [f'{w:08X}' for w in ws],
-                          'guard': f'{hook_key(a, ws):08X}' if g else None}
+                          'guard': f'{hook_key(a, ws):08X}' if g == 'hook' else None,
+                          'option': g if isinstance(g, int) else None}
                          for n, a, c, ws, g in self.caves()],
+            'switched': [{'code': n, 'addr': f'{a:08X}', 'word': f'{w:08X}', 'option': o}
+                         for n, a, w, o in self.switched],
+            'restores': [{'option': o, 'addr': f'{a:08X}', 'bytes': b.hex().upper()} for o, a, b in self.restores],
             'runtime': [{'code': n, 'lines': [f'{h:08X} {l:08X}' for h, l in ls], 'reason': r}
                         for n, ls, r in self.runtime],
             'unsupported': [{'code': n, 'reason': r} for n, r in self.unsupported],
@@ -251,6 +270,30 @@ def _text_target(dol, addr, size):
     return s is not None and s.kind == 'text' and addr + size <= s.end
 
 
+def _switch_words(dol, addr, data):
+    """A write of data at addr into the game's code, as whole instructions: [(address, new
+    word)], each the original instruction with the written bytes laid over it."""
+    out = []
+    first, last = addr & ~3, (addr + len(data) + 3) & ~3
+    for a in range(first, last, 4):
+        s = dol.section_at(a)
+        word = bytearray(s.data[a - s.addr:a - s.addr + 4])
+        for k in range(4):
+            if addr <= a + k < addr + len(data):
+                word[k] = data[a + k - addr]
+        out.append((a, struct.unpack('>I', bytes(word))[0]))
+    return out
+
+
+def _dol_bytes(dol, addr, size):
+    """main.dol's bytes at [addr, addr+size), or None when not all in one section (memory
+    the DOL doesn't fill: BSS, the heap)."""
+    s = dol.section_at(addr)
+    if s is None or addr + size > s.end or addr - s.addr + size > len(s.data):
+        return None
+    return bytes(s.data[addr - s.addr:addr - s.addr + size])
+
+
 def classify(codes, dol):
     """Sort the codes (in order, as one list like the code handler runs them) into a Result.
 
@@ -297,9 +340,17 @@ def classify(codes, dol):
                 else:
                     data = _write_bytes(hi, lo, entry[1:])
                     if _text_target(dol, addr, len(data)):
-                        res.baked.append((code.name, addr, data))
+                        if code.option is None:
+                            res.baked.append((code.name, addr, data))
+                        else:      # compiled both ways
+                            for a, w in _switch_words(dol, addr, data):
+                                res.switched.append((code.name, a, w, code.option))
                     else:
                         res.runtime.append((code.name, entry, 'writes data memory (re-applied every frame)'))
+                        orig = _dol_bytes(dol, addr, len(data))
+                        if code.option is not None and orig is not None:
+                            # main.dol's value, put back when the option is turned off
+                            res.restores.append((code.option, addr, orig))
                 i += n
             elif 0x20 <= ct < 0x40:
                 # if-conditional; address bit 0 set means "endif, then if" (depth unchanged)
@@ -324,6 +375,8 @@ def classify(codes, dol):
                 target_ok = dol.section_at(lo) is not None and dol.section_at(lo).kind == 'text'
                 if depth or not ba_static:
                     res.runtime.append((code.name, [lines[i]], 'branch write depends on game state'))
+                elif _text_target(dol, addr, 4) and target_ok and code.option is not None:
+                    res.switched.append((code.name, addr, insn, code.option))
                 elif _text_target(dol, addr, 4) and target_ok:
                     res.baked.append((code.name, addr, struct.pack('>I', insn)))
                 else:
@@ -354,11 +407,16 @@ def classify(codes, dol):
                     res.unsupported.append((code.name, f'F2 at {addr:08X}: checksum doesn\'t match this main.dol '
                                                        '(a console wouldn\'t insert it either)'))
                 else:
-                    for old in [x for x in res.inserted if x[1] == addr]:
-                        res.inserted.remove(old)   # like the real handler: the later code wins
+                    # inside an if-block the code engine turns it on; a game option's code is
+                    # switched by its option (both: the engine, which runs only while it's on)
+                    guard = 'hook' if depth else code.option
+                    for old in [x for x in res.inserted if x[1] == addr and x[3] == guard]:
+                        # like the real handler: the later code wins. Codes with other
+                        # switches stay: tools/recomp.py runs the latest one switched on
+                        res.inserted.remove(old)
                         res.unsupported.append((old[0], f'insert assembly at {addr:08X} replaced by {code.name!r} '
                                                         '(same address)'))
-                    res.inserted.append((code.name, addr, words, depth > 0))
+                    res.inserted.append((code.name, addr, words, guard))
                 i += 1 + n
             elif kind == 0xCC:
                 res.runtime.append((code.name, [lines[i]], 'on/off switch'))
@@ -442,8 +500,11 @@ def main(argv):
     for n, a, b in res.baked:
         print(f'baked        {a:08X} {len(b):4} bytes  {n}')
     for n, a, c, ws, g in res.caves():
-        when = f'; inside an if-block: switch {hook_key(a, ws):08X}' if g else ''
+        when = (f'; inside an if-block: switch {hook_key(a, ws):08X}' if g == 'hook' else
+                f'; game option {g}' if g is not None else '')
         print(f'inserted     {a:08X} {len(ws):4} words  {n}  (recompiled into its function; cave {c:08X}{when})')
+    for n, a, w, o in res.switched:
+        print(f'switched     {a:08X} {w:08X}  {n}  (game option {o}: compiled both ways)')
     for n, ls, r in res.runtime:
         print(f'runtime      {ls[0][0]:08X} {ls[0][1]:08X}  {n}: {r}')
     for n, r in res.unsupported:

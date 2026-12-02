@@ -22,6 +22,9 @@ Gecko codes, in this order (see tools/gecko.py for what happens to each code):
      (paths relative to the recipe folder)
   2. --gecko <game ID>=<file> arguments (any path; repeatable)
   3. the code mods' Gecko files
+  4. the game options' codes (recipe.json "options": a JSON file naming each option's codes;
+     load_options): compiled both ways and switched while playing, never baked
+     (docs/adding-a-game.md "Game options"); staged.json "options", "switched", "restores"
 Only codes that write the game's code (.text) are baked in; inserted assembly (C2) is listed
 in out/<id>/staging/staged.json ("inserted") for tools/recomp.py to recompile into the
 function it hooks; the others are listed there too ("runtime", "unsupported") and printed
@@ -67,6 +70,47 @@ def gecko_files(region, argv):
         if not os.path.exists(f):
             sys.exit(f'{region.game_id}: Gecko code file {f} does not exist')
     return files
+
+
+def load_options(region):
+    """The game's options (recipe.json "options": a JSON file in the recipe folder) for this
+    release: ([option entries for staged.json], [their Gecko codes, each marked with its
+    option's index]). An option is a set of Gecko codes the player switches while playing
+    (see the module doc); its codes come from the files under "codes" for this game ID."""
+    spec = CONFIG.get('options')
+    if not spec:
+        return [], []
+    path = game_file(*spec.split('/'))
+    with open(path, encoding='utf-8') as fp:
+        data = json.load(fp)
+    folder = os.path.dirname(path)
+    files = [os.path.join(folder, *f.split('/')) for f in data.get('codes', {}).get(region.game_id, [])]
+    if not files:
+        return [], []
+    by_name = {}
+    for f in files:
+        for c in gecko.load(f):
+            by_name[c.name] = c
+    entries, codes, used = [], [], set()
+    for idx, opt in enumerate(data['options']):
+        mine = []
+        for n in opt['codes']:
+            if n not in by_name:
+                sys.exit(f'{spec}: option {opt["id"]}: no code named {n!r} in {", ".join(files)}')
+            c = by_name[n]
+            c.option = idx
+            mine.append(c)
+            used.add(n)
+        codes += mine
+        # the codes as text for the program's code engine (runtime/gecko/gecko.cpp), which
+        # runs an option's data writes every frame while it is on
+        text = ''.join(f'${c.name}\n' + ''.join(f'{h:08X} {lo:08X}\n' for h, lo in c.lines) for c in mine)
+        entries.append({k: opt.get(k, '') for k in ('id', 'name', 'group', 'about', 'credit')}
+                       | {'default': bool(opt.get('default')), 'setting': opt.get('setting', ''), 'codes': text})
+    for n in by_name:
+        if n not in used:
+            print(f'{region.game_id}: note: {spec}: the code {n!r} is in no option (not used)')
+    return entries, codes
 
 
 def _write_if_changed(path, data):
@@ -239,6 +283,11 @@ def stage(region, argv):
         if m.for_release(region.game_id):
             files += m.gecko_for(region.game_id)
     codes = [c for f in files for c in gecko.load(f)]
+    # the game's options: their codes go last, after a full terminator (E0, base address
+    # 80000000), so an if-block or base address left open by the codes above can't reach them
+    options, option_codes = load_options(region)
+    if option_codes:
+        codes += [gecko.Code('(end of the code files)', [(0xE0000000, 0x80008000)])] + option_codes
     res = gecko.classify(codes, Dol(modded)) if codes else gecko.Result()
     staged = gecko.apply(modded, Dol(modded), res.baked) if res.baked else modded
 
@@ -250,6 +299,9 @@ def stage(region, argv):
         'staged_sha1': gecko.sha1(staged),
         'gecko_files': files,
         **res.to_json(),
+        # the game's options (load_options), in order: the index is the option's number in
+        # the generated code ("option" in "inserted", "switched" and "restores")
+        'options': options,
         # code mods: what each did here, and their C++ hooks (tools/recomp.py compiles them in)
         'mods': mod_reports,
         'hooks': [{'mod': m.name, 'file': p} for m in mods if m.for_release(region.game_id) for p in m.hooks],
@@ -274,13 +326,32 @@ def report(region, info):
         print(f'  mod {hk["mod"]}: C++ hooks {os.path.basename(hk["file"])}')
     for line in info.get('module_report', []):
         print(f'  {line}')
+    ins = info.get('inserted', [])
+    end = max((int(c['cave'], 16) + 4 * len(c['words']) for c in ins), default=gecko.CAVE_BASE)
+    if end > gecko.CAVE_END:
+        # the program writes the codes' words there (runtime/gecko/gecko.cpp): past CAVE_END
+        # they would overwrite the OS's globals
+        print(f'  warning: the inserted codes need {end - gecko.CAVE_BASE} bytes from {gecko.CAVE_BASE:08X}, more than '
+              f'the {gecko.CAVE_END - gecko.CAVE_BASE} there are; the game will break. Use fewer codes.')
+    opts = info.get('options', [])
+    if opts:
+        switched = len(info.get('switched', []))
+        hooked = sum(1 for c in info.get('inserted', []) if c.get('option') is not None)
+        print(f'  {len(opts)} game options: {switched} instructions and {hooked} inserted codes compiled both '
+              f'ways, {len(info.get("restores", []))} data writes put back when turned off')
     for c in info.get('inserted', []):
+        if c.get('option') is not None:
+            continue                     # counted above
         print(f'  inserted: {c["code"]}: assembly at {c["addr"]} ({len(c["words"])} words), '
               'recompiled into the function there')
         if c.get('guard'):
             print(f'    inside an if-block: it runs once the program reaches it with the if true, so put the '
                   f'same code file in gecko/{region.game_id}.ini next to the program (switch {c["guard"]})')
+    # an option's data writes run in the program while it is on (nothing to do for them)
+    option_codes = {ln[1:] for o in opts for ln in o['codes'].splitlines() if ln.startswith('$')}
     for r in info['runtime']:
+        if r['code'] in option_codes:
+            continue
         print(f'  note: {r["code"]}: {r["lines"][0]}: {r["reason"]} - not baked in; it runs every frame '
               'when its code file is gecko/<game ID>.ini next to the program (runtime/gecko)')
     for u in info['unsupported']:

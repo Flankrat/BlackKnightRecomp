@@ -36,7 +36,7 @@ There is no default single game. Details:
 
 | File | What it holds | Used by |
 |---|---|---|
-| `recipe.json` | Title, console (`gc` or `wii`; the recipe lives in `recipes/<console>/`), core (`core_gc_wii`; recipes for cores this checkout doesn't have are skipped by CMake), standalone program name and title (`app_name`, `app_title`), release names ("USA, Europe or Japan"), GameBanana id, motion profile (`sword` or empty), disc symbol file, HOME menu module, releases (game ID, name, generated-code namespace, and a `module` the release links at run time, or several `modules` that take turns at one place: see "Code modules"), optional `input_actions` (the game's names for the 12 Wii Remote button bindings, shown in the settings), optional `gecko` (Gecko code files per game ID, see below) | CMake (the game table, `game_registry.cpp`), `tools/game_config.py`, `tools/regions.py` |
+| `recipe.json` | Title, console (`gc` or `wii`; the recipe lives in `recipes/<console>/`), core (`core_gc_wii`; recipes for cores this checkout doesn't have are skipped by CMake), standalone program name and title (`app_name`, `app_title`), release names ("USA, Europe or Japan"), GameBanana id, motion profile (`sword` or empty), disc symbol file, HOME menu module, releases (game ID, name, generated-code namespace, and a `module` the release links at run time, or several `modules` that take turns at one place: see "Code modules"), optional `input_actions` (the game's names for the 12 Wii Remote button bindings, shown in the settings), optional `gecko` (Gecko code files per game ID, see below), optional `options` (the game options' JSON file, see "Game options") | CMake (the game table, `game_registry.cpp`), `tools/game_config.py`, `tools/regions.py` |
 | `game_addrs.txt` | Game addresses by name, written down for the reference (first) release | `tools/game_addrs.py` |
 | `game_addrs.inc` | Generated: every address in every release | runtime (`game_addrs.h`, `region.cpp`, `tas.cpp`), recompiler |
 | `sdk_names.txt` | SDK function names matched against Dolphin's signature database | `tools/build_generated.py` -> `tools/sigdb.py` |
@@ -110,6 +110,52 @@ Writes into the game's own code are skipped (the recompiled code doesn't read it
 instructions from memory: bake those in at build time); an unknown code type turns off
 only that code. Everything skipped is logged once in the program's log. Tests:
 `recomparch_gecko_test`.
+
+### Game options (Gecko codes switched while playing)
+
+A recipe can make Gecko codes into options the player switches on and off while the game
+runs (Settings > Game options, `config.ini` `[Options]`): recipe.json
+`"options": "options/options.json"`, a JSON file in the recipe folder:
+
+```json
+{
+    "codes": { "GALE01": ["slippi_GALE01.txt"] },
+    "options": [
+        { "id": "ucf", "name": "UCF 0.84", "group": "Gameplay", "about": "What it does.",
+          "credit": "Who made it", "default": false, "codes": ["Required: General Codes: UCF 0.84"] }
+    ]
+}
+```
+
+`codes` lists the code files per game ID (paths relative to the JSON file; plain lists or
+Dolphin INIs), and each option names its codes in them. `setting: "widescreen"` makes an
+option follow Video > Widescreen instead of a switch of its own. `tools/stage.py` reads the
+codes after the release's other Gecko codes (after a full terminator) and `tools/gecko.py`
+sorts them like any code, except that nothing of an option is baked:
+
+- a write into the game's code (`00`-`06`, `C6`) is compiled **both ways**: the recompiler
+  emits `if (PPC_OPTION_ON(n)) { the option's instruction } else { the game's }` at that
+  address (`FuncGen.plain`), and branch targets of both get labels;
+- inserted assembly (`C2`) is compiled inside `if (PPC_OPTION_ON(n)) { ... }`, falling
+  back to the game's instruction; codes of several options at one address are tried latest
+  first;
+- writes to data run in the program's code engine every frame while the option is on, and
+  main.dol's values there are written back when it is turned off (`restores` in
+  staged.json).
+
+The generated code holds the options (`PPCRegionCode::options`: id, name, group, about,
+credit, the codes as text, the bytes to put back) and the inserted codes' words, which the
+program writes at their cave addresses (80001800-80003000, the code handler's area; the
+build warns past it): some codes read data from their own PowerPC (`bl` to a `blrl` just
+before the data). The recompiler also handles a code calling a routine of its own (`bl`
+inside the code, `blr` back to it) and jumping back into the hooked function by address
+(`lis`/`ori`/`mtctr`/`bctr` to a label instead of an indirect jump). At the start of each
+frame the program applies the switches (`g_ppcOptions`), puts data back for options turned
+off and runs the enabled options' data writes (`runtime/gecko/gecko.cpp`). A TAS script
+switches an option with `option <id> on|off` (docs/tas.md).
+
+An option that changes how something is set up (a HUD built at the start of a match) shows
+from the next time the game sets that up; the option's `about` should say so.
 
 ## Code mods
 

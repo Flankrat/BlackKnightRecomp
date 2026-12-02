@@ -1,0 +1,225 @@
+{
+    "_comment": "Melee's game options: Gecko codes compiled both ways and switched while playing (Settings > Game options; tools/stage.py load_options). codes: the code files per game ID (this folder); each option names its codes in them. setting: an option that follows a setting instead of its own switch. All are off by default except widescreen, which follows Video > Widescreen. The codes come from Slippi and Melee Unlocked (README.md, LICENSE).",
+    "codes": {
+        "GALE01": ["slippi_GALE01.txt", "melee_unlocked_GALE01.txt"]
+    },
+    "options": [
+        {
+            "id": "widescreen", "setting": "widescreen", "group": "Display",
+            "name": "Widescreen 16:9",
+            "about": "Melee drawn for a 16:9 screen: a wider camera, with the HUD, name tags and off-screen bubbles placed for it. Follows Video > Widescreen.",
+            "credit": "Dan Salvato, mirrorbender, Achilles1515, UnclePunch",
+            "codes": ["Optional: Widescreen 16:9"]
+        },
+        {
+            "id": "pal_stock_icons", "group": "Display",
+            "name": "PAL stock icons",
+            "about": "The smaller, lower stock icons of the PAL release; a lost stock's icon drops off the screen. From the next match on.",
+            "credit": "UnclePunch, Melee Unlocked",
+            "codes": ["Melee Unlocked: PAL Stock Icons", "Melee Unlocked: PAL Stock Icons, lost stocks leave the screen"]
+        },
+        {
+            "id": "center_2p_hud", "group": "Display",
+            "name": "Center the HUD in 2-player matches",
+            "about": "With two players, their damage percentages sit in the middle of the screen instead of at their port positions.",
+            "credit": "UnclePunch, Fizzi",
+            "codes": ["Optional: Center Align 2P HUD"]
+        },
+        {
+            "id": "no_screen_shake", "group": "Display",
+            "name": "No screen shake",
+            "about": "The screen doesn't shake on hits, KOs and collisions.",
+            "credit": "Achilles1515",
+            "codes": ["Optional: Disable Screen Shake"]
+        },
+        {
+            "id": "flash_red_lcancel", "group": "Display",
+            "name": "Flash red on a missed L-cancel",
+            "about": "A character flashes red when an aerial lands without a successful L-cancel.",
+            "credit": "Achilles1515, Fizzi",
+            "codes": ["Optional: Flash Red on Failed L-Cancel"]
+        },
+        {
+            "id": "friendly_indicators", "group": "Display",
+            "name": "Show teammate indicators",
+            "about": "A heart over your teammate in team matches (and \"YOU\" over your own character online, which this program doesn't have).",
+            "credit": "Fizzi, UnclePunch",
+            "codes": ["Optional: Show Friendly Player Indicators: IndicateLocalPlayer", "Optional: Show Friendly Player Indicators: ShowAllyIndicator"]
+        },
+        {
+            "id": "hide_invisible_nametags", "group": "Display",
+            "name": "Hide name tags of invisible characters",
+            "about": "A character who is invisible (Cloaking Device) doesn't give away where it is with its name tag.",
+            "credit": "Slippi General Codes",
+            "codes": ["Required: General Codes: Hide Nametag When Invisible"]
+        },
+        {
+            "id": "lagless_fod", "group": "Stages",
+            "name": "Lagless Fountain of Dreams",
+            "about": "Fountain of Dreams without its particles and water reflection, which make the original slow down.",
+            "credit": "Achilles, Myougi, Dan Salvato",
+            "codes": ["Recommended: Lagless FoD"]
+        },
+        {
+            "id": "freeze_fd", "group": "Stages",
+            "name": "Freeze the Final Destination background",
+            "about": "Final Destination's background stays the same instead of changing through the match.",
+            "credit": "Fizzi",
+            "codes": ["Optional: Freeze Final Destination Background"]
+        },
+        {
+            "id": "no_fod_doubles", "group": "Stages",
+            "name": "No Fountain of Dreams in doubles",
+            "about": "A random stage pick in a team match never lands on Fountain of Dreams.",
+            "credit": "Slippi General Codes",
+            "codes": ["Required: General Codes: Disable FoD During Doubles"]
+        },
+        {
+            "id": "random_stage_music", "group": "Stages",
+            "name": "Random stage music",
+            "about": "Each match plays a random stage's music.",
+            "credit": "UnclePunch",
+            "codes": ["Required: General Codes: Random Stage Music"]
+        },
+        {
+            "id": "ucf", "group": "Gameplay",
+            "name": "UCF 0.84 (Universal Controller Fix)",
+            "about": "Makes dashback, shield drop and SDI work the same on every controller, as used at tournaments. Changes gameplay.",
+            "credit": "Slippi General Codes (UCF: Dan Salvato, tauKhan, and others)",
+            "codes": ["Required: General Codes: UCF 0.84"]
+        },
+        {
+            "id": "neutral_spawn", "group": "Gameplay",
+            "name": "Neutral spawn points",
+            "about": "In 2-player and team matches, players start at the tournament neutral spawn points. Changes gameplay.",
+            "credit": "Slippi General Codes",
+            "codes": ["Required: General Codes: NeutralSpawn"]
+        },
+        {
+            "id": "freeze_glitch_fix", "group": "Gameplay",
+            "name": "Fix the freeze glitch",
+            "about": "Fixes a glitch with the Ice Climbers' Nana that can freeze the game. Changes gameplay.",
+            "credit": "Slippi General Codes",
+            "codes": ["Required: General Codes: FreezeGlitchFix"]
+        },
+        {
+            "id": "costume_bound_check", "group": "Gameplay",
+            "name": "Costume check",
+            "about": "A costume number past a character's last costume is turned back into a valid one instead of loading garbage.",
+            "credit": "Slippi General Codes",
+            "codes": ["Required: General Codes: CostumeBoundCheck"]
+        },
+        {
+            "id": "tournament_rules", "group": "Rules",
+            "name": "Tournament rules by default",
+            "about": "VS. rules start as stock matches with 4 stocks, an 8-minute timer, no items and the tournament stages for random picks.",
+            "credit": "Magus",
+            "codes": ["Required: General Codes: Stock Mode", "Required: General Codes: 4 Stocks", "Required: General Codes: 8 Minutes", "Required: General Codes: No Items", "Required: General Codes: Singles Stages"]
+        },
+        {
+            "id": "unlock_all", "group": "Rules",
+            "name": "Unlock all characters and stages",
+            "about": "Every character and stage can be picked, whatever the save file has unlocked.",
+            "credit": "Datel",
+            "codes": ["Required: General Codes: Unlock All Characters and Stages"]
+        },
+        {
+            "id": "no_unlock_messages", "group": "Rules",
+            "name": "No unlock and trophy messages",
+            "about": "Skips the messages about new challengers, features and trophies after a match.",
+            "credit": "Achilles and others",
+            "codes": ["Required: General Codes: Disable Special Messages", "Required: General Codes: Disable Trophy Messages"]
+        },
+        {
+            "id": "salty_runback", "group": "Menus",
+            "name": "Salty Runback (skip the results screen)",
+            "about": "After a VS. match the game goes straight back to character select; hold A and B to play the same match again. Off: the results screen, as in the original.",
+            "credit": "Slippi General Codes",
+            "codes": ["Required: General Codes: Salty Runback"]
+        },
+        {
+            "id": "skip_memcard_prompt", "group": "Menus",
+            "name": "Skip the memory card prompt",
+            "about": "With no memory card, the game starts without asking and doesn't save.",
+            "credit": "Slippi General Codes",
+            "codes": ["Required: General Codes: Skip Memcard Prompt"]
+        },
+        {
+            "id": "faster_css", "group": "Menus",
+            "name": "Faster character select",
+            "about": "Character select loads faster.",
+            "credit": "UnclePunch",
+            "codes": ["Required: General Codes: Faster CSS Load"]
+        },
+        {
+            "id": "lra_stage_load", "group": "Menus",
+            "name": "L+R+A back to character select while a stage loads",
+            "about": "Holding L, R and A while a stage loads goes back to character select.",
+            "credit": "Jorgasms",
+            "codes": ["Required: General Codes: L+R+A Returns to CSS during Stage Load"]
+        },
+        {
+            "id": "dpad_random_stage", "group": "Menus",
+            "name": "D-pad Down at character select for a random stage",
+            "about": "Pressing Down on the D-pad at character select skips stage select with a random stage.",
+            "credit": "Slippi General Codes",
+            "codes": ["Required: General Codes: DPad Down at CSS for Random Stage"]
+        },
+        {
+            "id": "random_css_music", "group": "Menus",
+            "name": "Random character select music",
+            "about": "Character select plays a random song.",
+            "credit": "UnclePunch",
+            "codes": ["Required: General Codes: Random CSS Music v3"]
+        },
+        {
+            "id": "hands_on_hmn", "group": "Menus",
+            "name": "Character select hands start on HMN",
+            "about": "The players' hands start at their HMN/CPU button at character select.",
+            "credit": "Achilles1515",
+            "codes": ["Required: General Codes: CSS Player Hands Default to HMN Button"]
+        },
+        {
+            "id": "gold_winner_names", "group": "Menus",
+            "name": "Winners' names in gold",
+            "about": "At character select, the winners of the last match have their names shown in gold.",
+            "credit": "Slippi General Codes",
+            "codes": ["Required: General Codes: Winners Names are Gold on CSS"]
+        },
+        {
+            "id": "keep_nametag", "group": "Menus",
+            "name": "Closing the door keeps the name tag",
+            "about": "Closing a player's door at character select keeps the name tag that was chosen.",
+            "credit": "Slippi General Codes",
+            "codes": ["Required: General Codes: Closing CSS Door Preserves Nametag"]
+        },
+        {
+            "id": "unplug_closes_door", "group": "Menus",
+            "name": "Unplugging a controller closes its door",
+            "about": "A controller unplugged at character select closes its player's door.",
+            "credit": "Slippi General Codes",
+            "codes": ["Required: General Codes: Unplugging Closes CSS Door"]
+        },
+        {
+            "id": "pause_camera", "group": "Menus",
+            "name": "Free camera while paused",
+            "about": "While paused, the camera moves without limits and the C-stick pans it.",
+            "credit": "strikebowler585, Achilles",
+            "codes": ["Required: General Codes: Unrestricted Camera while Paused", "Required: General Codes: C-Stick Panning while Paused"]
+        },
+        {
+            "id": "cstick_single_player", "group": "Menus",
+            "name": "C-stick in single player",
+            "about": "The C-stick works in the single-player modes as it does in VS. matches.",
+            "credit": "Zauron",
+            "codes": ["Required: General Codes: C-Stick in Single Player"]
+        },
+        {
+            "id": "debug_menu", "group": "Menus",
+            "name": "Debug menu",
+            "about": "The game's developer debug menu, in place of Tournament Melee in the VS. Mode menu; leaving it returns to character select.",
+            "credit": "Magus, donny2112, Achilles",
+            "codes": ["Required: General Codes: Debug Menu", "Required: General Codes: Exiting Debug Menu Returns to CSS"]
+        }
+    ]
+}
