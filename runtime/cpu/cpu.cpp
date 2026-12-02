@@ -163,7 +163,9 @@ static void RelRefresh()
             uint32_t off = Read32(info + 8 * i), size = Read32(info + 8 * i + 4);
             if ((off & 1) && size) { lo = std::min(lo, off & ~1u); hi = std::max(hi, (off & ~1u) + size); }
         }
-        if (hi <= lo) continue;
+        // a module still being linked has section offsets, not addresses, in its table yet
+        // (e.g. 000000cc): not checked until it has them, or it would be reported as different
+        if (hi <= lo || lo < 0x80000000) continue;
         RelActive a{ m, id, info, lo, hi, nullptr };
         auto range = s_relById.equal_range(id);
         for (auto it = range.first; it != range.second && !a.mod; ++it)

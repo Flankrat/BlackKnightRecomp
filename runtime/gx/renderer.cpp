@@ -153,6 +153,33 @@ static void FixDeclarationOrder(ID3DBlob* blob)
         LOG_INFO("shader: moved pixel shader output declarations after the inputs (Wine compiler output, for DXVK)");
 }
 
+// A cached shader file is whole: "DXBC" and the total size in its header (offset 24) equal
+// to the file's size. A program closed while writing one left a cut-off file (e.g. exactly
+// 4096 bytes, one write buffer) that D3D refused every run, so that shader never drew.
+static bool BlobIsWhole(ID3DBlob* b)
+{
+    const uint8_t* p = (const uint8_t*)b->GetBufferPointer();
+    size_t n = b->GetBufferSize();
+    if (n < 32 || memcmp(p, "DXBC", 4) != 0) return false;
+    uint32_t total;
+    memcpy(&total, p + 24, 4);   // little-endian, as the file is
+    return total == n;
+}
+
+// Writes a cache file whole or not at all: to <file>.tmp, then renamed over <file>.
+static void WriteCacheFile(const std::filesystem::path& path, ID3DBlob* blob)
+{
+    std::filesystem::path tmp = path;
+    tmp += L".tmp";
+    if (FILE* f = _wfopen(tmp.c_str(), L"wb"))
+    {
+        bool ok = fwrite(blob->GetBufferPointer(), 1, blob->GetBufferSize(), f) == blob->GetBufferSize();
+        ok = fclose(f) == 0 && ok;
+        std::error_code ec;
+        if (ok) std::filesystem::rename(tmp, path, ec);
+    }
+}
+
 static ID3DBlob* CompileHLSL(const std::string& src, const char* target)
 {
     ID3DBlob* blob = nullptr;
@@ -163,7 +190,8 @@ static ID3DBlob* CompileHLSL(const std::string& src, const char* target)
         fseek(f, 0, SEEK_END);
         long n = ftell(f);
         fseek(f, 0, SEEK_SET);
-        if (n > 0 && SUCCEEDED(D3DCreateBlob((SIZE_T)n, &blob)) && fread(blob->GetBufferPointer(), 1, n, f) == (size_t)n)
+        if (n > 0 && SUCCEEDED(D3DCreateBlob((SIZE_T)n, &blob)) && fread(blob->GetBufferPointer(), 1, n, f) == (size_t)n &&
+            BlobIsWhole(blob))
         {
             fclose(f);
             FixDeclarationOrder(blob);
@@ -182,11 +210,7 @@ static ID3DBlob* CompileHLSL(const std::string& src, const char* target)
     }
     if (err) err->Release();
     FixDeclarationOrder(blob);
-    if (FILE* f = _wfopen(cachePath.c_str(), L"wb"))
-    {
-        fwrite(blob->GetBufferPointer(), 1, blob->GetBufferSize(), f);
-        fclose(f);
-    }
+    WriteCacheFile(cachePath, blob);   // replaces a cut-off one too
     return blob;
 }
 
@@ -658,7 +682,9 @@ static ID3DBlob* LoadCachedBlob(const std::string& src, const char* target)
         fseek(f, 0, SEEK_END);
         long n = ftell(f);
         fseek(f, 0, SEEK_SET);
-        if (n <= 0 || FAILED(D3DCreateBlob((SIZE_T)n, &blob)) || fread(blob->GetBufferPointer(), 1, n, f) != (size_t)n)
+        // a cut-off file counts as none: the shader is compiled again and the file rewritten
+        if (n <= 0 || FAILED(D3DCreateBlob((SIZE_T)n, &blob)) || fread(blob->GetBufferPointer(), 1, n, f) != (size_t)n ||
+            !BlobIsWhole(blob))
         {
             if (blob) blob->Release();
             blob = nullptr;
