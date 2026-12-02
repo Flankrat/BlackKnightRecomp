@@ -36,8 +36,8 @@ prebuilt game programs: you build them from your own disc images.
 |---|---|---|---|
 | Sonic and the Black Knight | Wii | USA `RENE8P`, Europe `RENP8P`, Japan `RENJ8P` | **Playable** from boot to the end, with a normal controller instead of motion controls |
 | Sonic Riders: Zero Gravity | Wii | USA `RS9E8P` | **Playable**: story races with a controller; Wii Remote and GameCube controller input |
-| Super Paper Mario | Wii | USA `R8PE01` | Boots and runs fully recompiled at 60 fps; not played through yet |
-| Paper Mario: The Thousand-Year Door | GameCube | USA `G8ME01` | Boots to the file select with sound and a working memory card; play-testing in progress |
+| Super Paper Mario | Wii | USA `R8PE01` | Runs fully recompiled at 60 fps through the opening cutscenes; play-testing in progress |
+| Paper Mario: The Thousand-Year Door | GameCube | USA `G8ME01` | **Plays** from a new file into Rogueport: cutscenes, the stage curtains, the boat flipping around and battles work; play-testing in progress |
 | Sonic Free Riders | Xbox 360 | USA/Europe (title `5345084D`) | Builds and runs the opening movie and attract mode. **Not playable yet**: the game is Kinect-only; gamepad controls are being added |
 | Sonic Riders | Xbox | USA (title `53450087`) | Recompiled (7,244 functions) and builds; the game code runs, but it stalls before opening its window. Bring-up in progress |
 
@@ -239,6 +239,28 @@ sets that up from any PowerShell window.
    `-DRECOMP_GAMES=<game>` for one game's standalone program (named from its recipe, e.g.
    `ZeroGravityRecomp.exe`). Other presets: `windows-msvc`, `linux-clang`.
 
+### Adding a GameCube or Wii game
+
+```
+out/recomparch_install path/to/your-disc.iso game/<game ID>
+python tools/new_game.py game/<game ID>            # writes recipes/<console>/<game>/
+python tools/build_generated.py                    # with RECOMP_GAME=<game>
+powershell -File tools\package_all.ps1 -Games <game>   # its program, in build/pkg-<game>/
+python tools/new_game.py --probe <game>            # finds the code modules it loads
+```
+
+`new_game.py` makes the recipe from the disc: names and region settings from the header
+and banner, and the SDK functions the runtime needs (thread switching, logging, the
+controller libraries), found by comparing the game with the games that already have a
+recipe (Dolphin's signature names, identical code, the same place among known neighbours).
+Each address says how it was found; the few it isn't sure of are marked for a look. With
+only the other three as references it reproduces the hand-written lists of Thousand-Year
+Door, Super Paper Mario and Zero Gravity exactly, so each game added makes the next one
+easier. `--probe` then runs the new program for 20 seconds, unseen and muted, and adds the
+code modules the game loads to the recipe (rebuild and probe again until it finds nothing).
+What stays by hand is game-specific: 60 FPS patches, motion controls, button names, and
+the bugs a new game turns up. Details: [docs/adding-a-game.md](docs/adding-a-game.md).
+
 ### The game folders (`dist/`)
 
 ```
@@ -300,8 +322,9 @@ in [docs/adding-a-game.md](docs/adding-a-game.md).
   `nand/`), `/dev/es`, `/dev/stm`.
 * **Graphics** (`runtime/gx`): the GX command stream is decoded on its own thread and drawn
   with Direct3D 11 (on Linux through dxvk-native, on Vulkan), with shaders generated per
-  GX state (lighting, texgen, the TEV combiner, indirect textures, fog), EFB copies as
-  render targets, a disk shader cache and HD texture packs.
+  GX state (lighting, texgen, the TEV combiner, indirect textures, fog, z textures), EFB
+  copies as render targets, the pixel engine's bounding box (games measure what they drew,
+  e.g. Thousand-Year Door's paper effects), a disk shader cache and HD texture packs.
 * **Input** (`runtime/input`): the Wii Remote (WPAD) and GameCube controller (PAD) libraries
   are replaced at the API level and fed by the PC's controllers, keyboard and mouse, or a
   real Wii Remote.
@@ -324,6 +347,9 @@ pipeline and runtime (kernel, Direct3D 8 on Direct3D 11, DirectSound, input).
   with log, frame-rate and screenshot checks (see [docs/tas.md](docs/tas.md)).
 * `--capture <frame>` (or Ctrl+F9) writes a per-draw log of one frame; `--profile <start>
   <seconds>` prints a sampling profile.
+* `tools/new_game.py --probe <game>`: a short unseen run of a built game (modules, crash
+  reports); `--test-crash` crashes the program after boot to check the
+  [crash reports](#crash-reports).
 
 ## Licence
 
