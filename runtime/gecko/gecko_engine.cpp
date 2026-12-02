@@ -694,6 +694,16 @@ std::vector<std::string> GeckoEngine::RunFrame()
                 if (act)
                 {
                     uint32_t addr = ptr + off;
+                    if (m_inGuest && n && m_mem.isCode && !m_mem.isCode(addr) && Gecko_ValidAddress(addr, 4))
+                    {
+                        // not the recompiled code (code the codes put in memory themselves, run by
+                        // the interpreter; Project+ hooks 80585540 that way): what the real
+                        // handler does, a branch to the code in the list and its last word a
+                        // branch back
+                        uint32_t cave = m_listBase + 8 * (uint32_t)(i + 1), last = cave + 8 * (uint32_t)n - 4;
+                        m_mem.write32(addr, 0x48000000 | ((cave - addr) & 0x03FFFFFC));
+                        m_mem.write32(last, 0x48000000 | ((addr + 4 - last) & 0x03FFFFFC));
+                    }
                     std::vector<uint32_t> w(2 * n);
                     for (size_t k = 0; k < 2 * n; k++) w[k] = word(k);
                     if (m_mem.hookOn) m_mem.hookOn(Gecko_HookKey(addr, w.data(), w.size()));
