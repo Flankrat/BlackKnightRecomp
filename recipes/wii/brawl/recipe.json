@@ -25,7 +25,8 @@
     "_module_entries": "places Project+ enters a module in the middle of a function (its plugins running the rest of a function they hooked, its codes jumping back into sora_melee), made function starts so that code runs recompiled with its compiled-in codes (tools/patch_sites.py; the program notes new ones as 'entry' lines)",
     "module_entries": ["sora_menu_sel_char:810148d8", "sora_menu_sel_char:810148dc",
                        "sora_melee:8104e620", "sora_melee:81072c2c", "sora_melee:8107ab74",
-                       "sd_Project+_pf_module_sora_menu_title_sunset:810039a4", "sora_menu_rule:81004994"],
+                       "sd_Project+_pf_module_sora_menu_title_sunset:810039a4", "sora_menu_rule:81004994",
+                       "AsyncRSP:81000834"],
     "_module_data": "words of modules' code Project+'s code lists keep data in (pointers they store there): left out of the modules' comparison, so a module they wrote before the program first looked at it still runs recompiled (found with BKR_DUMP_MISMATCH=1; tools/patch_sites.py)",
     "module_data": ["sora_melee:81057d6c", "sora_melee:81066d50", "sora_melee:8122bf50",
                     "sora_scene:81006048",
@@ -66,7 +67,9 @@
                 ],
                 "_memory": "what the launcher leaves for the codes: 805664EC non-zero means the SD card is mounted (Project+'s file patch code only runs then)",
                 "memory": { "805664EC": "00000001" }
-            }
+            },
+            "_main_entries": "main.dol addresses Project+'s codes jump to in the middle of a function (the program notes them as 'main' lines in recomp_discovered.txt, which only exists on the machine that ran the game): made function starts so a fresh build runs that code recompiled too (tools/build_generated.py)",
+            "main_entries": ["800e20c8", "801c7484", "801c80b0"]
         }
     ]
 }

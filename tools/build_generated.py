@@ -118,12 +118,14 @@ def all_addr_names():
 
 def discovered_main(r, dol_bytes):
     """main.dol addresses the program ran in its interpreter (runtime/cpu/discovered.cpp):
-    recomp_discovered.txt in the install, or recomp_discovered_<id>.txt next to the
-    development program when it ran from a disc image. Lines "<address> <kind> lr=<address>";
-    only addresses inside main.dol's code count (a code list's or a module's code can't be
-    recompiled ahead)."""
+    the release's recipe "main_entries", recomp_discovered.txt in the install, or
+    recomp_discovered_<id>.txt next to the development program when it ran from a disc
+    image. Lines "<address> <kind> lr=<address>"; only addresses inside main.dol's code
+    count (a code list's or a module's code can't be recompiled ahead)."""
     text = dtk_symbols.dol_text_sections(dol_bytes)
-    found = set()
+    # the recipe's copy of such addresses (release "main_entries"), so a fresh checkout
+    # splits the same functions as a build that had the file
+    found = {a for a in r.main_entries if not a & 3 and any(s <= a < s + n for s, n in text)}
     for path in (os.path.join(r.data_dir(), 'recomp_discovered.txt'),
                  os.path.join(ROOT, 'out', f'recomp_discovered_{r.game_id}.txt')):
         if not os.path.exists(path):
@@ -200,7 +202,7 @@ def main():
         found = discovered_main(r, dol_bytes)
         if found - starts:
             print(f'{r.game_id}: {len(found - starts)} functions the program ran in its interpreter '
-                  '(recomp_discovered.txt) are recompiled now')
+                  '(recipe main_entries, recomp_discovered.txt) are recompiled now')
         starts |= found
         starts_path = r.out('analysis_starts.json')
         if starts:

@@ -432,7 +432,9 @@ the exe (Windows: resource 1, which the launcher and game windows load) or next 
    - automatic, after playing: code the program had to run in its interpreter is noted in
      `recomp_discovered.txt` in the install (a notice in the corner of the screen tells the
      player to rebuild); the next `tools/build_generated.py` recompiles the main.dol
-     addresses in it;
+     addresses in it. That file stays on the machine that played, so copy its `main` lines
+     into the release's `"main_entries"` in the recipe (and its `entry` lines into
+     `"module_entries"`) for a fresh checkout to build the same code;
    - `game_addrs.txt`: the SDK functions and the variable the runtime needs, found by
      `tools/sdk_find.py`, which compares the game with every game that has a recipe and is
      analysed here: Dolphin's signature names, functions with the same code (branch targets and

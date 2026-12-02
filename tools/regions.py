@@ -26,7 +26,8 @@ from game_config import CONFIG, ROOT
 
 
 class Region:
-    def __init__(self, game_id, name, ns, module=None, modules=None, base=None, launcher=None):
+    def __init__(self, game_id, name, ns, module=None, modules=None, base=None, launcher=None,
+                 main_entries=None):
         self.game_id = game_id   # disc game ID, e.g. RENE8P
         self.name = name         # USA, Europe, Japan
         self.ns = ns             # name in the generated code, generated/ subdirectory
@@ -36,6 +37,10 @@ class Region:
         # game ID, and what the mod's launcher does (tools/stage.py launcher_codes)
         self.base = base
         self.launcher = launcher
+        # recipe "main_entries": main.dol addresses this release's code lists jump to in the
+        # middle of a function, made function starts like the program's "main" lines in
+        # recomp_discovered.txt (that file is local, so a fresh checkout needs them here)
+        self.main_entries = [int(a, 16) for a in main_entries or []]
         self.title_id = 0x00010000_00000000 | int.from_bytes(game_id[:4].encode(), 'big')
 
     def data_dir(self):
@@ -116,7 +121,8 @@ class Region:
 
 
 # The first release in recipe.json is the reference release (runtime addresses are written down for it)
-REGIONS = [Region(r['game_id'], r['name'], r['ns'], r.get('module'), r.get('modules'), r.get('base'), r.get('launcher'))
+REGIONS = [Region(r['game_id'], r['name'], r['ns'], r.get('module'), r.get('modules'), r.get('base'), r.get('launcher'),
+                  r.get('main_entries'))
            for r in CONFIG['releases']]
 REFERENCE = REGIONS[0]
 
