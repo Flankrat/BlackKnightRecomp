@@ -218,7 +218,21 @@ Mods tab asks for it when it is unknown), applies the patch in memory, opens the
 are then sorted like any archive's. A patch that doesn't fit the image is tried on main.dol
 (IPS, which has no checksums and reaches only 16 MB, the other way round). Several such
 patches in one archive are variants: one mod folder each, and the ones that don't fit this
-release are noted. Tests: `python -m unittest discover -s tools/tests` (`test_patches.py`,
+release are noted.
+
+Memory: in memory this needs the image and the patched copy (2.25 images with xdelta's room).
+On a PC with less than 12 GB of RAM (`ImagePatch_UseDisk`; a "12 GB" PC reports a little
+less, so the line is 11.5 GiB), or when 2.25 images don't fit in three quarters of it, both
+are files mapped into memory instead (`runtime/mods/file_map.h`: the system keeps only the
+pages in use and writes the rest back to the file, not the page file): the image file itself
+when it is a plain ISO, else a plain copy in a temporary file, and the patched copy in
+another (deleted when closed). Every patch format writes through `PatchOutput`, a vector or
+a mapped file. The progress line and the result say it was the slower way. An in-memory
+pass that runs out of memory (other programs using it) is done again through files.
+Measured on Black Knight's 4.4 GB image: 9.2 GB of private memory in memory, 0.42 GB
+through files; under a 2-3 GB process cap (a Windows job object) both Thousand-Year Door and
+Black Knight fall back and finish. `recomparch_mods_test --install ... --memory ram|disk`
+forces one way. Tests: `python -m unittest discover -s tools/tests` (`test_patches.py`,
 `test_code_mods.py`, `test_rebuild.py`), `recomparch_patch_test` (the C++ patch code) and
 `recomparch_mods_test` (patches in the disc overlay, the installer with a stand-in for the
 image reader; `--install <archive> --image <disc image> --data <install> --game <ID>` does

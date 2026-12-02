@@ -40,7 +40,9 @@ struct InstallTargets
     // unknown: the user is asked for it) and what turns them into files (image_patch.h's
     // ImagePatch_Convert for that image and install; unset: such patches are refused)
     std::filesystem::path discImage;
-    std::function<std::vector<std::string>(const std::vector<ImagePatchJob>&, std::atomic<bool>*)> imagePatch;
+    std::function<ImagePatchResult(const std::vector<ImagePatchJob>&, std::atomic<bool>*, const ImagePatchStatus&)>
+        imagePatch;
+    ImagePatchStatus status;            // what a long step is doing, for the progress line (may be empty)
 };
 
 struct InstallResult

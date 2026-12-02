@@ -17,7 +17,7 @@
 // Exit code 0 when every check passes.
 //
 // recomparch_mods_test --install <archive|gamebanana:<mod id>> --data <game data> --mods <dir>
-//               --textures <dir> [--game <game ID>] [--image <the game's disc image>]
+//               --textures <dir> [--game <game ID>] [--image <the game's disc image>] [--memory ram|disk]
 // installs a real archive (or a mod's newest GameBanana file) with the same code as the
 // game's mod browser and prints the result.
 #include "ios/disc.h"
@@ -421,22 +421,26 @@ static void InstallTests()
     // ... unless the installer can apply them to the disc image (InstallTargets::imagePatch):
     // a stand-in for image_patch.cpp writes the files a patched image would change
     InstallTargets ti = t;
-    ti.imagePatch = [](const std::vector<ImagePatchJob>& jobs, std::atomic<bool>*) {
-        std::vector<std::string> why;
+    std::vector<std::string> said;   // the progress lines it gave
+    ti.status = [&](const std::string& s) { said.push_back(s); };
+    ti.imagePatch = [](const std::vector<ImagePatchJob>& jobs, std::atomic<bool>*, const ImagePatchStatus& status) {
+        ImagePatchResult res;
+        status("patching through files (slower)");
+        res.note = "patched through temporary files on disk (slower)";   // as on a PC with little memory
         for (auto& j : jobs)
         {
             std::string name = j.patch.filename().string();
             if (name.find("PAL") != std::string::npos)
             {
-                why.push_back("the patch is made for another file");
+                res.why.push_back("the patch is made for another file");
                 continue;
             }
             CHECK(fs::exists(j.patch));
             WriteFile(j.outDir / "files" / "dir" / "b.bin", "PATCHED " + name);
             WriteFile(j.outDir / "sys" / "main.dol", "DOL2");
-            why.push_back("");
+            res.why.push_back("");
         }
-        return why;
+        return res;
     };
     r = ModInstall_Archive(arc / "iso.zip", src(17, "Hack"), ti);   // no disc image known yet: ask
     printf("  -> %s\n", r.message.c_str());
@@ -449,6 +453,16 @@ static void InstallTests()
     CHECK(ReadText(t.modsDir / "Hack" / "sys" / "main.dol") == "DOL2" && !fs::exists(t.modsDir / "Hack" / "Hack v1.0 (USA).xdelta"));
     CHECK(std::any_of(r.notes.begin(), r.notes.end(), [](const std::string& n) { return n.find("changes the game's code") != std::string::npos; }));
     CHECK(std::any_of(r.notes.begin(), r.notes.end(), [](const std::string& n) { return n.find("whole disc image") != std::string::npos; }));
+    // the slower way is told while it runs and afterwards
+    CHECK(!said.empty() && said[0].find("slower") != std::string::npos);
+    CHECK(std::any_of(r.notes.begin(), r.notes.end(), [](const std::string& n) { return n.find("(slower)") != std::string::npos; }));
+    // the rule: through files under 12 GB of memory (a "12 GB" PC reports a little less),
+    // or when 2.25 images don't fit in three quarters of it
+    const uint64_t gb = 1ull << 30;
+    CHECK(ImagePatch_UseDisk(gb * 14 / 10, 8 * gb) && ImagePatch_UseDisk(gb * 14 / 10, 11 * gb));
+    CHECK(!ImagePatch_UseDisk(gb * 14 / 10, gb * 119 / 10) && !ImagePatch_UseDisk(gb * 47 / 10, 16 * gb));
+    CHECK(ImagePatch_UseDisk(gb * 85 / 10, 16 * gb) && !ImagePatch_UseDisk(gb * 85 / 10, 64 * gb));
+    CHECK(ImagePatch_UseDisk(gb, 0));   // unknown memory: through files
     // variants for two releases: the one that fits is installed, the other noted
     WriteArchive(arc / "isos.zip", false, { { "Hack 2 (NTSC).bps", "x" }, { "Hack 2 (PAL).bps", "y" } });
     r = ModInstall_Archive(arc / "isos.zip", src(18, "Hack Two"), ti);
@@ -845,7 +859,7 @@ static void ParseTests()
 // --install: a real archive or GameBanana download, with the game's code
 static int InstallCommand(int argc, char** argv)
 {
-    std::string what, data, mods, textures, image, game = "RENE8P";
+    std::string what, data, mods, textures, image, game = "RENE8P", memory;
     for (int i = 1; i + 1 < argc; i++)
     {
         std::string a = argv[i];
@@ -855,6 +869,7 @@ static int InstallCommand(int argc, char** argv)
         else if (a == "--textures") textures = argv[++i];
         else if (a == "--image") image = argv[++i];   // the disc image, for whole-image patches
         else if (a == "--game") game = argv[++i];
+        else if (a == "--memory") memory = argv[++i];   // ram or disk: force one way (default: the rule)
     }
     InstallTargets t;
     t.modsDir = mods;
@@ -863,8 +878,12 @@ static int InstallCommand(int argc, char** argv)
     t.discFiles = ModInstall_DiscFiles(data);
     t.recycle = false;   // a test folder: replaced files are deleted
     t.discImage = image;
-    t.imagePatch = [&](const std::vector<ImagePatchJob>& jobs, std::atomic<bool>* cancel) {
-        return ImagePatch_Convert(image, data, jobs, cancel);
+    ImagePatchMemory mode = memory == "disk" ? ImagePatchMemory::Disk
+                          : memory == "ram"  ? ImagePatchMemory::Ram
+                                             : ImagePatchMemory::Auto;
+    t.status = [](const std::string& s) { printf("  ... %s\n", s.c_str()); };
+    t.imagePatch = [&](const std::vector<ImagePatchJob>& jobs, std::atomic<bool>* cancel, const ImagePatchStatus& status) {
+        return ImagePatch_Convert(image, data, fs::path(mods) / ".image_patch", jobs, cancel, status, mode);
     };
     printf("disc: %zu files\n", t.discFiles.size());
     if (t.discFiles.empty()) return 2;

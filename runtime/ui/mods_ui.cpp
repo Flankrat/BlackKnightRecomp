@@ -76,9 +76,10 @@ InstallTargets Targets()
         t.discFiles = ModInstall_DiscFiles(s_dataDir);
         // patches for the whole disc image: applied to the image the game came from
         t.discImage = ImagePatch_SourceImage(s_dataDir);
-        fs::path data = s_dataDir, image = t.discImage;
-        t.imagePatch = [data, image](const std::vector<ImagePatchJob>& jobs, std::atomic<bool>* cancel) {
-            return ImagePatch_Convert(image, data, jobs, cancel);
+        fs::path data = s_dataDir, image = t.discImage, work = t.modsDir / ".image_patch";
+        t.imagePatch = [data, image, work](const std::vector<ImagePatchJob>& jobs, std::atomic<bool>* cancel,
+                                           const ImagePatchStatus& status) {
+            return ImagePatch_Convert(image, data, work, jobs, cancel, status);
         };
     }
     return t;
@@ -269,6 +270,11 @@ void StartInstall(const GbMod& m, const GbFile& f)
     job->what = std::format("Downloading {} ({})", m.name, f.name);
     s_job = job;
     InstallTargets t = Targets();
+    // long steps (a patch for the whole disc image) say what they do on the progress line
+    t.status = [job](const std::string& text) {
+        std::lock_guard lk(job->mutex);
+        job->what = text;
+    };
     InstallSource src;
     src.modId = m.id;
     src.fileId = f.id;
@@ -300,7 +306,19 @@ void StartInstall(const GbMod& m, const GbFile& f)
                 std::lock_guard lk(job->mutex);
                 job->what = std::format("Installing {}", src.name);
             }
-            res = ModInstall_Archive(file, src, t, &job->progress.cancel);
+            // nothing an archive does may end the program (this is its own thread)
+            try
+            {
+                res = ModInstall_Archive(file, src, t, &job->progress.cancel);
+            }
+            catch (const std::bad_alloc&)
+            {
+                res.message = std::format("Installing {} failed: not enough memory.", src.name);
+            }
+            catch (const std::exception& e)
+            {
+                res.message = std::format("Installing {} failed: {}", src.name, e.what());
+            }
         }
         fs::remove(file, ec);
         fs::remove(dir, ec);   // when empty
@@ -846,9 +864,8 @@ bool ModsUI_Draw(SettingsHost host, const char*& help)
         std::string text = total ? std::format("{} / {}", Size(done), Size(total)) : Size(done);
         ImGui::ProgressBar(frac, ImVec2(ImGui::GetFontSize() * 12, 0), text.c_str());
         ImGui::SameLine();
-        ImGui::TextUnformatted(s_job->what.c_str());
-        ImGui::SameLine();
         if (ImGui::Button("Cancel")) s_job->progress.cancel = true;
+        ImGui::TextWrapped("%s", s_job->what.c_str());   // long: a slower way's notice
     }
     else if (!s_lastMessage.empty())
     {

@@ -327,7 +327,7 @@ if(WIN32 OR LINUX)
         if(t STREQUAL "recomparch_patch")
             add_executable(${t} tools/recomparch_patch/main.cpp runtime/mods/patch_apply.cpp)
         else()
-            add_executable(${t} tools/patch_test/main.cpp runtime/mods/patch_apply.cpp)
+            add_executable(${t} tools/patch_test/main.cpp runtime/mods/patch_apply.cpp runtime/mods/file_map.cpp)
         endif()
         target_include_directories(${t} PRIVATE runtime)
         target_link_libraries(${t} PRIVATE bkr_xdelta)
@@ -351,7 +351,7 @@ if(WIN32 OR LINUX)
     add_executable(recomparch_mods_test tools/mods_test/main.cpp runtime/ios/disc.cpp runtime/mods/mods.cpp
                                  runtime/install/releases.cpp ${GAME_REGISTRY}
                                  runtime/mods/mod_install.cpp runtime/mods/gamebanana.cpp runtime/net/http.cpp
-                                 runtime/mods/patch_apply.cpp runtime/mods/image_patch.cpp
+                                 runtime/mods/patch_apply.cpp runtime/mods/image_patch.cpp runtime/mods/file_map.cpp
                                  runtime/install/install.cpp runtime/install/xbox_disc.cpp
                                  ${BKR_PLATFORM_DIR}/http.cpp ${BKR_PLATFORM_DIR}/image_decode.cpp
                                  ${BKR_PLATFORM_DIR}/sha1.cpp)

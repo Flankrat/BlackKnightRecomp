@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstring>
+#include <new>
 
 // xdelta3 (https://github.com/jmacd/xdelta, Apache-2.0), built by cmake/mod_deps.cmake with
 // a 64-bit window size type, so its usize_t is 64 bits on every platform we build for
@@ -62,15 +63,15 @@ bool Footer(const std::vector<uint8_t>& patch, uint32_t& src, uint32_t& dst, std
     return true;
 }
 
-std::string WrongSource(uint64_t size, uint32_t crc, const std::vector<uint8_t>& source)
+std::string WrongSource(uint64_t size, uint32_t crc, const uint8_t* source, uint64_t sourceSize)
 {
     char b[160];
-    snprintf(b, sizeof(b), "made for another file (expects %llu bytes, CRC32 %08X; this one has %zu bytes, CRC32 %08X)",
-             (unsigned long long)size, crc, source.size(), Patch_Crc32(source.data(), source.size()));
+    snprintf(b, sizeof(b), "made for another file (expects %llu bytes, CRC32 %08X; this one has %llu bytes, CRC32 %08X)",
+             (unsigned long long)size, crc, (unsigned long long)sourceSize, Patch_Crc32(source, sourceSize));
     return b;
 }
 
-bool ApplyBps(const std::vector<uint8_t>& patch, const std::vector<uint8_t>& source, std::vector<uint8_t>& out,
+bool ApplyBps(const std::vector<uint8_t>& patch, const uint8_t* source, uint64_t sourceSize, PatchOutput& out,
               std::string& error)
 {
     if (patch.size() < 4 + 3 + 12 || memcmp(patch.data(), "BPS1", 4) != 0)
@@ -87,31 +88,38 @@ bool ApplyBps(const std::vector<uint8_t>& patch, const std::vector<uint8_t>& sou
         error = "the BPS header is damaged";
         return false;
     }
-    if (source.size() != srcSize || Patch_Crc32(source.data(), source.size()) != srcCrc)
+    if (sourceSize != srcSize || Patch_Crc32(source, sourceSize) != srcCrc)
     {
-        error = WrongSource(srcSize, srcCrc, source);
+        error = WrongSource(srcSize, srcCrc, source, sourceSize);
         return false;
     }
     pos += meta;   // metadata (text about the patch): not needed
-    out.clear();
-    out.reserve(dstSize);
+    // the target's size is in the header: the output is made that size once, then filled
+    uint8_t* dst = out.Resize(dstSize);
+    if (!dst && dstSize)
+    {
+        error = kPatchNoRoom;
+        return false;
+    }
+    uint64_t o = 0;                   // output position
     int64_t srcRel = 0, dstRel = 0;   // SourceCopy / TargetCopy positions
     while (pos < end)
     {
         uint64_t data;
         if (!Varint(patch, pos, end, data)) break;
         uint64_t action = data & 3, length = (data >> 2) + 1;
-        if (out.size() + length > dstSize) break;
+        if (o + length > dstSize) break;
         if (action == 0)   // SourceRead: the source at the output position
         {
-            size_t o = out.size();
-            if (o + length > source.size()) break;
-            out.insert(out.end(), source.begin() + o, source.begin() + o + length);
+            if (o + length > sourceSize) break;
+            memcpy(dst + o, source + o, length);
+            o += length;
         }
         else if (action == 1)   // TargetRead: bytes from the patch
         {
             if (pos + length > end) break;
-            out.insert(out.end(), patch.begin() + pos, patch.begin() + pos + length);
+            memcpy(dst + o, patch.data() + pos, length);
+            o += length;
             pos += length;
         }
         else
@@ -122,23 +130,20 @@ bool ApplyBps(const std::vector<uint8_t>& patch, const std::vector<uint8_t>& sou
             if (action == 2)   // SourceCopy: from anywhere in the source
             {
                 srcRel += delta;
-                if (srcRel < 0 || (uint64_t)srcRel + length > source.size()) break;
-                out.insert(out.end(), source.begin() + srcRel, source.begin() + srcRel + length);
+                if (srcRel < 0 || (uint64_t)srcRel + length > sourceSize) break;
+                memcpy(dst + o, source + srcRel, length);
+                o += length;
                 srcRel += length;
             }
             else   // TargetCopy: from earlier output, byte by byte (it may overlap itself)
             {
                 dstRel += delta;
-                if (dstRel < 0) break;
-                for (uint64_t k = 0; k < length; k++)
-                {
-                    if ((size_t)dstRel >= out.size()) break;
-                    out.push_back(out[dstRel++]);
-                }
+                if (dstRel < 0 || (uint64_t)dstRel >= o) break;
+                for (uint64_t k = 0; k < length && (uint64_t)dstRel < o; k++) dst[o++] = dst[dstRel++];
             }
         }
     }
-    if (out.size() != dstSize || Patch_Crc32(out.data(), out.size()) != dstCrc)
+    if (o != dstSize || Patch_Crc32(dst, dstSize) != dstCrc)
     {
         error = "the patched file does not match the patch's checksum (damaged patch)";
         return false;
@@ -146,7 +151,7 @@ bool ApplyBps(const std::vector<uint8_t>& patch, const std::vector<uint8_t>& sou
     return true;
 }
 
-bool ApplyUps(const std::vector<uint8_t>& patch, const std::vector<uint8_t>& source, std::vector<uint8_t>& out,
+bool ApplyUps(const std::vector<uint8_t>& patch, const uint8_t* source, uint64_t sourceSize, PatchOutput& out,
               std::string& error)
 {
     if (patch.size() < 4 + 2 + 12 || memcmp(patch.data(), "UPS1", 4) != 0)
@@ -163,16 +168,21 @@ bool ApplyUps(const std::vector<uint8_t>& patch, const std::vector<uint8_t>& sou
         error = "the UPS header is damaged";
         return false;
     }
-    if (source.size() != srcSize || Patch_Crc32(source.data(), source.size()) != srcCrc)
+    if (sourceSize != srcSize || Patch_Crc32(source, sourceSize) != srcCrc)
     {
-        error = WrongSource(srcSize, srcCrc, source);
+        error = WrongSource(srcSize, srcCrc, source, sourceSize);
         return false;
     }
     // the target starts as the source (cut or padded with zeros to its size); each block
     // skips some bytes, then XORs patch bytes in until a 0 byte, which stands for one
     // unchanged byte
-    out.assign(dstSize, 0);
-    std::copy_n(source.begin(), std::min<size_t>(source.size(), dstSize), out.begin());
+    uint8_t* dst = out.Resize(dstSize);
+    if (!dst && dstSize)
+    {
+        error = kPatchNoRoom;
+        return false;
+    }
+    if (dstSize) memcpy(dst, source, (size_t)std::min(sourceSize, dstSize));
     uint64_t o = 0;
     while (pos < end)
     {
@@ -182,12 +192,12 @@ bool ApplyUps(const std::vector<uint8_t>& patch, const std::vector<uint8_t>& sou
         while (pos < end)
         {
             uint8_t x = patch[pos++];
-            if (o < dstSize) out[o] ^= x;
+            if (o < dstSize) dst[o] ^= x;
             o++;
             if (!x) break;
         }
     }
-    if (Patch_Crc32(out.data(), out.size()) != dstCrc)
+    if (Patch_Crc32(dst, dstSize) != dstCrc)
     {
         error = "the patched file does not match the patch's checksum (damaged patch)";
         return false;
@@ -195,7 +205,7 @@ bool ApplyUps(const std::vector<uint8_t>& patch, const std::vector<uint8_t>& sou
     return true;
 }
 
-bool ApplyIps(const std::vector<uint8_t>& patch, const std::vector<uint8_t>& source, std::vector<uint8_t>& out,
+bool ApplyIps(const std::vector<uint8_t>& patch, const uint8_t* source, uint64_t sourceSize, PatchOutput& out,
               std::string& error)
 {
     if (patch.size() < 8 || memcmp(patch.data(), "PATCH", 5) != 0)
@@ -203,7 +213,19 @@ bool ApplyIps(const std::vector<uint8_t>& patch, const std::vector<uint8_t>& sou
         error = "not an IPS patch (no PATCH header)";
         return false;
     }
-    out = source;
+    uint8_t* dst = out.Resize(sourceSize);   // starts as the source
+    if (!dst && sourceSize)
+    {
+        error = kPatchNoRoom;
+        return false;
+    }
+    if (sourceSize) memcpy(dst, source, (size_t)sourceSize);
+    // a record past the end makes the file longer
+    auto grow = [&](uint64_t n) {
+        if (n <= out.Size()) return true;
+        dst = out.Resize(n);
+        return dst != nullptr;
+    };
     size_t pos = 5;
     for (;;)
     {
@@ -228,25 +250,33 @@ bool ApplyIps(const std::vector<uint8_t>& patch, const std::vector<uint8_t>& sou
         if (size)
         {
             if (pos + size > patch.size()) break;
-            if (off + size > out.size()) out.resize(off + size);
-            std::copy_n(patch.begin() + pos, size, out.begin() + off);
+            if (!grow((uint64_t)off + size))
+            {
+                error = kPatchNoRoom;
+                return false;
+            }
+            memcpy(dst + off, patch.data() + pos, size);
             pos += size;
         }
         else   // a run: 2-byte count, 1 byte value
         {
             if (pos + 3 > patch.size()) break;
             uint32_t count = (patch[pos] << 8) | patch[pos + 1];
-            if (off + count > out.size()) out.resize(off + count);
-            std::fill_n(out.begin() + off, count, patch[pos + 2]);
+            if (!grow((uint64_t)off + count))
+            {
+                error = kPatchNoRoom;
+                return false;
+            }
+            memset(dst + off, patch[pos + 2], count);
             pos += 3;
         }
     }
     if (pos + 3 <= patch.size())   // the truncation extension: the file's new size
-        out.resize((patch[pos] << 16) | (patch[pos + 1] << 8) | patch[pos + 2]);
+        out.Resize((patch[pos] << 16) | (patch[pos + 1] << 8) | patch[pos + 2]);
     return true;
 }
 
-bool ApplyVcdiff(const std::vector<uint8_t>& patch, const std::vector<uint8_t>& source, std::vector<uint8_t>& out,
+bool ApplyVcdiff(const std::vector<uint8_t>& patch, const uint8_t* source, uint64_t sourceSize, PatchOutput& out,
                  std::string& error)
 {
     if (patch.size() < 4 || patch[0] != 0xD6 || patch[1] != 0xC3 || patch[2] != 0xC4)
@@ -256,34 +286,40 @@ bool ApplyVcdiff(const std::vector<uint8_t>& patch, const std::vector<uint8_t>& 
     }
     // the target's size isn't in the header: start with room for the bigger of the two
     // and grow when xdelta3 says the output doesn't fit
-    uint64_t cap = std::max<uint64_t>({ source.size() + source.size() / 4, patch.size() * 4, 1 << 20 });
+    uint64_t cap = std::max<uint64_t>({ sourceSize + sourceSize / 4, patch.size() * 4, 1 << 20 });
     for (;;)
     {
-        out.resize(cap);
+        uint8_t* dst = out.Resize(cap);
+        if (!dst)
+        {
+            error = kPatchNoRoom;
+            return false;
+        }
         uint64_t got = 0;
         // no source at all (a patch that only adds data) is passed as none
-        int r = xd3_decode_memory(patch.data(), patch.size(), source.empty() ? nullptr : source.data(), source.size(),
-                                  out.data(), &got, cap, 0);
+        int r = xd3_decode_memory(patch.data(), patch.size(), sourceSize ? source : nullptr, sourceSize, dst, &got,
+                                  cap, 0);
         if (r == 0)
         {
-            out.resize(got);
+            out.Resize(got);
             return true;
         }
-        if (r == ENOSPC && cap < (1ull << 33))
+        if (r == ENOSPC && cap < (1ull << 35))
         {
             cap *= 2;
             continue;
         }
-        out.clear();
+        out.Resize(0);
         error = r == XD3_INVALID_INPUT ? "the xdelta patch doesn't fit this file or is damaged"
               : r == XD3_INTERNAL      ? "the xdelta patch uses a feature this program can't read"
                                        : "the xdelta patch could not be applied (error " + std::to_string(r) + ")";
         return false;
     }
 }
+
 }   // namespace
 
-uint32_t Patch_Crc32(const uint8_t* data, size_t size)
+uint32_t Patch_Crc32(const uint8_t* data, uint64_t size)
 {
     static uint32_t table[256];
     static bool init = false;
@@ -298,7 +334,7 @@ uint32_t Patch_Crc32(const uint8_t* data, size_t size)
         init = true;
     }
     uint32_t c = 0xFFFFFFFFu;
-    for (size_t i = 0; i < size; i++) c = table[(c ^ data[i]) & 0xFF] ^ (c >> 8);
+    for (uint64_t i = 0; i < size; i++) c = table[(c ^ data[i]) & 0xFF] ^ (c >> 8);
     return c ^ 0xFFFFFFFFu;
 }
 
@@ -319,17 +355,41 @@ std::string Patch_TargetName(const std::string& fileName)
     return fileName.substr(0, fileName.rfind('.'));
 }
 
-bool Patch_Apply(PatchFormat format, const std::vector<uint8_t>& patch, const std::vector<uint8_t>& source,
-                 std::vector<uint8_t>& out, std::string& error)
+const char* const kPatchNoRoom = "not enough memory or disk space for the patched file";
+
+uint8_t* PatchVectorOutput::Resize(uint64_t n)
+{
+    try
+    {
+        v_.resize((size_t)n);
+    }
+    catch (const std::bad_alloc&)
+    {
+        v_.clear();
+        v_.shrink_to_fit();
+        return nullptr;
+    }
+    return v_.data();
+}
+
+bool Patch_Apply(PatchFormat format, const std::vector<uint8_t>& patch, const uint8_t* source, uint64_t sourceSize,
+                 PatchOutput& out, std::string& error)
 {
     switch (format)
     {
-    case PatchFormat::Bps: return ApplyBps(patch, source, out, error);
-    case PatchFormat::Ups: return ApplyUps(patch, source, out, error);
-    case PatchFormat::Ips: return ApplyIps(patch, source, out, error);
-    case PatchFormat::Vcdiff: return ApplyVcdiff(patch, source, out, error);
+    case PatchFormat::Bps: return ApplyBps(patch, source, sourceSize, out, error);
+    case PatchFormat::Ups: return ApplyUps(patch, source, sourceSize, out, error);
+    case PatchFormat::Ips: return ApplyIps(patch, source, sourceSize, out, error);
+    case PatchFormat::Vcdiff: return ApplyVcdiff(patch, source, sourceSize, out, error);
     default: error = "not a patch format this program reads"; return false;
     }
+}
+
+bool Patch_Apply(PatchFormat format, const std::vector<uint8_t>& patch, const std::vector<uint8_t>& source,
+                 std::vector<uint8_t>& out, std::string& error)
+{
+    PatchVectorOutput o(out);
+    return Patch_Apply(format, patch, source.data(), source.size(), o, error);
 }
 
 bool Patch_MakeVcdiff(const std::vector<uint8_t>& source, const std::vector<uint8_t>& target,

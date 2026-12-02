@@ -379,23 +379,30 @@ bool Install_SetSourceImage(const fs::path& installDir, const fs::path& image)
     return WriteFile(installDir / "disc" / "source_image.txt", p.data(), p.size());
 }
 
-bool Install_ReadIso(const fs::path& image, std::vector<uint8_t>& out, std::string& error, std::atomic<bool>* cancel)
+uint64_t Install_DiscSize(const fs::path& image)
+{
+    std::string error;
+    NodPtr disc = OpenDisc(image, error);
+    return disc ? nod_disc_size(disc.get()) : 0;   // the plain image's size, whatever the format
+}
+
+bool Install_IsPlainIso(const fs::path& image)
+{
+    std::string ext = image.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char)tolower(c); });
+    std::error_code ec;
+    // an NKit or scrubbed .iso is smaller than the disc, so the size tells them apart
+    return (ext == ".iso" || ext == ".gcm") && fs::file_size(image, ec) == Install_DiscSize(image) && !ec;
+}
+
+bool Install_ReadIsoInto(const fs::path& image, uint8_t* out, uint64_t size, std::string& error,
+                         std::atomic<bool>* cancel)
 {
     NodPtr disc = OpenDisc(image, error);
     if (!disc) return false;
-    uint64_t size = nod_disc_size(disc.get());   // the plain image's size, whatever the format
-    if (!size)
+    if (nod_disc_size(disc.get()) != size)
     {
-        error = "cannot read the disc image's size";
-        return false;
-    }
-    try
-    {
-        out.resize(size);
-    }
-    catch (const std::bad_alloc&)
-    {
-        error = std::format("not enough memory to read the {} MB disc image", size >> 20);
+        error = "the disc image's size changed";
         return false;
     }
     if (nod_seek(disc.get(), 0, 0) != 0)
@@ -406,7 +413,7 @@ bool Install_ReadIso(const fs::path& image, std::vector<uint8_t>& out, std::stri
     for (uint64_t at = 0; at < size;)
     {
         size_t n = (size_t)std::min<uint64_t>(size - at, 8 << 20);
-        if (!ReadExact(disc.get(), out.data() + at, n))
+        if (!ReadExact(disc.get(), out + at, n))
         {
             error = "cannot read the disc image: " + NodError();
             return false;
@@ -421,18 +428,43 @@ bool Install_ReadIso(const fs::path& image, std::vector<uint8_t>& out, std::stri
     return true;
 }
 
+bool Install_ReadIso(const fs::path& image, std::vector<uint8_t>& out, std::string& error, std::atomic<bool>* cancel)
+{
+    uint64_t size = Install_DiscSize(image);
+    if (!size)
+    {
+        error = "cannot read the disc image";
+        return false;
+    }
+    try
+    {
+        out.resize(size);
+    }
+    catch (const std::bad_alloc&)
+    {
+        error = std::format("not enough memory to read the {} MB disc image", size >> 20);
+        return false;
+    }
+    return Install_ReadIsoInto(image, out.data(), size, error, cancel);
+}
+
 namespace
 {
-// an image held in memory, read by nod (nod_disc_open_stream)
+// an image held in memory (or a mapped file), read by nod (nod_disc_open_stream)
+struct MemImage
+{
+    const uint8_t* data;
+    uint64_t size;
+};
 int64_t MemReadAt(void* user, uint64_t offset, void* out, size_t len)
 {
-    auto& d = *(const std::vector<uint8_t>*)user;
-    if (offset >= d.size()) return 0;
-    size_t n = (size_t)std::min<uint64_t>(len, d.size() - offset);
-    memcpy(out, d.data() + offset, n);
+    auto& d = *(const MemImage*)user;
+    if (offset >= d.size) return 0;
+    size_t n = (size_t)std::min<uint64_t>(len, d.size - offset);
+    memcpy(out, d.data + offset, n);
     return (int64_t)n;
 }
-int64_t MemLen(void* user) { return (int64_t)((const std::vector<uint8_t>*)user)->size(); }
+int64_t MemLen(void* user) { return (int64_t)((const MemImage*)user)->size; }
 void MemClose(void*) {}   // the caller owns the memory
 
 // the file at p holds exactly data
@@ -453,10 +485,11 @@ bool SameFile(const fs::path& p, const uint8_t* data, uint64_t size)
 }
 }   // namespace
 
-bool Install_DiffIso(const std::vector<uint8_t>& iso, const fs::path& installDir, const fs::path& outDir,
+bool Install_DiffIso(const uint8_t* iso, uint64_t isoSize, const fs::path& installDir, const fs::path& outDir,
                      std::vector<std::string>& changed, std::string& error, std::atomic<bool>* cancel)
 {
-    NodDiscStream stream{ (void*)&iso, MemReadAt, MemLen, MemClose };
+    MemImage image{ iso, isoSize };
+    NodDiscStream stream{ &image, MemReadAt, MemLen, MemClose };
     NodHandle* h = nullptr;
     if (nod_disc_open_stream(&stream, nullptr, &h) != NOD_RESULT_OK)
     {

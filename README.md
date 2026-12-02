@@ -201,8 +201,13 @@ Attach that folder to a bug report: it holds nothing from the game itself.
   game was installed from; the Mods tab asks for it once if it doesn't know it), and the game
   files it changes become the mod: an ordinary mod folder, plus a code mod when it changes
   `main.dol`. This works with any image format the installer reads (RVZ, WBFS, ...): the
-  image is read as the plain ISO the patch was made for. It needs memory for about two copies
-  of the image while it works (3 GB for a GameCube game, 10 GB for a single-layer Wii disc).
+  image is read as the plain ISO the patch was made for. In memory that takes about two copies
+  of the image (3 GB for a GameCube game, 10 GB for a single-layer Wii disc). On a PC with less
+  than 12 GB of RAM, or when the image wouldn't fit in three quarters of it, the image goes
+  through temporary files on disk instead (a few hundred MB of memory; about one image's worth
+  of free disk space next to the mods, two for a compressed image). That is slower, and the
+  Mods tab says so while it works and afterwards. If memory runs out anyway, it switches to
+  the files by itself.
 * **By hand**: put each mod's folder in `mods/` next to the exe (or `game/mods/`). Its files
   mirror the disc's `files/` folder; an optional `mod.ini` gives its name, author, version
   and description, and `releases = <game IDs>` if it only fits some releases. Storybook Mod

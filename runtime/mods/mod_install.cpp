@@ -631,7 +631,8 @@ InstallResult ModInstall_Archive(const fs::path& archive, const InstallSource& s
                 out /= FromUtf8(SafeName(Utf8(FromUtf8(Patch_TargetName(parts.back())).stem())));
             jobs.push_back({ staging / FromUtf8(rel), out });
         }
-        std::vector<std::string> why = t.imagePatch(jobs, cancel);
+        ImagePatchResult converted = t.imagePatch(jobs, cancel, t.status);
+        const std::vector<std::string>& why = converted.why;
         size_t applied = 0;
         std::vector<std::string> notes;
         for (size_t i = 0; i < jobs.size(); i++)
@@ -644,10 +645,12 @@ InstallResult ModInstall_Archive(const fs::path& archive, const InstallSource& s
         {
             res.message = std::format("{}: {} can't be used with your copy of the game: {}.", label,
                                       FileName(imagePatches[0]), why.empty() ? "?" : why[0]);
+            if (!converted.note.empty()) res.notes.push_back(converted.note);
             LOG_WARN("mods: {} not installed: {}", label, res.message);
             return res;
         }
         res.notes = notes;
+        if (!converted.note.empty()) res.notes.push_back(converted.note);   // patched through files: slower
         res.notes.push_back(std::format("Made from a patch for the whole disc image ({}): the game files it changes "
                                         "were taken from your patched image.",
                                         FileName(imagePatches[0])));

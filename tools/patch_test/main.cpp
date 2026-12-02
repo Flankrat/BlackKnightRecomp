@@ -1,6 +1,9 @@
 // recomparch_patch_test: checks runtime/mods/patch_apply.cpp (BPS, UPS, IPS, xdelta) on
 // made-up data. The BPS and IPS cases are the same as tools/tests/test_patches.py's.
+#include "mods/file_map.h"
 #include "mods/patch_apply.h"
+
+#include <filesystem>
 
 #include <cstdio>
 #include <string>
@@ -15,6 +18,7 @@ static int s_failed = 0;
     } while (0)
 
 using Bytes = std::vector<uint8_t>;
+namespace fs = std::filesystem;
 
 static Bytes B(const std::string& s) { return Bytes(s.begin(), s.end()); }
 
@@ -91,10 +95,20 @@ static Bytes Ups(const Bytes& src, const Bytes& dst)
     return p;
 }
 
+// Applies the patch in memory, and again into a mapped temporary file (how a whole disc
+// image is patched on a PC with little RAM): both ways must give the same answer.
 static bool Apply(PatchFormat f, const Bytes& patch, const Bytes& src, Bytes& out, std::string& err)
 {
     err.clear();
-    return Patch_Apply(f, patch, src, out, err);
+    bool ok = Patch_Apply(f, patch, src, out, err);
+    FileMap file;
+    std::string err2, createErr;
+    fs::path tmp = fs::temp_directory_path() / "recomparch_patch_test.tmp";
+    CHECK(file.Create(tmp, 0, createErr));
+    bool ok2 = Patch_Apply(f, patch, src.data(), src.size(), file, err2);
+    CHECK(ok2 == ok && err2 == err);
+    if (ok && ok2) CHECK(Bytes(file.Data(), file.Data() + file.Size()) == out);
+    return ok;
 }
 
 int main()

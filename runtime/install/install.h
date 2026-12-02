@@ -57,11 +57,18 @@ bool Install_SetSourceImage(const std::filesystem::path& installDir, const std::
 // for the whole image is made for (Wii partitions encrypted, as on the disc).
 bool Install_ReadIso(const std::filesystem::path& image, std::vector<uint8_t>& out, std::string& error,
                      std::atomic<bool>* cancel = nullptr);
+// The same into size bytes at out (Install_DiscSize of the image: a mapped file, say).
+bool Install_ReadIsoInto(const std::filesystem::path& image, uint8_t* out, uint64_t size, std::string& error,
+                         std::atomic<bool>* cancel = nullptr);
+// The plain ISO's size of an image (0 if it can't be opened), and whether the image file
+// already is that plain ISO (an uncompressed .iso/.gcm of that size, so it can be read as is).
+uint64_t Install_DiscSize(const std::filesystem::path& image);
+bool Install_IsPlainIso(const std::filesystem::path& image);
 
-// The files of an ISO held in memory that differ from an install: each changed or added file
-// of its data partition is written to outDir/files/<path>, a changed main.dol to
-// outDir/sys/main.dol; changed lists them (relative to outDir). Files the image no longer
+// The files of an ISO held in memory (or mapped) that differ from an install: each changed
+// or added file of its data partition is written to outDir/files/<path>, a changed main.dol
+// to outDir/sys/main.dol; changed lists them (relative to outDir). Files the image no longer
 // has are not listed (a mod can't remove files).
-bool Install_DiffIso(const std::vector<uint8_t>& iso, const std::filesystem::path& installDir,
+bool Install_DiffIso(const uint8_t* iso, uint64_t isoSize, const std::filesystem::path& installDir,
                      const std::filesystem::path& outDir, std::vector<std::string>& changed, std::string& error,
                      std::atomic<bool>* cancel = nullptr);

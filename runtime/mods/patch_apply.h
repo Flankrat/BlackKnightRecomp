@@ -21,13 +21,46 @@ PatchFormat Patch_FormatOf(const std::string& fileName);
 std::string Patch_TargetName(const std::string& fileName);
 
 // Applies a patch to source. On failure returns false with a short reason in error (made
-// for another file, damaged, unsupported VCDIFF feature, ...).
+// for another file, damaged, unsupported VCDIFF feature, not enough memory, ...).
 bool Patch_Apply(PatchFormat format, const std::vector<uint8_t>& patch, const std::vector<uint8_t>& source,
                  std::vector<uint8_t>& out, std::string& error);
+
+// Where a patch writes its result: memory, or a file mapped into memory for whole disc
+// images on PCs with little RAM (runtime/mods/file_map.h).
+class PatchOutput
+{
+public:
+    virtual ~PatchOutput() = default;
+    // Makes the output n bytes long, keeping what it holds (new bytes are zero); its start,
+    // or null when there is no room (memory or disk).
+    virtual uint8_t* Resize(uint64_t n) = 0;
+    virtual uint8_t* Data() = 0;
+    virtual uint64_t Size() const = 0;
+};
+
+// The error a patch gives when its output didn't fit (memory or disk).
+extern const char* const kPatchNoRoom;
+
+// The output in a vector; null instead of an exception when memory runs out.
+class PatchVectorOutput : public PatchOutput
+{
+public:
+    explicit PatchVectorOutput(std::vector<uint8_t>& v) : v_(v) {}
+    uint8_t* Resize(uint64_t n) override;
+    uint8_t* Data() override { return v_.data(); }
+    uint64_t Size() const override { return v_.size(); }
+
+private:
+    std::vector<uint8_t>& v_;
+};
+
+// The same into any output, from a source anywhere in memory (a mapped file too).
+bool Patch_Apply(PatchFormat format, const std::vector<uint8_t>& patch, const uint8_t* source, uint64_t sourceSize,
+                 PatchOutput& out, std::string& error);
 
 // Makes a VCDIFF patch with xdelta3 (tests and tools/patches.py's test vectors):
 // secondary is "none", "djw", "fgk" or "lzma".
 bool Patch_MakeVcdiff(const std::vector<uint8_t>& source, const std::vector<uint8_t>& target,
                       const std::string& secondary, std::vector<uint8_t>& out, std::string& error);
 
-uint32_t Patch_Crc32(const uint8_t* data, size_t size);
+uint32_t Patch_Crc32(const uint8_t* data, uint64_t size);
