@@ -96,6 +96,20 @@ def module_entries(region, config=None):
     return out
 
 
+def module_data(config=None):
+    """{module name: stand-in addresses} of words in a module's code that a code list keeps
+    data in (recipe "module_data", ["<module>:<stand-in address>", ...]): tools/rel_modules.py
+    leaves them out of the module's hash (no check in the code: nothing runs there)."""
+    if config is None:
+        from game_config import CONFIG as config
+    out = {}
+    for e in config.get('module_data') or []:
+        mod, a = _parse(e)
+        if mod:
+            out.setdefault(mod, set()).add(a)
+    return out
+
+
 def runtime_text(sites):
     """The list the program gets (PPCRegionCode::patchSites): "<address>" or
     "<module> <address>" lines, so it doesn't tell the player about sites the build checks."""

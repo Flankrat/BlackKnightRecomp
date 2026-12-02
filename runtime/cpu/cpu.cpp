@@ -303,10 +303,12 @@ extern "C" void ppc_icbi(uint8_t* base, uint32_t ea)
         }
         return;
     }
-    // a recompiled module: checked again on its next use (a hook makes it differ: interpreted)
-    // (only marked here: a whole module's range is invalidated line by line when it's linked)
+    // a module: checked again on its next use (only marked here: a whole module's range is
+    // invalidated line by line when it's linked). Recompiled: a hook may be new; not
+    // matching: it may have been compared while the game was still linking it (its linked
+    // values not in yet), and the linker invalidates it when done
     for (RelActive& a : s_relActive)
-        if (a.mod && line + 32 > a.lo && line < a.hi)
+        if (line + 32 > a.lo && line < a.hi)
         {
             a.recheck = true;
             break;
@@ -334,7 +336,10 @@ extern "C" bool ppc_patch_site(PPCContext& ctx, uint8_t* base, uint32_t addr, ui
 {
     // BKR_PATCH_LOG=1: each patch run (where, how it ended), for debugging a plugin's hooks
     static const bool log = getenv("BKR_PATCH_LOG") != nullptr;
-    if (log) LOG_INFO("patch {:08x} (word {:08x}, lr {:08x}, ret {:08x}, r1 {:08x}, r3 {:08x})", addr, Read32(addr), ctx.lr, ret, ctx.r[1], ctx.r[3]);
+    // BKR_WATCH=<address>: with it, the word there each time (when a game's data goes wrong)
+    static const uint32_t watch = getenv("BKR_WATCH") ? (uint32_t)strtoul(getenv("BKR_WATCH"), nullptr, 16) : 0;
+    if (log) LOG_INFO("patch {:08x} (word {:08x}, lr {:08x}, ret {:08x}, r1 {:08x}, r3 {:08x}){}", addr, Read32(addr), ctx.lr, ret,
+                      ctx.r[1], ctx.r[3], watch ? std::format(" [{:08x}] = {:08x}", watch, Read32(watch)) : std::string());
     bool returned = !Interp_RunPatch(ctx, base, addr, ret);
     if (log) LOG_INFO("patch {:08x} {} (lr {:08x}, r1 {:08x}, r3 {:08x})", addr, returned ? "returned" : "goes on", ctx.lr, ctx.r[1], ctx.r[3]);
     return returned;
@@ -355,19 +360,14 @@ bool Cpu_ModuleStandIn(uint32_t addr, const char** name, uint32_t* standIn)
 bool Cpu_IsRecompiledModuleCode(uint32_t addr)
 {
     if (s_rel.empty()) return false;
-    // the module list is looked at again at most every millisecond (the code engine asks
-    // this for each of its writes; the list only changes when the game links a module)
-    static uint64_t lastCheck = 0;
-    uint64_t now = Timebase_Now();
-    if (now - lastCheck > TB_FREQ / 1000)
+    // the module list is looked at on each write (a short walk): a module linked moments ago
+    // is compared before the code engine's first write into it, which would otherwise make
+    // it differ (Project+ keeps data in sora_melee's and sora_scene's code)
+    uint64_t sig = LinkedModulesSignature();
+    if (sig != s_relListSig)
     {
-        lastCheck = now;
-        uint64_t sig = LinkedModulesSignature();
-        if (sig != s_relListSig)
-        {
-            s_relListSig = sig;
-            RelRefresh();
-        }
+        s_relListSig = sig;
+        RelRefresh();
     }
     for (const RelActive& a : s_relActive)
         if (a.mod && addr >= a.lo && addr < a.hi) return true;
@@ -384,6 +384,15 @@ static PPCFunc RelLookup(uint32_t addr)
             // still that module (its header unchanged): use it
             if (Read32(a.header) == a.id && Read32(a.header + 0x10) == a.secInfo)
             {
+                if (a.recheck && !a.mod && s_relById.count(a.id))
+                {
+                    // compared before the game finished linking it: compare it again
+                    LOG_INFO("module id {} at {:08x} changed since it was compared: comparing it again", a.id, a.lo);
+                    s_relChecked.erase(((uint64_t)a.id << 32) | a.lo);
+                    s_relChecked.erase(((uint64_t)a.id << 32) | 1);
+                    RelRefresh();
+                    return RelLookup(addr);   // in the new list (a was in the old one)
+                }
                 if (a.mod && a.recheck && !RelRecheck(a)) return nullptr;
                 return a.mod ? a.mod->table[(addr - a.lo) / 4] : nullptr;
             }

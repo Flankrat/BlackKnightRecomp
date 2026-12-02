@@ -277,6 +277,10 @@ def main():
     for mod, addrs in patch_sites.load(region).items():
         for a in sorted(addrs) if mod else ():
             baked.setdefault(mod, []).append((a, ''))
+    # and the words code lists keep data in (recipe "module_data")
+    for mod, addrs in patch_sites.module_data().items():
+        for a in sorted(addrs):
+            baked.setdefault(mod, []).append((a, ''))
     entries = patch_sites.module_entries(region)
     # the addresses modules call or point at in other modules (module id, section, offset):
     # function starts there, which its own analysis can't see (nothing in it calls them)

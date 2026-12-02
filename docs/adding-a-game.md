@@ -187,6 +187,13 @@ Hooks also do things ordinary code doesn't, which the recompiled code follows:
   places are recipe `"module_entries"` (or noted by the program as `entry` lines) and become
   function starts, and after a `bctrl` whose callee left lr elsewhere, the caller returns too.
 
+Code lists may also keep data in a module's code (Project+ stores pointers in unused parts of
+`sora_melee`). If that happens before the program first compares the module, the module
+counts as different and runs interpreted, without its compiled-in Gecko codes. Run with
+`BKR_DUMP_MISMATCH=1` to save the module as it was then, compare it with
+`out/<id>/relmods/<module>/image.bin`, and list the words in the recipe's `"module_data"`
+(`<module>:<stand-in address>`): they are left out of the comparison.
+
 ### Game options (Gecko codes switched while playing)
 
 A recipe can make Gecko codes into options the player switches on and off while the game

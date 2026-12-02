@@ -46,6 +46,10 @@ class PatchSitesTest(unittest.TestCase):
         self.assertEqual(patch_sites.module_entries(FakeRegion(self.dir), cfg),
                          {'sora_menu_sel_char': {0x810148D8, 0x810148DC}})
 
+    def test_module_data(self):
+        cfg = {'module_data': ['sora_melee:81057d6c', '80001000']}   # a main.dol entry: ignored
+        self.assertEqual(patch_sites.module_data(cfg), {'sora_melee': {0x81057D6C}})
+
     def test_runtime_text(self):
         sites = {None: {0x80026DB4}, 'sora_menu_sel_char': {0x81014C2C}}
         self.assertEqual(patch_sites.runtime_text(sites), '80026db4\nsora_menu_sel_char 81014c2c')

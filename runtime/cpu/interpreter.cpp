@@ -54,6 +54,14 @@ static inline bool NativeCall(PPCContext& ctx, uint8_t* base, uint32_t target)
 
 volatile uint32_t g_interpPC = 0;   // sampled by the profiler
 
+// After a call run natively: on the CPU the callee returns to lr, which is the next
+// instruction unless the callee went elsewhere (a plugin "calls" the rest of a function it
+// hooked, whose epilogue returns to that function's caller). In a patch that is the patched
+// function returning (its frame gone) or where lr says; otherwise only an lr that ends this
+// run is followed (code further up belongs to the host's callers).
+#define AFTER_NATIVE_CALL() \
+    if (ctx.lr != nxt && (sp || ctx.lr == ret)) { pc = sp && ctx.r[1] > sp ? ret : ctx.lr; continue; }
+
 // Runs from entry until the code returns, or (stop != 0) until it reaches stop: a patched
 // instruction of recompiled code (ppc_patch_site) runs here and the recompiled code goes on
 // after it. ret: where a return goes (0: here, the call's own; else the patched function's
@@ -100,7 +108,7 @@ static bool Interp_RunTo(PPCContext& ctx, uint8_t* base, uint32_t entry, uint32_
                 if (w & 1)
                 {
                     ctx.lr = nxt;
-                    if (NativeCall(ctx, base, t)) break;
+                    if (NativeCall(ctx, base, t)) { AFTER_NATIVE_CALL(); break; }
                 }
                 if (t <= pc) PPC_CHECK_IRQ();
                 pc = t;
@@ -117,7 +125,7 @@ static bool Interp_RunTo(PPCContext& ctx, uint8_t* base, uint32_t entry, uint32_
             {
                 ctx.lr = nxt;
                 if (t == nxt) break;
-                if (NativeCall(ctx, base, t)) break;
+                if (NativeCall(ctx, base, t)) { AFTER_NATIVE_CALL(); break; }
                 pc = t;
                 continue;
             }
@@ -148,7 +156,7 @@ static bool Interp_RunTo(PPCContext& ctx, uint8_t* base, uint32_t entry, uint32_
                     if (w & 1)
                     {
                         ctx.lr = nxt;
-                        if (NativeCall(ctx, base, t)) break;
+                        if (NativeCall(ctx, base, t)) { AFTER_NATIVE_CALL(); break; }
                     }
                     // a patch: a return with the patched function's frame gone (the stack
                     // above where the patch began) is that function returning, wherever
@@ -168,7 +176,7 @@ static bool Interp_RunTo(PPCContext& ctx, uint8_t* base, uint32_t entry, uint32_
                     if (w & 1)
                     {
                         ctx.lr = nxt;
-                        if (NativeCall(ctx, base, t)) break;
+                        if (NativeCall(ctx, base, t)) { AFTER_NATIVE_CALL(); break; }
                         pc = t;
                         continue;
                     }
