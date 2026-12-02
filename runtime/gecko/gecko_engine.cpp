@@ -276,8 +276,18 @@ void GeckoEngine::Report(GeckoCode& c, const std::string& what, std::vector<std:
     out.push_back(c.name + ": " + what);
 }
 
+// A physical address (MEM1 00000000-017FFFFF, MEM2 10000000-13FFFFFF) means the cached
+// view of the same RAM. Code lists write these with ba/po codes (Project M's
+// "44000000 005A7CB0" stores its table pointer that its later codes read at 805A7CB0).
+static uint32_t PhysToCached(uint32_t addr, uint32_t size)
+{
+    if (!Gecko_ValidAddress(addr, size) && Gecko_ValidAddress(addr | 0x80000000, size)) return addr | 0x80000000;
+    return addr;
+}
+
 bool GeckoEngine::Read(GeckoCode& c, uint32_t addr, uint32_t size, uint32_t& v, std::vector<std::string>& out)
 {
+    addr = PhysToCached(addr, size);
     if (!Gecko_ValidAddress(addr, size))
     {
         Report(c, std::format("reads {:08X}, outside the console's memory (skipped)", addr), out);
@@ -295,6 +305,7 @@ void GeckoEngine::WriteValue(GeckoCode& c, uint32_t addr, uint32_t size, uint32_
 
 void GeckoEngine::Write(GeckoCode& c, uint32_t addr, const uint8_t* data, uint32_t size, std::vector<std::string>& out)
 {
+    addr = PhysToCached(addr, size);
     if (!Gecko_ValidAddress(addr, size))
     {
         Report(c, std::format("write to {:08X} is outside the console's memory, skipped", addr), out);
@@ -302,7 +313,19 @@ void GeckoEngine::Write(GeckoCode& c, uint32_t addr, const uint8_t* data, uint32
     }
     if (m_mem.isCode && (m_mem.isCode(addr) || m_mem.isCode(addr + size - 1)))
     {
-        if (m_mem.codeCompiledIn) return;   // a game option's: compiled both ways
+        if (m_mem.codeCompiledIn)
+        {
+            // compiled both ways: a game option's write, or one inside an if-block, which the
+            // generated code takes once this switch is on (tools/gecko.py write_key)
+            if (m_mem.hookOn)
+            {
+                uint32_t w[64] = {};
+                uint32_t n = std::min<uint32_t>((size + 3) / 4, 64);
+                for (uint32_t k = 0; k < size && k < 4 * n; k++) w[k / 4] |= (uint32_t)data[k] << (24 - 8 * (k % 4));
+                m_mem.hookOn(Gecko_HookKey(addr, w, n));
+            }
+            return;
+        }
         Report(c, std::format("writes the game's code at {:08X}: the recompiled code doesn't see that; "
                               "bake the code in when building the game (tools/stage.py --gecko)", addr), out);
         return;

@@ -44,6 +44,7 @@ ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from recipes import all_games, recipe_dir   # noqa: E402  (every game with a recipe, as CMake builds them)
 if os.environ.get('RECOMP_GAME'):
+    import dtk_symbols                           # noqa: E402  (a decompilation's symbols)
     # one game: the per-game modules need RECOMP_GAME to load
     from game_addrs import load_inc                  # noqa: E402
     from regions import REFERENCE, REGIONS           # noqa: E402
@@ -148,9 +149,21 @@ def main():
         # starts for the analysis below (relmods/dol_calls.json).
         run(os.path.join(TOOLS, 'rel_modules.py'), r.game_id)
         relocatable = os.path.exists(r.out('relmods', 'index.json')) and json.load(open(r.out('relmods', 'index.json')))
+        # More function starts for the analysis: the main.dol addresses the modules call
+        # (relmods/dol_calls.json), and a decompilation's symbols (recipe "symbols",
+        # tools/dtk_symbols.py), which also name the functions
+        dol_bytes = open(r.dol(), 'rb').read()
+        syms = dtk_symbols.main_symbols(dol_bytes)
         dol_calls = r.out('relmods', 'dol_calls.json')
-        calls_sha = (hashlib.sha1(open(dol_calls, 'rb').read()).hexdigest()
-                     if os.path.exists(dol_calls) and json.load(open(dol_calls)) else '')
+        starts = set(json.load(open(dol_calls))) if os.path.exists(dol_calls) else set()
+        starts |= set(syms)
+        starts_path = r.out('analysis_starts.json')
+        if starts:
+            with open(starts_path, 'w') as fp:
+                json.dump(sorted(starts), fp)
+        calls_sha = hashlib.sha1(json.dumps(sorted(starts)).encode()).hexdigest() if starts else ''
+        if syms:
+            calls_sha += ' ' + dtk_symbols.symbols_stamp()
         # functions.json is redone when the staged main.dol (or those addresses) differs from
         # the one it was made from (an analysis from before staging existed was made from the
         # install)
@@ -161,7 +174,12 @@ def main():
             # the disc's symbol table names functions; '-' when the game has none
             sel = r.sel() if r.sel() and os.path.exists(r.sel()) else '-'
             run(os.path.join(TOOLS, 'analyze.py'), r.dol(), sel, r.out('functions.json'),
-                *([dol_calls] if calls_sha else []))
+                *([starts_path] if starts else []))
+            if syms:
+                funcs = json.load(open(r.out('functions.json')))
+                n = dtk_symbols.apply_names(funcs, {a: nm for a, (_, nm) in syms.items() if nm})
+                json.dump(funcs, open(r.out('functions.json'), 'w'))
+                print(f'{r.game_id}: {n} functions named from the decompilation\'s symbols')
             with open(stamp_path, 'w') as fp:
                 fp.write(want + '\n')
             analyzed.append(r)

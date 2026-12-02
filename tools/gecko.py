@@ -287,6 +287,9 @@ class Result:
         # recompiled code; (code name, module, stand-in address, words, guard, cave or None)
         self.module_baked = []
         self.module_inserted = []
+        # writes inside an if-block into a module's code: (code name, module, stand-in
+        # address, bytes, guard key), compiled both ways (_switch_guarded)
+        self.module_switched = []
         # inserted codes' own place in memory (a code list loaded with main.dol, find_embedded):
         # {(code name, address): cave address}
         self.cave_at = {}
@@ -313,8 +316,13 @@ class Result:
                           'guard': f'{hook_key(a, ws):08X}' if g == 'hook' else None,
                           'option': g if isinstance(g, int) else None}
                          for n, a, c, ws, g in self.caves()],
-            'switched': [{'code': n, 'addr': f'{a:08X}', 'word': f'{w:08X}', 'option': o}
+            # option: a game option's index; guard: a write inside an if-block (_switch_guarded)
+            'switched': [{'code': n, 'addr': f'{a:08X}', 'word': f'{w:08X}',
+                          'option': o if isinstance(o, int) else None,
+                          'guard': f'{o[1]:08X}' if isinstance(o, tuple) else None}
                          for n, a, w, o in self.switched],
+            'module_switched': [{'code': n, 'module': m, 'addr': f'{a:08X}', 'bytes': b.hex().upper(),
+                                 'guard': f'{k:08X}'} for n, m, a, b, k in self.module_switched],
             'restores': [{'option': o, 'addr': f'{a:08X}', 'bytes': b.hex().upper()} for o, a, b in self.restores],
             'runtime': [{'code': n, 'lines': [f'{h:08X} {l:08X}' for h, l in ls], 'reason': r}
                         for n, ls, r in self.runtime],
@@ -340,6 +348,31 @@ def _write_bytes(hi, lo, extra):
     # 06: string write of lo bytes, from the following lines
     data = b''.join(struct.pack('>II', h, l) for h, l in extra)
     return data[:lo]
+
+
+def write_key(addr, data):
+    """The switch of a write inside an if-block: hook_key over its address and the bytes it
+    writes as big-endian words (the last one padded with zeros), as the code engine computes
+    it for each write into the game's code (GeckoEngine::Write)."""
+    data = bytes(data) + b'\0' * (-len(data) % 4)
+    return hook_key(addr, struct.unpack(f'>{len(data) // 4}I', data))
+
+
+def _switch_guarded(res, dol, modules, name, addr, data):
+    """A 04/06 write inside an if-block into main.dol's or a module's code: each word compiled
+    both ways (staged.json "switched" / "module_switched" with the write's guard key)."""
+    key = write_key(addr, data)
+    data = bytes(data)[:len(data) & ~3]   # whole instructions only (a partial one stays as is)
+    if not data:
+        return
+    if _text_target(dol, addr, len(data)):
+        for k in range(0, len(data), 4):
+            res.switched.append((name, addr + k, struct.unpack_from('>I', data, k)[0], ('hook', key)))
+        return
+    m = _module_at(modules, addr, len(data))
+    if m:
+        words = _module_words(m, addr, data)
+        res.module_switched.append((name, m.name, m.canon(addr), words, key))
 
 
 def hook_key(addr, words):
@@ -449,6 +482,11 @@ def classify(codes, dol, modules=None):
                     res.runtime.append((code.name, entry, 'write through the pointer (po)'))
                 elif depth:
                     res.runtime.append((code.name, entry, 'inside an if-block'))
+                    # into game code (main.dol or a module): also compiled both ways, the
+                    # change switched on the first time the code engine makes this write
+                    # (Gecko_HookOn, like an insert inside an if-block)
+                    if ba_static and op in (0x04, 0x06) and not (addr & 3) and code.option is None:
+                        _switch_guarded(res, dol, modules, code.name, addr, _write_bytes(hi, lo, entry[1:]))
                 elif not ba_static:
                     res.runtime.append((code.name, entry, 'base address changed by an earlier code'))
                 else:
@@ -483,8 +521,11 @@ def classify(codes, dol, modules=None):
                     ba_static = False      # base address no longer the default
                 if ct >= 0xA0 and not (hi & 1):
                     depth += 1             # register/counter ifs open a block (bit 0: endif first)
-                if group == 0x60 or group == 0x80:
-                    ba_static = False      # control flow / register writes: be safe
+                if group == 0x60:
+                    ba_static = False      # control flow (repeat/goto/gosub): be safe
+                # (Gecko register codes, 80-8E, only use the 16 Gecko registers and memory:
+                # they never change the base address or pointer, so codes after them keep
+                # their static addresses. Project M sets registers before many of its codes.)
                 res.runtime.append((code.name, [lines[i]], f'code type {ct:02X} depends on game state'))
                 i += 1
             elif kind == 0xC6:
@@ -569,7 +610,13 @@ def classify(codes, dol, modules=None):
                 res.runtime.append((code.name, lines[i:i + 1 + n], 'memory search (if)'))
                 i += 1 + n
             elif kind == 0xC0:
-                res.unsupported.append((code.name, 'execute assembly every frame (C0) is not supported yet'))
+                if getattr(code, 'gct_addr', None) is not None:
+                    # a list built into main.dol is in memory: the program's code engine runs
+                    # the assembly from there every frame (in the interpreter)
+                    res.runtime.append((code.name, lines[i:i + 1 + lo], 'execute assembly (run from the list in memory)'))
+                else:
+                    res.unsupported.append((code.name, 'execute assembly every frame (C0) only runs from a code list '
+                                                       'built into the disc'))
                 i += 1 + lo                        # the assembly lines
             elif kind in (0xE0, 0xE2):
                 # E0000000 XXXXYYYY full terminator: closes every if-block;

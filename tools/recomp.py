@@ -15,6 +15,7 @@ import json
 import multiprocessing
 import os
 import re
+import struct
 import sys
 from collections import namedtuple
 
@@ -373,8 +374,18 @@ class FuncGen:
             return self.insn(a, orig)
         term = True
         for k, (word, opt) in enumerate(reversed(options)):
-            self.emit(f'{"} else " if k else ""}if (PPC_OPTION_ON({opt})) {{   // game option {opt}: {word:08X}')
+            if isinstance(opt, tuple):
+                # a code list's write inside an if-block: on once the code engine makes it
+                cond, what = f'Gecko_HookOn(0x{opt[1]:08X}u)', f'code list write {opt[1]:08X}'
+            else:
+                cond, what = f'PPC_OPTION_ON({opt})', f'game option {opt}'
+            self.emit(f'{"} else " if k else ""}if ({cond}) {{   // {what}: {word:08X}')
+            # the new instruction is the code list's own: no value filled in by the game's linker
+            dyn = getattr(self.rc, 'dyn', None)
+            saved = dyn.pop(a, None) if dyn is not None else None
             term = self.insn(a, decode(word)) and term
+            if saved is not None:
+                dyn[a] = saved
         self.emit('} else {')
         term = self.insn(a, orig) and term
         self.emit('}')
@@ -1231,7 +1242,9 @@ class Release:
                 print(f'{self.region.game_id}: warning: game option code {e["code"]!r} writes {a:08X}, which is '
                       'not inside a function; not applied', file=sys.stderr)
                 continue
-            out.setdefault(a, []).append((int(e['word'], 16), e['option']))
+            # a write inside an if-block: switched by the code engine (Gecko_HookOn)
+            sw = ('hook', int(e['guard'], 16)) if e.get('guard') else e['option']
+            out.setdefault(a, []).append((int(e['word'], 16), sw))
         return out
 
     def is_func(self, a):
@@ -1310,6 +1323,17 @@ class RelModuleUnit(ModuleUnit):
                 continue
             guard = ('hook', int(e['guard'], 16)) if e.get('guard') else None
             self.inserts.setdefault(a, []).append((int(e['cave'], 16), [int(w, 16) for w in e['words']], e['code'], guard))
+        # the code list's writes inside an if-block: compiled both ways (FuncGen.plain)
+        self.switched = {}
+        for e in rel.staged_info().get('module_switched', []):
+            if e['module'] != name:
+                continue
+            data = bytes.fromhex(e['bytes'])
+            for k in range(0, len(data) & ~3, 4):
+                a = int(e['addr'], 16) + k
+                if any(f['start'] <= a < f['end'] for f in self.funcs):
+                    self.switched.setdefault(a, []).append((struct.unpack_from('>I', data, k)[0],
+                                                            ('hook', int(e['guard'], 16))))
 
     def translate(self, t):
         """An address a Gecko code uses for this module (where the code list expects it) as
@@ -1317,6 +1341,18 @@ class RelModuleUnit(ModuleUnit):
         if self.expected is not None and self.expected <= t < self.expected + (self.canon_hi - self.canon_lo):
             return t - self.expected + self.canon_lo
         return t
+
+
+def name_suffix(f):
+    """"_<name>" for a function's generated C++ name when it has one (a decompilation's
+    symbol, tools/dtk_symbols.py; the disc's symbol table; Dolphin's SDK signatures), so crash
+    reports and debuggers show fn_803FA280_strcpy instead of fn_803FA280. Made a C identifier
+    and kept short (CodeWarrior's mangled C++ names can be long)."""
+    n = f.get('name') or f.get('sig')
+    if not n:
+        return ''
+    s = re.sub(r'[^0-9A-Za-z_]+', '_', n).strip('_')
+    return '_' + s[:60] if s else ''
 
 
 def release_bodies(args):
@@ -1374,16 +1410,17 @@ class Generator:
                 if f['start'] in p:
                     g[k] = p[f['start']]
                     taken[k].add(g[k])
-            self.groups.append((f'fn_{f["start"]:08X}', g))
+            self.groups.append((f'fn_{f["start"]:08X}{name_suffix(f)}', g))
         for k, rel in enumerate(self.rels[1:], 1):
             for f in rel.funcs:
                 if f['start'] not in taken[k]:
-                    self.groups.append((f'fn_{rel.region.ns}_{f["start"]:08X}', {k: f['start']}))
+                    self.groups.append((f'fn_{rel.region.ns}_{f["start"]:08X}{name_suffix(f)}', {k: f['start']}))
         # modules: one group per function, named after its release and module
         for k, rel in enumerate(self.rels):
             for m in rel.mods:
                 for f in m.funcs:
-                    self.groups.append((f'fn_{rel.region.ns}_{m.cname}_{f["start"]:08X}', {k: (m.idx, f['start'])}))
+                    self.groups.append((f'fn_{rel.region.ns}_{m.cname}_{f["start"]:08X}{name_suffix(f)}',
+                                        {k: (m.idx, f['start'])}))
         for name, g in self.groups:
             for k, a in g.items():
                 self.rels[k].names[a] = name

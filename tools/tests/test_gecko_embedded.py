@@ -111,6 +111,19 @@ class ModulePlaceTest(unittest.TestCase):
         self.assertEqual((mod, addr, guard, orig), ('mod', 0x8100010C, None, 0x8080000C))
         self.assertEqual(cave, GCT + 8 + 8)
 
+    def test_gecko_register_codes_keep_addresses_static(self):
+        # "set gr0" (80) doesn't touch the base address: the write after it is still baked
+        res = gecko.classify(self.code((0x80000000, 0x80455458), (0x04800008, 0x38600001)), self.dol, [self.place])
+        self.assertEqual(len(res.module_baked), 1)
+
+    def test_write_inside_if_into_the_module_is_switched(self):
+        # Project M writes sora_melee's code inside if-blocks: compiled both ways
+        res = gecko.classify(self.code((0x20003100, 0x60000000), (0x04800008, 0x38600001), (0xE0000000, 0x80008000)),
+                             self.dol, [self.place])
+        self.assertFalse(res.module_baked)
+        key = gecko.write_key(0x80800008, struct.pack('>I', 0x38600001))
+        self.assertEqual(res.module_switched, [('m', 'mod', 0x81000108, struct.pack('>I', 0x38600001), key)])
+
     def test_outside_any_module_is_unchanged(self):
         res = gecko.classify(self.code((0x04900000, 1)), self.dol, [self.place])
         self.assertFalse(res.module_baked)

@@ -166,7 +166,19 @@ class GeckoTest(unittest.TestCase):
         res = gecko.classify([self.option_code('o', 3, '04003104 38600001')], self.dol)
         self.assertEqual(res.baked, [])
         self.assertEqual(res.switched, [('o', 0x80003104, 0x38600001, 3)])
-        self.assertEqual(res.to_json()['switched'], [{'code': 'o', 'addr': '80003104', 'word': '38600001', 'option': 3}])
+        self.assertEqual(res.to_json()['switched'], [{'code': 'o', 'addr': '80003104', 'word': '38600001', 'option': 3,
+                                                      'guard': None}])
+
+    def test_write_inside_if_into_text_is_switched_by_the_engine(self):
+        # runs every frame (the engine), and compiled both ways with the write's key
+        res = gecko.classify([code('if', '20003100 60000000', '04003104 38600001', 'E0000000 80008000')], self.dol)
+        self.assertEqual(res.baked, [])
+        self.assertTrue(any(r == 'inside an if-block' for _, _, r in res.runtime))
+        key = gecko.write_key(0x80003104, struct.pack('>I', 0x38600001))
+        self.assertEqual(res.switched, [('if', 0x80003104, 0x38600001, ('hook', key))])
+        self.assertEqual(res.to_json()['switched'][0]['guard'], f'{key:08X}')
+        # the same FNV-1a as an insert's key over (address, word)
+        self.assertEqual(key, gecko.hook_key(0x80003104, [0x38600001]))
 
     def test_option_byte_write_keeps_the_rest_of_the_instruction(self):
         # an 8-bit write at the third byte of a nop (60000000): only that byte changes

@@ -45,7 +45,7 @@ from rel_link import (R_PPC_ADDR16, R_PPC_ADDR16_HA, R_PPC_ADDR16_HI, R_PPC_ADDR
 
 CANON_BASE = 0x81000000   # stand-in load address: within branch reach of main.dol (+-32 MiB)
 PLACEHOLDER_CALL = 0x80004000   # stand-in target of a branch into another module (main.dol's start)
-VERSION = 4               # bump when the output changes, so existing modules are redone
+VERSION = 5               # bump when the output changes, so existing modules are redone
 
 IMM_TYPES = (R_PPC_ADDR16, R_PPC_ADDR16_LO, R_PPC_ADDR16_HI, R_PPC_ADDR16_HA)
 RELATIVE_TYPES = (R_PPC_REL24, rel_link.R_PPC_REL14, rel_link.R_PPC_REL14_BRTAKEN, rel_link.R_PPC_REL14_BRNTAKEN)
@@ -181,18 +181,20 @@ def cname(path):
 
 def build(job):
     """Worker: link, analyse and write one module. job = (game id, install path, file, outdir,
-    baked, seeds): baked = [(stand-in address, bytes hex)], Gecko writes into its code
-    (tools/stage.py "module_baked"), applied to the code that is recompiled (the hash stays the
-    original's: the code in memory is the unchanged module); seeds = stand-in addresses other
-    modules call or point at (function starts)."""
-    game_id, root, path, outdir, baked, seeds = job
+    baked, seeds, fn_names): baked = [(stand-in address, bytes hex)], Gecko writes into its
+    code (tools/stage.py "module_baked"), applied to the code that is recompiled (the hash stays
+    the original's: the code in memory is the unchanged module); seeds = stand-in addresses
+    other modules call or point at, or a decompilation's function starts; fn_names =
+    {stand-in address hex: name} from the decompilation (tools/dtk_symbols.py)."""
+    game_id, root, path, outdir, baked, seeds, fn_names = job
     from regions import by_id
     from modules import write_module
     rel = open(os.path.join(root, *path.split('/')), 'rb').read()
     sha = hashlib.sha1(rel).hexdigest()
-    # what changes the output besides the file: the Gecko writes, and the addresses other
-    # modules call (function starts)
-    baked_sha = hashlib.sha1(json.dumps([baked, seeds]).encode()).hexdigest() if baked or seeds else ''
+    # what changes the output besides the file: the Gecko writes, the addresses other
+    # modules call and the decompilation's symbols (function starts, names)
+    baked_sha = (hashlib.sha1(json.dumps([baked, seeds, fn_names]).encode()).hexdigest()
+                 if baked or seeds or fn_names else '')
     info_path = os.path.join(outdir, 'info.json')
     if os.path.exists(info_path):
         cur = json.load(open(info_path))
@@ -203,12 +205,20 @@ def build(job):
         begin, end, img = m.code_range()
     except (ValueError, struct.error, IndexError, KeyError) as e:
         return path, f'not linked ({e}); it will be interpreted', -1
+    # Words the code list changes are left out of the hash too: the code list may write them
+    # into the module in memory before the runtime first checks it (Project M writes
+    # sora_melee while it loads), and the recompiled code already has the change.
+    for a, data in baked or ():
+        for w in range(a & ~3, a + max(4, len(data) // 2), 4):
+            if begin <= w < end and w not in masked:
+                masked.append(w)
+    masked.sort()
     hash_ = masked_hash(img, begin, masked)
     if baked:
         b = bytearray(img)
         for a, data in baked:
             data = bytes.fromhex(data)
-            if begin <= a and a + len(data) <= end:
+            if data and begin <= a and a + len(data) <= end:
                 b[a - begin:a - begin + len(data)] = data
                 # the instructions it replaces don't read a linked value any more
                 for w in range(a & ~3, a + len(data), 4):
@@ -223,7 +233,15 @@ def build(job):
     import io
     with contextlib.redirect_stdout(io.StringIO()):   # write_module prints the function count
         write_module(by_id(game_id), begin, img, data, extra, outdir, seeds or ())
-    nfun = len(json.load(open(os.path.join(outdir, 'functions.json'))))
+    funcs = json.load(open(os.path.join(outdir, 'functions.json')))
+    if fn_names:
+        # the decompilation's names (tools/dtk_symbols.py)
+        for f in funcs:
+            n = fn_names.get(f'{f["start"]:08x}')
+            if n:
+                f['name'] = n
+        json.dump(funcs, open(os.path.join(outdir, 'functions.json'), 'w'))
+    nfun = len(funcs)
     return path, f'{len(img):,} bytes of code, {nfun} functions, {len(dyn)} values filled in at load time' + \
         (f', {len(problems)} unsupported relocations' if problems else ''), nfun
 
@@ -241,8 +259,17 @@ def main():
     staged = region.out('staging', 'staged.json')
     baked = {}
     if os.path.exists(staged):
-        for e in json.load(open(staged)).get('module_baked', []):
+        st = json.load(open(staged))
+        for e in st.get('module_baked', []):
             baked.setdefault(e['module'], []).append((int(e['addr'], 16), e['bytes']))
+        # inserted assembly: its hook word is only left out of the hash (no bytes to apply)
+        for e in st.get('module_inserted', []):
+            baked.setdefault(e['module'], []).append((int(e['addr'], 16), ''))
+        # writes inside an if-block (compiled both ways, tools/recomp.py): each word only left
+        # out of the hash (empty bytes: nothing applied)
+        for e in st.get('module_switched', []):
+            for k in range(0, len(e['bytes']) // 2, 4):
+                baked.setdefault(e['module'], []).append((int(e['addr'], 16) + k, ''))
     # the addresses modules call or point at in other modules (module id, section, offset):
     # function starts there, which its own analysis can't see (nothing in it calls them)
     linked = {}
@@ -261,16 +288,27 @@ def main():
     from game_config import CONFIG
     usual = {k: int(v, 16) for k, v in (CONFIG.get('module_addresses') or {}).items()}
     fixed = sorted({a for m in linked.values() for a in m.dol_calls})
-    seeds = {}
+    import dtk_symbols
+    seeds, fn_names = {}, {}
     for p, m in linked.items():
         secs = {i: a for i, a, s, x, d in m.sections if x}
         s = {secs[sec] + off for sec, off in refs.get(m.id, ()) if sec in secs}
+        # a decompilation's symbols for this exact file (recipe "symbols"): its function
+        # starts (.text: the module's code section) and names
+        text = min(secs.values()) if secs else None
+        syms = dtk_symbols.module_symbols(cname(p), open(os.path.join(root, *p.split('/')), 'rb').read())
+        for sec, off, _, nm in syms:
+            if sec == '.text' and text is not None:
+                s.add(text + off)
+                if nm:
+                    fn_names.setdefault(p, {})[text + off] = nm
         lo = usual.get(cname(p))
         if lo is not None:
             begin, end, _ = m.code_range()
             s |= {a - lo + begin for a in fixed if lo <= a < lo + (end - begin)}
         seeds[p] = sorted(s)
-    jobs = [(region.game_id, root, p, region.out('relmods', n), baked.get(n), seeds.get(p))
+    jobs = [(region.game_id, root, p, region.out('relmods', n), baked.get(n), seeds.get(p),
+             {f'{a:08x}': v for a, v in fn_names.get(p, {}).items()})
             for p, n in zip(files, names)]
     if jobs:
         with multiprocessing.Pool(max(1, min(len(jobs), (os.cpu_count() or 2) - 1))) as pool:

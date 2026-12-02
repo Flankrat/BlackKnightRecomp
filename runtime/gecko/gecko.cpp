@@ -77,32 +77,46 @@ bool IsCode(uint32_t a)
     return Cpu_IsRecompiledModuleCode(a < 0xC0000000 ? a : a - 0x40000000);
 }
 
-// Insert-assembly codes inside if-blocks that the build compiled in, turned on by the engine
-// (keys, see Gecko_HookKey). Written by the engine (VI), read by the game's code on the CPU
-// thread: a slot is filled before the count that publishes it.
-constexpr int kMaxHooks = 256;
-std::atomic<uint32_t> s_hookKeys[kMaxHooks];
-std::atomic<int> s_hookCount{ 0 };
+// Codes inside if-blocks that the build compiled in (insert assembly, writes into the game's
+// code), turned on by the engine (keys, see Gecko_HookKey). A hash set (open addressing, 0 =
+// empty): written only by the engine (VI), read by the game's code on the CPU thread, which
+// asks for each switched instruction it runs, so a lookup is a probe or two, not a scan.
+constexpr uint32_t kHookSlots = 8192;   // a power of two; kept at most half full
+std::atomic<uint32_t> s_hookKeys[kHookSlots];
+uint32_t s_hookCount = 0;               // engine thread only
+
+uint32_t HookSlotKey(uint32_t key) { return key ? key : 1; }   // 0 marks an empty slot
 
 void HookActivate(uint32_t key)
 {
-    int n = s_hookCount.load(std::memory_order_acquire);
-    for (int k = 0; k < n; k++)
-        if (s_hookKeys[k].load(std::memory_order_relaxed) == key) return;   // on already (stays on)
-    if (n >= kMaxHooks) return;
-    s_hookKeys[n].store(key, std::memory_order_relaxed);
-    s_hookCount.store(n + 1, std::memory_order_release);
-    LOG_INFO("Gecko: insert-assembly code {:08X} turned on (it runs if the build compiled it in: the code "
-             "file in the recipe's \"gecko\" list or tools/build_generated.py --gecko; the build prints its key)", key);
+    key = HookSlotKey(key);
+    if (s_hookCount >= kHookSlots / 2) return;
+    for (uint32_t s = key & (kHookSlots - 1);; s = (s + 1) & (kHookSlots - 1))
+    {
+        uint32_t k = s_hookKeys[s].load(std::memory_order_relaxed);
+        if (k == key) return;   // on already (stays on)
+        if (k == 0)
+        {
+            s_hookKeys[s].store(key, std::memory_order_release);
+            // a handful in the log (a big code list turns on hundreds)
+            if (++s_hookCount <= 32)
+                LOG_INFO("Gecko: code {:08X} inside an if-block turned on (compiled in by the build: an insert or a "
+                         "write into the game's code; the build prints its key)", key);
+            return;
+        }
+    }
 }
 }   // namespace
 
 extern "C" bool Gecko_HookOn(uint32_t key)
 {
-    int n = s_hookCount.load(std::memory_order_acquire);
-    for (int k = 0; k < n; k++)
-        if (s_hookKeys[k].load(std::memory_order_relaxed) == key) return true;
-    return false;
+    key = HookSlotKey(key);
+    for (uint32_t s = key & (kHookSlots - 1);; s = (s + 1) & (kHookSlots - 1))
+    {
+        uint32_t k = s_hookKeys[s].load(std::memory_order_acquire);
+        if (k == key) return true;
+        if (k == 0) return false;
+    }
 }
 
 // ------------------------------------------------------------------ game options

@@ -1,0 +1,11 @@
+# sha1 29bab78eb11b4ddd3bc2e199837758edaa965d0a
+.text 0 34 create__24muChallengerApproachTaskFv
+.text 34 178 __ct__24muChallengerApproachTaskFv
+.text 1AC 58 __dt__24muChallengerApproachTaskFv
+.text 204 3B8 processDefault__24muChallengerApproachTaskFv
+.text 5BC 1C initialize__24muChallengerApproachTaskFi
+.text 5D8 98 release__24muChallengerApproachTaskFv
+.text 670 138 createData__24muChallengerApproachTaskFP9gfArchive
+.text 7A8 48 _prolog
+.text 7F0 48 _epilog
+.text 838 C _unresolved

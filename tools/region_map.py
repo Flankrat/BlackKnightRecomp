@@ -144,14 +144,24 @@ class RegionMap:
         for sec, by in seen.items():
             moved = [k for k in by if k] or [0]
             best = max(moved, key=lambda k: len(by[k]))
+            # a section that didn't move, where a few functions were changed (a modded disc's
+            # code, e.g. Project M's baked Gecko writes, loading other addresses): unmoved
+            unmoved = len(by.get(0, []))
+            if best and unmoved > 10 * len(by[best]):
+                best = 0
             # values the code builds unchanged in a moved section are constants (error
             # codes like 0x80730001), not addresses
             others = {k: v for k, v in by.items() if k != best and k != 0}
             if others:
                 bad = sum(len(v) for v in others.values())
                 ex = ', '.join(f'{v[0]:08x} {k:+#x}' for k, v in list(others.items())[:5])
-                raise RuntimeError(f'section {sec}: {bad} address loads disagree with shift '
-                                   f'{best:#x} (e.g. at {ex})')
+                total = sum(len(v) for v in by.values())
+                if bad * 50 > total:
+                    raise RuntimeError(f'section {sec}: {bad} address loads disagree with shift '
+                                       f'{best:#x} (e.g. at {ex})')
+                # a handful among many: changed code (a modded release), not a different layout
+                print(f'region map: section {sec}: {bad} of {total} address loads disagree with shift '
+                      f'{best:#x} (e.g. at {ex}); ignored', file=sys.stderr)
             shifts[sec] = best
         # sections whose addresses the code never builds with lis: same position in both
         for (sa, ea, idx), (sb, eb, _) in zip(self._sections(self.a), self._sections(self.b)):

@@ -10,6 +10,8 @@
     "motion_profile": "",
     "symbol_file": null,
     "home_menu_rso": null,
+    "_symbols": "function starts and names for main.dol and the modules, from the Brawl decompilation (doldecomp/brawl, CC0, config/RSBE01_02), made by tools/dtk_symbols.py import",
+    "symbols": "symbols",
     "_module_addresses": "where the game's memory layout puts the code of these modules (the program's log: 'module X is linked at'). Gecko code lists written for Brawl (Project M's) write into and insert assembly into them there; tools/stage.py compiles that into the recompiled modules",
     "module_addresses": {
         "sora_melee": "8070AA14",

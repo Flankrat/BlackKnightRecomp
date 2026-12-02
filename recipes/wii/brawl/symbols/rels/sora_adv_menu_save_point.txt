@@ -1,0 +1,4 @@
+# sha1 987b58f342d7c95d04de4060129dd41f357ff5e8
+.text 0 48 _prolog
+.text 48 48 _epilog
+.text 90 C _unresolved

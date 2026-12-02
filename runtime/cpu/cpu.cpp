@@ -185,6 +185,14 @@ static void RelRefresh()
         {
             s_relChecked[((uint64_t)id << 32) | 1] = true;
             LOG_INFO("module id {} at {:08x} differs from the recompiled one: interpreting it", id, lo);
+            // BKR_DUMP_MISMATCH=1: save its code as it is in memory, to compare with the
+            // recompiled module (which words differ: a code list's write, a different file)
+            if (getenv("BKR_DUMP_MISMATCH"))
+                if (FILE* f = fopen(std::format("mismatch_{}_{:08x}.bin", id, lo).c_str(), "wb"))
+                {
+                    fwrite(g_base + lo, 1, hi - lo, f);
+                    fclose(f);
+                }
         }
         s_relActive.push_back(a);
     }

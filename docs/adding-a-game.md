@@ -351,6 +351,14 @@ the exe (Windows: resource 1, which the launcher and game windows load) or next 
    - `sdk_names.txt`: the analysis (`tools/analyze.py`) and Dolphin's signature database
      (`tools/sigdb.py`; `out/totaldb.dsy`, downloaded from Dolphin's repository the first
      time; `--dsy <file>` or `BKR_TOTALDB` to use another copy);
+   - optional, by hand: a decompilation's symbols. If the game has a decomp-toolkit project
+     (`config/<ID>/symbols.txt` and `splits.txt`, e.g. doldecomp/brawl), check its licence
+     allows copying addresses (CC0 does), then
+     `python tools/dtk_symbols.py import <its config/<ID> folder> recipes/<console>/<game>/symbols <install>`
+     and set `"symbols": "symbols"` in `recipe.json`. Its function starts become analysis
+     roots (main.dol and every `.rel` module whose file matches) and its names go into the
+     generated code and crash reports (`fn_803FA280_strcpy`). Only addresses and names are
+     kept, never code; a file whose sections or hash don't match is skipped;
    - `game_addrs.txt`: the SDK functions and the variable the runtime needs, found by
      `tools/sdk_find.py`, which compares the game with every game that has a recipe and is
      analysed here: Dolphin's signature names, functions with the same code (branch targets and
