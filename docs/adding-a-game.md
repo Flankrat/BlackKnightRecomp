@@ -194,6 +194,14 @@ counts as different and runs interpreted, without its compiled-in Gecko codes. R
 `out/<id>/relmods/<module>/image.bin`, and list the words in the recipe's `"module_data"`
 (`<module>:<stand-in address>`): they are left out of the comparison.
 
+A module the game loads out of an archive instead of its own file (Project+'s Syringe loader
+reads its core, module id 224, from entry 18 of `common2.pac`) is found when the recipe lists
+the archive: `"module_archives": ["sd/Project+/pf/system/common2.pac"]` (Brawl `.pac` files,
+compressed or not; `python tools/brawl_arc.py <file>` lists their entries and module ids).
+Its modules are recompiled like loose ones, named `<archive>_<index>` (`common2_18`); one
+that is the same file as a loose `.rel` is left out. A log line "linked module id N" with no
+"(id N) is linked ... using its recompiled code" after it is a module the build doesn't have.
+
 ### Game options (Gecko codes switched while playing)
 
 A recipe can make Gecko codes into options the player switches on and off while the game

@@ -23,7 +23,9 @@ with no memory dump and nothing to write down per game:
 
 Which files: recipe.json "relocatable_modules": a list of install folders (every .rel in
 them), or false for none. Without it, every .rel file of the install that no "module" or
-"modules" entry names (those load at one place: tools/modules.py).
+"modules" entry names (those load at one place: tools/modules.py). Also the modules inside
+the archives recipe.json "module_archives" lists (Brawl .pac files, tools/brawl_arc.py), as
+"<archive>:<index>" (named <archive>_<index>), unless the same file is there loose.
 
 Writes out/<id>/relmods/<name>/image.bin, functions.json, info.json per module (skipped when
 the file and this tool's version are unchanged) and out/<id>/relmods/index.json.
@@ -39,6 +41,7 @@ if __name__ == '__main__' and ('-h' in sys.argv or '--help' in sys.argv):
     print(__doc__)
     sys.exit(0)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import brawl_arc                                                  # noqa: E402
 import rel_link                                                   # noqa: E402
 from rel_link import (R_PPC_ADDR16, R_PPC_ADDR16_HA, R_PPC_ADDR16_HI, R_PPC_ADDR16_LO,   # noqa: E402
                       R_PPC_REL24, R_DOLPHIN_END, R_DOLPHIN_NOP, R_DOLPHIN_SECTION)
@@ -147,13 +150,46 @@ def masked_hash(img, begin, masked):
     return rel_link.fnv1a64(b)
 
 
+def read_file(root, path):
+    """A module's bytes: an install-relative path, or "<archive>.pac:<index>" for one inside a
+    Brawl archive (tools/brawl_arc.py)."""
+    name, _, inner = path.partition(':')
+    data = open(os.path.join(root, *name.split('/')), 'rb').read()
+    return brawl_arc.read(data, int(inner)) if inner else data
+
+
+def archived_files(root, have):
+    """The modules inside the recipe's "module_archives" (install-relative .pac paths) that this
+    install has, as "<archive>:<index>", leaving out any that is the same file as one in
+    `have` (loose .rel paths): Project+ keeps its Syringe loader's core in common2.pac, next to
+    copies of modules it also has as files."""
+    from game_config import CONFIG
+    same = {hashlib.sha1(read_file(root, p)).digest() for p in have}
+    out = []
+    for arc in CONFIG.get('module_archives') or []:
+        full = os.path.join(root, *arc.split('/'))
+        if not os.path.exists(full):
+            continue
+        for index, _, data in brawl_arc.entries(open(full, 'rb').read()):
+            if brawl_arc.rel_id(data) is not None and hashlib.sha1(data).digest() not in same:
+                out.append(f'{arc}:{index}')
+    return out
+
+
 def wanted_files(region):
-    """Install-relative paths of the .rel files to recompile this way (see the module doc)."""
+    """Install-relative paths of the .rel files to recompile this way (see the module doc),
+    then the modules inside the recipe's "module_archives"."""
+    found = loose_files(region)
+    return found + archived_files(region.data_dir(), found) if found is not None else []
+
+
+def loose_files(region):
+    """The .rel files of wanted_files (None: the recipe turns these modules off)."""
     from game_config import CONFIG
     root = region.data_dir()
     setting = CONFIG.get('relocatable_modules')
     if setting is False:
-        return []
+        return None
     found = []
     if isinstance(setting, list):
         for folder in setting:
@@ -175,8 +211,18 @@ def wanted_files(region):
 
 
 def cname(path):
-    """A module's name: its file name without .rel (made unique with its folder if needed)."""
-    return os.path.splitext(os.path.basename(path))[0]
+    """A module's name: its file name without .rel (made unique with its folder if needed);
+    one inside an archive: the archive's name and its index (common2_18)."""
+    name, _, inner = path.partition(':')
+    stem = os.path.splitext(os.path.basename(name))[0]
+    return f'{stem}_{inner}' if inner else stem
+
+
+def long_name(path):
+    """The name with the folders in it, for two modules whose cname is the same."""
+    name, _, inner = path.partition(':')
+    stem = name.rsplit('.', 1)[0].replace('/', '_')
+    return f'{stem}_{inner}' if inner else stem
 
 
 def build(job):
@@ -189,7 +235,7 @@ def build(job):
     game_id, root, path, outdir, baked, seeds, fn_names = job
     from regions import by_id
     from modules import write_module
-    rel = open(os.path.join(root, *path.split('/')), 'rb').read()
+    rel = read_file(root, path)
     sha = hashlib.sha1(rel).hexdigest()
     # what changes the output besides the file: the Gecko writes, the addresses other
     # modules call and the decompilation's symbols (function starts, names)
@@ -260,7 +306,7 @@ def main():
     names = [cname(p) for p in files]
     dup = {n for n in names if names.count(n) > 1}
     # same file name in two folders: the folder goes into the name
-    names = [cname(p) if cname(p) not in dup else p.rsplit('.', 1)[0].replace('/', '_') for p in files]
+    names = [cname(p) if cname(p) not in dup else long_name(p) for p in files]
     root = region.data_dir()
     # Gecko writes into the modules' code (tools/stage.py, run first by build_generated.py)
     staged = region.out('staging', 'staged.json')
@@ -294,7 +340,7 @@ def main():
     linked = {}
     for p in files:
         try:
-            linked[p] = link_canonical(open(os.path.join(root, *p.split('/')), 'rb').read())[0]
+            linked[p] = link_canonical(read_file(root, p))[0]
         except (ValueError, struct.error, IndexError, KeyError):
             pass
     refs = {}
@@ -315,7 +361,7 @@ def main():
         # a decompilation's symbols for this exact file (recipe "symbols"): its function
         # starts (.text: the module's code section) and names
         text = min(secs.values()) if secs else None
-        syms = dtk_symbols.module_symbols(cname(p), open(os.path.join(root, *p.split('/')), 'rb').read())
+        syms = dtk_symbols.module_symbols(cname(p), read_file(root, p))
         for sec, off, _, nm in syms:
             if sec == '.text' and text is not None:
                 s.add(text + off)

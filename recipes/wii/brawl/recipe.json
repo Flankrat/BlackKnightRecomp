@@ -32,6 +32,8 @@
                     "sora_scene:81006048",
                     "sora_menu_sel_char:81019638", "sora_menu_sel_char:8101d67c",
                     "sora_menu_sel_char:8101d680", "sora_menu_sel_char:8101d684"],
+    "_module_archives": "Brawl archives (.pac) that hold code modules the game loads from them (tools/rel_modules.py, tools/brawl_arc.py): Project+'s Syringe loader reads its core, sy_core.rel (id 224), from entry 18 of its common2.pac. Modules there that are the same file as a loose .rel are left out",
+    "module_archives": ["sd/Project+/pf/system/common2.pac"],
     "_module_addresses": "where the game's memory layout puts the code of these modules (the program's log: 'module X is linked at'). Gecko code lists written for Brawl (Project+'s) write into and insert assembly into them there; tools/stage.py compiles that into the recompiled modules",
     "module_addresses": {
         "sora_melee": "8070AA14",
