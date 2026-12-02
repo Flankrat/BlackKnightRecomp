@@ -41,8 +41,10 @@ enum class InstallResult
 // when it is no supported game), or an empty string if it cannot be opened
 std::string Install_GameId(const std::filesystem::path& image);
 
+// anyGame: also a GameCube/Wii disc that is none of the supported games, unchecked (adding a
+// new game: recomparch_install --new-game, before tools/new_game.py makes its recipe)
 InstallResult Install_Run(const std::filesystem::path& image, const std::filesystem::path& dest,
-                          InstallProgress& progress, std::string& error);
+                          InstallProgress& progress, std::string& error, bool anyGame = false);
 
 // File dialog filter description of the supported image types
 extern const wchar_t* const kInstallImageFilter;

@@ -356,8 +356,15 @@ void DSP_Write16(uint32_t off, uint16_t v)
         // ARAM DMA. A Wii has no ARAM (nothing to copy) and completes at once. A GameCube has
         // 16 MiB, which games fill with sound and other data and read back. Bit 31 of the
         // count is the direction: 0 = main memory to ARAM, 1 = ARAM to main memory.
-        // Addresses past 16 MiB wrap, as on a console without the expansion (the OS's size
-        // check). The data is copied now, but the transfer finishes (busy bit off, ARINT)
+        // Addresses repeat every 64 MiB; past the 16 MiB a console has (no expansion), reads
+        // give zeros and writes go nowhere. The SDK's size check (__ARChecksize: test
+        // patterns at 0, 2 MiB, 512 B, 16 MiB and 4 MiB, then which ones alias) relies on
+        // that and on one more thing real hardware does (Dolphin, verified on hardware):
+        // with the size register (0x12) in the check's first mode (4), a write below 4 MiB
+        // also lands 4 MiB higher. Then the check finds 16 MiB. (Wrapping at 16 MiB instead
+        // made 16 MiB alias 0, and the check found 4 MiB plus a 4 MiB "expansion": 8 MiB.
+        // Melee sizes its ARAM heaps for 16 MiB and stops on an assert in lbmemory.c.)
+        // The data is copied now, but the transfer finishes (busy bit off, ARINT)
         // only after the time real hardware takes (Dolphin's measurement: 246 CPU cycles per
         // 32 bytes; the time base runs at a 12th of the CPU clock). Games rely on that time:
         // Thousand-Year Door posts an ARQ request and only then adds it to the list its
@@ -368,12 +375,18 @@ void DSP_Write16(uint32_t off, uint16_t v)
             uint8_t* aram = DSP_ARAM();
             uint32_t len = s_aramCount & 0x7FFFFFFF;
             bool toMain = s_aramCount >> 31;
+            bool mode4 = (s_aramSize & 0xF) == 4;   // the size check's first mode
             for (uint32_t i = 0; i < len; i++)
             {
-                uint8_t* a = aram + ((s_aramAR + i) & (kAramSize - 1));
+                uint32_t ar = (s_aramAR + i) & 0x03FFFFFF;   // repeats every 64 MiB
                 uint8_t* m = PhysPtr(s_aramMM + i);
-                if (toMain) *m = *a;
-                else *a = *m;
+                if (toMain)
+                    *m = ar < kAramSize ? aram[ar] : 0;   // past the ARAM: zeros
+                else if (ar < kAramSize)                   // past the ARAM: nowhere
+                {
+                    aram[ar] = *m;
+                    if (mode4 && ar < 0x400000) aram[ar + 0x400000] = *m;
+                }
             }
             s_aramMM += len;
             s_aramAR += len;

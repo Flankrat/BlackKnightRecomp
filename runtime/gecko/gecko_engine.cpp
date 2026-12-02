@@ -24,12 +24,13 @@ std::string Lower(std::string s)
     return s;
 }
 
-// "XXXXXXXX YYYYYYYY" -> true and the 64-bit line
+// "XXXXXXXX YYYYYYYY" -> true and the 64-bit line. Like Dolphin, whatever follows the two
+// words is ignored (Slippi's lists end lines with "#<source file>").
 bool HexLine(const std::string& line, uint64_t& out)
 {
     std::istringstream in(line);
-    std::string a, b, extra;
-    if (!(in >> a >> b) || (in >> extra) || a.size() != 8 || b.size() != 8) return false;
+    std::string a, b;
+    if (!(in >> a >> b) || a.size() != 8 || b.size() != 8) return false;
     auto hex = [](const std::string& s, uint32_t& v) {
         v = 0;
         for (char ch : s)

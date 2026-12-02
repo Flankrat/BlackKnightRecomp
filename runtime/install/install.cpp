@@ -188,7 +188,8 @@ std::string Install_GameId(const fs::path& image)
     return std::string(h.game_id, 6);
 }
 
-InstallResult Install_Run(const fs::path& image, const fs::path& dest, InstallProgress& progress, std::string& error)
+InstallResult Install_Run(const fs::path& image, const fs::path& dest, InstallProgress& progress, std::string& error,
+                          bool anyGame)
 {
     if (XboxDisc_Is(image)) return InstallXbox(image, dest, progress, error);
     NodPtr disc = OpenDisc(image, error);
@@ -200,7 +201,7 @@ InstallResult Install_Run(const fs::path& image, const fs::path& dest, InstallPr
         return InstallResult::OpenFailed;
     }
     const GameRelease* rel = Release_Find(std::string(header.game_id, 6));
-    if (!rel)
+    if (!rel && !anyGame)
     {
         error = "the disc is " + std::string(header.game_id, 6) + ", not one of the supported games: " + Game_SupportedList();
         return InstallResult::WrongGame;
@@ -233,11 +234,15 @@ InstallResult Install_Run(const fs::path& image, const fs::path& dest, InstallPr
     uint8_t sha[20];
     char hex[41] = {};
     const KnownFile* dol = nullptr;
-    for (auto& k : std::span(rel->files, rel->fileCount))
-        if (strcmp(k.path, "sys/main.dol") == 0) dol = &k;
+    if (rel)
+        for (auto& k : std::span(rel->files, rel->fileCount))
+            if (strcmp(k.path, "sys/main.dol") == 0) dol = &k;
     if (Sha1Of(meta.raw_dol.data, meta.raw_dol.size, sha))
         for (int i = 0; i < 20; i++) snprintf(hex + 2 * i, 3, "%02x", sha[i]);
-    if (rel->fileCount == 0)
+    if (!rel)   // a new game (anyGame): its recipe comes from this install
+        fprintf(stderr, "note: %.6s is not a supported game yet; installed for tools/new_game.py (main.dol sha1 %s)\n",
+                header.game_id, hex);
+    else if (rel->fileCount == 0)
         fprintf(stderr, "note: %s %s has no file manifest yet; main.dol (sha1 %s) is not verified\n", rel->gameId,
                 rel->name, hex);
     else if (!dol || strcmp(hex, dol->sha1) != 0)

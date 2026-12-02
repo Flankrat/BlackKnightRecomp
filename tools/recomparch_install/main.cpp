@@ -3,6 +3,8 @@
 //
 //   recomparch_install <disc image> [destination, default game/<game ID of the image>]
 //   recomparch_install --verify <installed data, e.g. game/RENE8P>    full file check
+//   recomparch_install --new-game <disc image> [destination]           a game with no recipe yet
+//                                                                       (then tools/new_game.py)
 // Installs go to one folder per release, so several games can sit side by side.
 #include "install/install.h"
 #include "install/verify.h"
@@ -36,7 +38,8 @@ int main(int argc, char** argv)
     if (argc < 2)
     {
         fprintf(stderr, "usage: recomparch_install <disc image (ISO, RVZ, WBFS, ...)> [destination, default game/<game ID>]\n"
-                        "       recomparch_install --verify <installed data, e.g. game/RENE8P>\n");
+                        "       recomparch_install --verify <installed data, e.g. game/RENE8P>\n"
+                        "       recomparch_install --new-game <disc image> [destination]   (no recipe yet)\n");
         return 2;
     }
     if (std::filesystem::path(argv[1]) == "--verify")
@@ -56,10 +59,18 @@ int main(int argc, char** argv)
         fprintf(stderr, "\r%-40s\n", r == DataStatus::Ok ? "all game files are intact" : r == DataStatus::Missing ? "not installed" : ("damaged: " + problem).c_str());
         return r == DataStatus::Ok ? 0 : 1;
     }
-    std::filesystem::path image = argv[1];
+    // --new-game: a disc no recipe has yet (adding a game: tools/new_game.py reads the install)
+    bool newGame = std::filesystem::path(argv[1]) == "--new-game";
+    if (newGame && argc < 3)
+    {
+        fprintf(stderr, "recomparch_install --new-game needs the disc image\n");
+        return 2;
+    }
+    int at = newGame ? 2 : 1;
+    std::filesystem::path image = argv[at];
     // default: game/<game ID>, the folder the launcher installs to
-    std::filesystem::path dest = argc > 2 ? std::filesystem::path(argv[2])
-                                          : std::filesystem::path("game") / Install_GameId(argv[1]);
+    std::filesystem::path dest = argc > at + 1 ? std::filesystem::path(argv[at + 1])
+                                               : std::filesystem::path("game") / Install_GameId(argv[at]);
     if (std::filesystem::exists(dest))
     {
         fprintf(stderr, "%s already exists; remove it first to reinstall\n", dest.string().c_str());
@@ -69,7 +80,7 @@ int main(int argc, char** argv)
     InstallProgress progress;
     InstallResult result;
     std::string error;
-    RunWithReports([&] { result = Install_Run(image, dest, progress, error); }, [&] {
+    RunWithReports([&] { result = Install_Run(image, dest, progress, error, newGame); }, [&] {
         uint64_t total = progress.total, done = progress.done;
         if (total) fprintf(stderr, "\rinstalling: %3d%% (%llu / %llu MB)", (int)(done * 100 / total),
                            (unsigned long long)(done >> 20), (unsigned long long)(total >> 20));

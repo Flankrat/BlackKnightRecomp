@@ -19,6 +19,7 @@
 #include "../config.h"
 #include "video.h"
 #include "../kernel/memory.h"
+#include "../hw/hw.h"
 #include "../log.h"
 #include "../platform/platform.h"
 
@@ -28,6 +29,16 @@
 
 // ------------------------------------------------------------------ constants / helpers
 static constexpr int EFB_W = 640, EFB_H = 528;
+
+// A memory address in a BP register (texture, TLUT load, EFB copy): 24 bits counting
+// 32-byte blocks. A GameCube ignores the upper bits (it has 24 MiB; Dolphin does the
+// same). Some SDKs store the cached address (0x81...) shifted, so those bits are set:
+// Melee's TLUT loads gave 0x8126C120 as 0x1926C120, past the end of memory, which crashed.
+static inline uint32_t GxRamAddr(uint32_t field)
+{
+    uint32_t a = (field & 0xFFFFFF) << 5;
+    return g_isGameCube ? a & 0x01FFFFFF : a;
+}
 
 static uint64_t Hash64(const void* data, size_t n, uint64_t seed = 0x9E3779B97F4A7C15ull)
 {
@@ -1169,7 +1180,7 @@ static ID3D11ShaderResourceView* GetTexture(int map, uint32_t* outW, uint32_t* o
     uint32_t w = (img0 & 0x3FF) + 1;
     uint32_t h = ((img0 >> 10) & 0x3FF) + 1;
     uint32_t fmt = (img0 >> 20) & 15;
-    uint32_t addr = (img3 & 0x00FFFFFF) << 5;
+    uint32_t addr = GxRamAddr(img3);
     *outW = w;
     *outH = h;
     *hasMips = false;
@@ -1925,7 +1936,7 @@ void Render_OnBP(uint32_t reg, uint32_t oldValue, uint32_t newValue)
     }
     if (reg == 0x65)   // TLUT load
     {
-        uint32_t ramAddr = (g_gx.bp[0x64] & 0xFFFFFF) << 5;
+        uint32_t ramAddr = GxRamAddr(g_gx.bp[0x64]);
         uint32_t tmemAddr = (newValue & 0x3FF) << 9;
         uint32_t count = ((newValue >> 10) & 0x7FF) * 32;
         if (tmemAddr + count <= sizeof(s_tmem))
@@ -2080,7 +2091,7 @@ static void DoEFBCopy()
     bool toXFB = (ctl >> 14) & 1;
     bool clear = (ctl >> 11) & 1;
     bool half = (ctl >> 9) & 1;
-    uint32_t destAddr = (BP(0x4B) & 0xFFFFFF) << 5;
+    uint32_t destAddr = GxRamAddr(BP(0x4B));
 
     // snapshot EFB for sampling
     g_ctx->OMSetRenderTargets(0, nullptr, nullptr);

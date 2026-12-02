@@ -77,8 +77,9 @@ class Code:
 # ---------------------------------------------------------------- reading code files
 
 def _hex_line(text):
-    """(hi, lo) for an 'XXXXXXXX YYYYYYYY' line, or None for anything else."""
-    parts = text.split()
+    """(hi, lo) for an 'XXXXXXXX YYYYYYYY' line, or None for anything else. Like Dolphin,
+    whatever follows the two words is ignored (Slippi's lists end lines with "#<file>")."""
+    parts = text.split()[:2]
     if len(parts) != 2 or any(len(p) != 8 for p in parts):
         return None
     try:
