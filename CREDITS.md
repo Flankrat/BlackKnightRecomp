@@ -66,6 +66,9 @@ descriptions of those formats.
   playing). Its copy of the Melee decompilation's symbol list (from
   [doldecomp/melee](https://github.com/doldecomp/melee)) was used to check the recipe's
   SDK addresses.
+- **Project+** by the Project+ Development Team (projectplusgame.com): the recipe's
+  Project+ release runs their mod; nothing of it is in this repository (the player brings
+  its files, `tools/mod_release.py`).
 - **[doldecomp/brawl](https://github.com/doldecomp/brawl)** by the Brawl decompilation's
   contributors (CC0-1.0): `recipes/wii/brawl/symbols/` holds the function addresses, sizes
   and names from its symbol lists (`config/RSBE01_02`), imported with `tools/dtk_symbols.py`.

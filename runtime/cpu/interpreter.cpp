@@ -5,6 +5,7 @@
 #include "ppc_context.h"
 #include "cpu.h"
 #include "discovered.h"
+#include "../gecko/gecko.h"
 #include "../log.h"
 
 #include <cmath>
@@ -38,6 +39,8 @@ static inline void CR0(PPCContext& ctx, uint32_t v) { PPC_CR0(v); }
 static inline bool NativeCall(PPCContext& ctx, uint8_t* base, uint32_t target)
 {
     PPCFunc f = ppc_lookup(target);
+    // the Gecko code handler: the code engine stands in for it (cpu.cpp ppc_call_indirect)
+    if (!f && target == kGeckoHandlerEntry && Gecko_HandlerCall()) return true;
     if (!f)
     {
         // a call the interpreter runs too: noted once for the next build (discovered.h)

@@ -476,6 +476,12 @@ def classify(codes, dol, modules=None):
                     n = 2                          # serial write: one more line
                 entry = lines[i:i + n]
                 addr = DEFAULT_BA + (hi & 0x01FFFFFF)
+                # the handler writes words and halfwords aligned (the address's low bits are
+                # ignored): Project+'s "0407935A 3B7B0010" is an instruction at 8007935C
+                if op == 0x04:
+                    addr &= ~3
+                elif op == 0x02:
+                    addr &= ~1
                 if op == 0x08:
                     res.runtime.append((code.name, entry, 'serial write (08)'))
                 elif po:
@@ -521,13 +527,22 @@ def classify(codes, dol, modules=None):
                     ba_static = False      # base address no longer the default
                 if ct >= 0xA0 and not (hi & 1):
                     depth += 1             # register/counter ifs open a block (bit 0: endif first)
-                if group == 0x60:
+                always_goto = kind == 0x66 and (hi >> 20) & 0xF == 2
+                if group == 0x60 and not always_goto:
                     ba_static = False      # control flow (repeat/goto/gosub): be safe
+                # (a goto that always jumps over data, below, changes nothing: Project+
+                # keeps its tables that way, and the codes after it keep static addresses)
                 # (Gecko register codes, 80-8E, only use the 16 Gecko registers and memory:
                 # they never change the base address or pointer, so codes after them keep
                 # their static addresses. Project M sets registers before many of its codes.)
                 res.runtime.append((code.name, [lines[i]], f'code type {ct:02X} depends on game state'))
                 i += 1
+                # "goto" that always jumps (66 with T = 2) forward over N lines: what it jumps
+                # over is data the codes use (by address), never run as codes (Project+ keeps
+                # tables there): not read as codes, or a table would look like broken codes
+                n = hi & 0xFFFF
+                if always_goto and 0 < n < 0x8000:
+                    i += n
             elif kind == 0xC6:
                 # branch write: "b target" at the address
                 addr = DEFAULT_BA + (hi & 0x01FFFFFF)

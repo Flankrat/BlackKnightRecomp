@@ -180,6 +180,19 @@ class GeckoTest(unittest.TestCase):
         # the same FNV-1a as an insert's key over (address, word)
         self.assertEqual(key, gecko.hook_key(0x80003104, [0x38600001]))
 
+    def test_always_goto_jumps_over_data(self):
+        # Project+: "goto always" over a table; the table isn't read as codes (0C... would be
+        # an unknown code type) and the insert after it still has its static address
+        res = gecko.classify([code('t', '66200002 00000000', '0CFFFFFF FF260000', '01020304 05060708',
+                                   'C2003104 00000001', '38600001 00000000')], self.dol)
+        self.assertEqual(res.unsupported, [])
+        self.assertEqual([a for _, a, _, _ in res.inserted], [0x80003104])
+
+    def test_word_write_is_aligned(self):
+        # the handler ignores the low address bits of 32-bit writes (Project+ "0407935A ...")
+        res = gecko.classify([code('w', '04003106 38600001')], self.dol)
+        self.assertEqual([(a, b) for _, a, b in res.baked], [(0x80003104, struct.pack('>I', 0x38600001))])
+
     def test_option_byte_write_keeps_the_rest_of_the_instruction(self):
         # an 8-bit write at the third byte of a nop (60000000): only that byte changes
         res = gecko.classify([self.option_code('o', 0, '00003106 000000AB')], self.dol)

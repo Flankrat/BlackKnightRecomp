@@ -32,6 +32,22 @@
             "game_id": "RSBEPM",
             "name": "Project M",
             "ns": "rsbepm"
+        },
+        {
+            "_comment": "Project+ (the continuation of Project M): the USA disc (RSBE01) plus Project+'s SD card files in sd/ (tools/mod_release.py sets the folder up). What its launcher does is done when building (tools/stage.py 'launcher'): its settings file's patches and its code lists, where the launcher (codes) or the game itself (extra_lists, read from the SD card while it runs) put them. The SD card is sd.raw, made from sd/ (tools/sd_image.py).",
+            "game_id": "RSBEPP",
+            "name": "Project+",
+            "ns": "rsbepp",
+            "base": "RSBE01",
+            "launcher": {
+                "settings": "sd/Project+/gc.txt",
+                "codes": "sd/Project+/RSBE01.GCT",
+                "extra_lists": [
+                    { "file": "sd/Project+/BOOST.GCT", "address": "80550010" }
+                ],
+                "_memory": "what the launcher leaves for the codes: 805664EC non-zero means the SD card is mounted (Project+'s file patch code only runs then)",
+                "memory": { "805664EC": "00000001" }
+            }
         }
     ]
 }

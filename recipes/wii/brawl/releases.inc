@@ -20,4 +20,8 @@ const GameRelease Releases[] = {
     // the program is built from the player's own disc)
     { "RSBEPM", "Project M", TitleId("RSBE"), "USA", "RVL-001(USA)", "LU", "NTSC", "US", 0x31,
       nullptr, 0, &Info },
+    // Project+: the USA disc plus Project+'s SD card files (tools/mod_release.py); its folder
+    // says which release it is (recomparch_release.txt), its disc is the USA one
+    { "RSBEPP", "Project+", TitleId("RSBE"), "USA", "RVL-001(USA)", "LU", "NTSC", "US", 0x31,
+      kFilesRSBE01, std::size(kFilesRSBE01), &Info },
 };

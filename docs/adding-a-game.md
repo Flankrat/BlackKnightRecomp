@@ -130,6 +130,37 @@ module when the recipe says where the game's memory layout puts that module:
 program's log line "module sora_melee (id 27) is linked at 8070aa14"). The code engine skips
 writes into a module that runs recompiled, like writes into `main.dol`'s code.
 
+Writes into code inside an if-block (the real handler makes them only once the condition is
+true) are compiled both ways and switched on when the code engine first makes the write;
+the engine still puts the word into memory, since codes also keep data in the game's code.
+
+### A mod with a launcher and SD card files (Project+)
+
+Some mods aren't a disc: they run on a retail disc, started by a launcher that loads their
+code lists, and read most of their files from the SD card while playing (Project+, the
+continuation of Project M, on the USA Brawl disc). Such a release is listed in the recipe
+with the disc it needs and what its launcher does:
+
+```json
+{ "game_id": "RSBEPP", "name": "Project+", "ns": "rsbepp", "base": "RSBE01",
+  "launcher": { "settings": "sd/Project+/gc.txt", "codes": "sd/Project+/RSBE01.GCT",
+                "extra_lists": [ { "file": "sd/Project+/BOOST.GCT", "address": "80550010" } ],
+                "memory": { "805664EC": "00000001" } } }
+```
+
+(plus its line in `releases.inc`, with the base disc's file list). Setting it up:
+`RECOMP_GAME=brawl python tools/mod_release.py RSBEPP <the mod's .zip or folder>` makes
+`game/RSBEPP/`: the base disc's files as hard links, the mod's SD card files in `sd/`, and
+`recomparch_release.txt` saying which release the folder is. The build then does what the
+launcher would (`tools/stage.py launcher_codes`): the settings file's patches, the code lists
+as data sections of the staged `main.dol` where the launcher (`codeliststart`) or the game
+(`extra_lists`) puts them, the words the launcher leaves for the codes (`memory`), each list
+run by its own code engine; a call to the Gecko handler's entry (80001800 + A8, Project+
+calls it after loading modules) runs a pass of the codes. `tools/sd_image.py` makes the SD
+card, `sd.raw` (FAT32, rebuilt when `sd/` changes), which the program serves through
+`/dev/sdio/slot0` (`runtime/ios/dev_sdio.cpp`) to the game's own SD code, so the mod's file
+loading works as on a console. Its `.rel` modules in `sd/` are recompiled like the disc's.
+
 ### Game options (Gecko codes switched while playing)
 
 A recipe can make Gecko codes into options the player switches on and off while the game

@@ -8,6 +8,13 @@
 void Gecko_Init(const std::string& gameId, const std::string& dataDir);
 // Runs every enabled code once; called by the VI at the start of each frame.
 void Gecko_RunFrame();
+// Where a Gecko code handler's entry is (loaded at 80001800, entry at +0xA8). Codes that
+// call the handler themselves (Project+ runs it after memory setup and module loads) or
+// hook a branch to it reach this address.
+constexpr uint32_t kGeckoHandlerEntry = 0x800018A8;
+// The game called the handler: one pass of the codes now (true), or false when there is no
+// built-in code list (nothing stands in for a handler).
+bool Gecko_HandlerCall();
 
 // Game options: Gecko codes the build compiled both ways (recipe "options", tools/stage.py),
 // switched while playing. These read the release being played (Region_Code); none before

@@ -66,6 +66,12 @@ static std::shared_ptr<IOSDevice> OpenDevice(const std::string& path, uint32_t m
     if (path == "/dev/fs") return MakeFSDevice();
     if (path == "/dev/stm/immediate") return MakeSTMImmediate();
     if (path == "/dev/stm/eventhook") return MakeSTMEventHook();
+    if (path == "/dev/sdio/slot0")
+    {
+        // the SD card: only when the game's data folder has a card image (dev_sdio.cpp)
+        std::shared_ptr<IOSDevice> MakeSDIODevice();
+        if (auto d = MakeSDIODevice()) return d;
+    }
     if (path.rfind("/dev/", 0) == 0)
     {
         // Devices we do not provide (Bluetooth, network, USB, SD...): report absent.

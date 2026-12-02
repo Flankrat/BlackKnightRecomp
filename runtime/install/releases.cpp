@@ -47,21 +47,22 @@ const GameRelease* Release_FindTitle(const char* core, uint32_t titleId)
 std::string Release_InstalledId(const std::filesystem::path& data)
 {
     char id[64] = {};
-    FILE* f = _wfopen((data / "sys" / "boot.bin").c_str(), L"rb");
-    if (f)
+    // the release ID on the marker's first line: another core's game, or a mod release on
+    // top of a disc (Project+: the USA Brawl disc plus its SD card files), which wins over
+    // the disc's own ID
+    if (FILE* f = _wfopen((data / kReleaseMarker).c_str(), L"rb"))
     {
-        size_t n = fread(id, 1, 6, f);
+        size_t n = fread(id, 1, sizeof(id) - 1, f);
         fclose(f);
-        return n == 6 ? std::string(id, 6) : std::string();
+        std::string s(id, n);
+        s = s.substr(0, s.find_first_of("\r\n"));
+        if (!s.empty()) return s;
     }
-    // another core's game: the release ID on the marker's first line
-    f = _wfopen((data / kReleaseMarker).c_str(), L"rb");
+    FILE* f = _wfopen((data / "sys" / "boot.bin").c_str(), L"rb");
     if (!f) return {};
-    size_t n = fread(id, 1, sizeof(id) - 1, f);
+    size_t n = fread(id, 1, 6, f);
     fclose(f);
-    std::string s(id, n);
-    s = s.substr(0, s.find_first_of("\r\n"));
-    return s;
+    return n == 6 ? std::string(id, 6) : std::string();
 }
 
 std::vector<std::filesystem::path> Release_FindInstalls(const std::filesystem::path& gameDir)

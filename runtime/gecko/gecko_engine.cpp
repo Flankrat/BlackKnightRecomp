@@ -276,9 +276,9 @@ void GeckoEngine::Report(GeckoCode& c, const std::string& what, std::vector<std:
     out.push_back(c.name + ": " + what);
 }
 
-// A physical address (MEM1 00000000-017FFFFF, MEM2 10000000-13FFFFFF) means the cached
-// view of the same RAM. Code lists write these with ba/po codes (Project M's
-// "44000000 005A7CB0" stores its table pointer that its later codes read at 805A7CB0).
+// A physical address (MEM1 00000000-017FFFFF, MEM2 10000000-13FFFFFF) means the cached view
+// of the same RAM (Project M's "44000000 005A7CB0" stores its table pointer that its later
+// codes read at 805A7CB0; Project+'s "44000000 001C75A4" stores one in the game's code).
 static uint32_t PhysToCached(uint32_t addr, uint32_t size)
 {
     if (!Gecko_ValidAddress(addr, size) && Gecko_ValidAddress(addr | 0x80000000, size)) return addr | 0x80000000;
@@ -324,11 +324,16 @@ void GeckoEngine::Write(GeckoCode& c, uint32_t addr, const uint8_t* data, uint32
                 for (uint32_t k = 0; k < size && k < 4 * n; k++) w[k / 4] |= (uint32_t)data[k] << (24 - 8 * (k % 4));
                 m_mem.hookOn(Gecko_HookKey(addr, w, n));
             }
+            // and the word goes into memory too: the recompiled code never reads it there,
+            // but codes keep data in the game's code (Project+ stores a pointer at 801C75A4,
+            // over a blr, and reads it back from its sound code)
+        }
+        else
+        {
+            Report(c, std::format("writes the game's code at {:08X}: the recompiled code doesn't see that; "
+                                  "bake the code in when building the game (tools/stage.py --gecko)", addr), out);
             return;
         }
-        Report(c, std::format("writes the game's code at {:08X}: the recompiled code doesn't see that; "
-                              "bake the code in when building the game (tools/stage.py --gecko)", addr), out);
-        return;
     }
     // aligned 16/32-bit writes keep the access size the game would see; anything else bytewise
     if (size == 4 && !(addr & 3)) m_mem.write32(addr, (uint32_t)data[0] << 24 | data[1] << 16 | data[2] << 8 | data[3]);
@@ -390,6 +395,10 @@ std::vector<std::string> GeckoEngine::RunFrame()
             // ---------------------------------------------------------------- writes
             uint32_t op = ct & 0xEE;
             uint32_t addr = ((ct & 0x10) ? m_po : m_ba) + off;
+            // the handler writes words and halfwords at aligned addresses (low bits ignored):
+            // Project+'s "0407935A 3B7B0010" puts its instruction at 8007935C
+            if (op == 0x04) addr &= ~3u;
+            else if (op == 0x02) addr &= ~1u;
             if (op == 0x00 || op == 0x02 || op == 0x04)
             {
                 if (act)

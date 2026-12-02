@@ -36,6 +36,7 @@ Files are only rewritten when their content changes.
 """
 import json
 import os
+import re
 import struct
 import sys
 
@@ -301,6 +302,83 @@ def module_places(region):
     return out
 
 
+def _add_data_section(dol_bytes, addr, data):
+    """main.dol with one more data section (an unused one of the 11) loading data at addr."""
+    out = bytearray(dol_bytes)
+    for i in range(7, 18):
+        if struct.unpack_from('>I', out, 0x90 + 4 * i)[0] == 0:
+            break
+    else:
+        raise ValueError('main.dol has no unused data section left')
+    out += b'\0' * (-len(out) % 32)
+    struct.pack_into('>I', out, 4 * i, len(out))
+    struct.pack_into('>I', out, 0x48 + 4 * i, addr)
+    struct.pack_into('>I', out, 0x90 + 4 * i, len(data) + (-len(data) % 32))
+    out += data + b'\0' * (-len(data) % 32)
+    return bytes(out)
+
+
+def launcher_codes(region, dol_bytes):
+    """What a mod's launcher does before the game starts (recipe release "launcher"; Project+'s
+    SD card launcher), done to the staged main.dol instead: the patches of its settings file
+    (gc.txt: poke(addr, value), pokeifequal(addr, value, addr2, value2)), and its code list
+    loaded at the settings' codeliststart, plus lists the game itself reads into memory while
+    it runs (extra_lists, at their address). The lists go into main.dol as data sections, so
+    they are in memory from the start where their codes expect them (inserted assembly runs
+    from there; codes use their own lines' addresses). Returns (main.dol bytes,
+    [(header address, [Code], .gct bytes)])."""
+    spec = region.launcher
+    root = region.data_dir()
+    settings = open(os.path.join(root, *spec['settings'].split('/')), encoding='utf-8', errors='replace').read()
+    dol = bytearray(dol_bytes)
+    d = Dol(bytes(dol))
+
+    def offset(addr):
+        for s in d.sections:
+            if s.addr <= addr < s.addr + s.size:
+                return s.offset + addr - s.addr
+        return None
+
+    start = None
+    for ln in settings.splitlines():
+        ln = ln.split('#', 1)[0].strip().replace(' ', '')
+        m = re.match(r'codeliststart=([0-9A-Fa-f]+)', ln)
+        if m:
+            start = int(m.group(1), 16)
+        m = re.match(r'poke\(([0-9A-Fa-f]+),([0-9A-Fa-f]+)\)', ln)
+        if m and offset(int(m.group(1), 16)) is not None:
+            struct.pack_into('>I', dol, offset(int(m.group(1), 16)), int(m.group(2), 16))
+        m = re.match(r'pokeifequal\(([0-9A-Fa-f]+),([0-9A-Fa-f]+),([0-9A-Fa-f]+),([0-9A-Fa-f]+)\)', ln)
+        if m:
+            a, want, a2, val = (int(g, 16) for g in m.groups())
+            o, o2 = offset(a), offset(a2)
+            if o is not None and o2 is not None and struct.unpack_from('>I', dol, o)[0] == want:
+                struct.pack_into('>I', dol, o2, val)
+    if start is None:
+        raise ValueError(f'{spec["settings"]}: no codeliststart')
+    lists = [(start, spec['codes'])] + [(int(e['address'], 16), e['file']) for e in spec.get('extra_lists', [])]
+    # words the launcher leaves in memory for the codes (recipe "memory": {address: value};
+    # Project+'s codes read 805664EC, just before its list, as "the SD card is mounted"). They
+    # go into the list's data section, which starts that much earlier (main.dol has few free
+    # data sections)
+    memory = {int(a, 16): int(v, 16) for a, v in (spec.get('memory') or {}).items()}
+    out = bytes(dol)
+    found = []
+    for k, (addr, rel) in enumerate(lists):
+        gct = open(os.path.join(root, *rel.split('/')), 'rb').read()
+        codes = gecko.parse_gct(gct, os.path.basename(rel))
+        for c in codes:
+            c.gct_addr = addr
+        mine = {a: v for a, v in memory.items() if addr - 0x1000 <= a < addr} if k == 0 else {}
+        first = min(mine, default=addr) & ~3
+        pre = bytearray(addr - first)
+        for a, v in mine.items():
+            struct.pack_into('>I', pre, a - first, v)
+        out = _add_data_section(out, first, bytes(pre) + gct)
+        found.append((addr, codes, gct))
+    return out, found
+
+
 def stage(region, argv):
     """Writes out/<id>/staging/main.dol (+ staged.json) for one release; returns staged.json's content."""
     base_path = region.base_dol()
@@ -319,6 +397,11 @@ def stage(region, argv):
     if embedded:
         modded = gecko.unhook(modded, embedded['hooks'])
         codes = embedded['codes'] + codes
+    # a mod's launcher (Project+): its patches and code lists, where it would put them
+    lists = []
+    if region.launcher:
+        modded, lists = launcher_codes(region, modded)
+        codes = [c for _, cs, _ in lists for c in cs] + codes
     # the game's options: their codes go last, after a full terminator (E0, base address
     # 80000000), so an if-block or base address left open by the codes above can't reach them
     options, option_codes, presets = load_options(region)
@@ -350,6 +433,9 @@ def stage(region, argv):
                             'unhooked': [f'{a:08X}' for a, _, _ in embedded['hooks']]} if embedded else None),
         'builtin_gct': ((gecko.GCT_MAGIC + b''.join(struct.pack('>II', h, l) for h, l in embedded['codes'][0].lines)
                          + struct.pack('>II', 0xF0000000, 0)).hex().upper() if embedded else ''),
+        # a launcher's code lists (launcher_codes): each where it is in memory, run by the
+        # program's code engine like the disc's own list
+        'builtin_lists': [{'addr': f'{a:08X}', 'gct': g.hex().upper()} for a, _, g in lists],
     }
     # the code modules the mods change: recompiled next to the originals (tools/modules.py,
     # Region.modules())

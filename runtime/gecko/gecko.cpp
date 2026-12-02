@@ -20,7 +20,9 @@
 extern "C" void Interp_Run(PPCContext& ctx, uint8_t* base, uint32_t entry);   // cpu/interpreter.cpp
 
 #include <atomic>
+#include <cstring>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -29,6 +31,9 @@ extern "C" void Interp_Run(PPCContext& ctx, uint8_t* base, uint32_t entry);   //
 namespace
 {
 std::unique_ptr<GeckoEngine> s_engine;
+std::vector<std::unique_ptr<GeckoEngine>> s_extraEngines;   // a launcher's further lists (Gecko_Init)
+
+uint32_t BE32(const uint8_t* p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 std::vector<std::pair<uint32_t, uint32_t>> s_text;   // [start, end) of main.dol's code sections
 
 std::vector<uint8_t> ReadFile(const std::filesystem::path& p)
@@ -273,6 +278,7 @@ int GameOptions_CurrentPreset()
 void Gecko_Init(const std::string& gameId, const std::string& dataDir)
 {
     s_engine.reset();
+    s_extraEngines.clear();
     s_optionEngine.reset();
     std::fill(std::begin(s_optionApplied), std::end(s_optionApplied), false);
     for (auto& v : g_ppcOptions) v = 0;
@@ -291,15 +297,49 @@ void Gecko_Init(const std::string& gameId, const std::string& dataDir)
     // first; its writes into the game's code are compiled into the program
     bool builtin = false;
     size_t builtinLines = 0;
+    uint32_t builtinAt = 0;   // its first line's address, when the build says (launcher lists)
+    // a launcher's further lists (Project+'s BOOST.GCT): their own engines, as the real
+    // handler runs each list where it is
+    std::vector<std::pair<uint32_t, std::vector<GeckoCode>>> extra;
     if (Region_Selected() && Region_Code().builtinGct)
     {
         const PPCRegionCode& rc = Region_Code();
-        std::vector<GeckoCode> c = Gecko_ParseGct(std::vector<uint8_t>(rc.builtinGct, rc.builtinGct + rc.builtinGctSize),
-                                                  "the disc's code list");
-        for (auto& x : c) builtinLines += x.lines.size();
-        LOG_INFO("Gecko: the disc's own code list ({} lines) runs every frame", builtinLines);
-        for (auto& x : c) codes.push_back(std::move(x));
-        builtin = true;
+        const uint8_t* p = rc.builtinGct;
+        if (rc.builtinGctSize >= 4 && memcmp(p, "RCGL", 4) == 0)
+        {
+            // "RCGL", then per list: its header's address and size (big-endian), its .gct
+            // (tools/recomp.py, from tools/stage.py launcher_codes)
+            size_t o = 4;
+            while (o + 8 <= rc.builtinGctSize)
+            {
+                uint32_t addr = BE32(p + o), size = BE32(p + o + 4);
+                o += 8;
+                if (o + size > rc.builtinGctSize) break;
+                std::vector<GeckoCode> c = Gecko_ParseGct(std::vector<uint8_t>(p + o, p + o + size),
+                                                          std::format("the code list at {:08X}", addr));
+                o += size;
+                size_t n = 0;
+                for (auto& x : c) n += x.lines.size();
+                LOG_INFO("Gecko: the launcher's code list at {:08X} ({} lines) runs every frame", addr, n);
+                if (!builtin)
+                {
+                    builtin = true;
+                    builtinLines = n;
+                    builtinAt = addr + 8;
+                    for (auto& x : c) codes.push_back(std::move(x));
+                }
+                else
+                    extra.push_back({ addr + 8, std::move(c) });
+            }
+        }
+        else
+        {
+            std::vector<GeckoCode> c = Gecko_ParseGct(std::vector<uint8_t>(p, p + rc.builtinGctSize), "the disc's code list");
+            for (auto& x : c) builtinLines += x.lines.size();
+            LOG_INFO("Gecko: the disc's own code list ({} lines) runs every frame", builtinLines);
+            for (auto& x : c) codes.push_back(std::move(x));
+            builtin = true;
+        }
     }
     for (const char* ext : { ".ini", ".txt", ".gct" })
     {
@@ -352,7 +392,7 @@ void Gecko_Init(const std::string& gameId, const std::string& dataDir)
     // that holds it (00D0C0DE header, then the lines), where codes that use the address of
     // their own lines (46/4E) expect it
     m.codeCompiledIn = builtin;
-    if (builtin) m.listInGuest = FindListInGuest(dataDir), m.listLines = builtinLines;
+    if (builtin) m.listInGuest = builtinAt ? builtinAt : FindListInGuest(dataDir), m.listLines = builtinLines;
     // execute assembly (C0): run its PowerPC in the interpreter as a call, on a copy of the
     // running thread's registers with the stack moved below its frame (as the real handler
     // runs it from its hook, inside the game's thread)
@@ -360,10 +400,36 @@ void Gecko_Init(const std::string& gameId, const std::string& dataDir)
         if (!g_curThread) return;
         PPCContext c = g_curThread->ctx;
         c.r[1] = (c.r[1] - 0x400) & ~15u;
+        // the handler's own registers that codes use: r15 its place in the list (the code's
+        // line), r31 the base of its area (80000000: Project+'s lavaInjectLoader reads
+        // 0x17F4(r31) and clears it; with the game's r31 that would be a random address)
+        c.r[15] = addr - 8;
+        c.r[31] = 0x80000000;
         Interp_Run(c, g_base, addr);
     };
+    // the launcher's further lists: the same, each at its own place
+    s_extraEngines.clear();
+    for (auto& [at, c] : extra)
+    {
+        GeckoMemory e = m;
+        e.listInGuest = at;
+        e.listLines = 0;
+        for (auto& x : c) e.listLines += x.lines.size();
+        s_extraEngines.push_back(std::make_unique<GeckoEngine>(std::move(e)));
+        s_extraEngines.back()->SetCodes(std::move(c));
+    }
     s_engine = std::make_unique<GeckoEngine>(std::move(m));
     s_engine->SetCodes(std::move(codes));
+}
+
+bool Gecko_HandlerCall()
+{
+    // a code list built in (a launcher's or a modded disc's): the program's code engine is
+    // its handler. Project+ calls the handler itself right after the game sets up memory and
+    // after it loads modules, so its codes apply at once: the engine runs a pass then too.
+    if (!s_engine) return false;
+    Gecko_RunFrame();
+    return true;
 }
 
 void Gecko_RunFrame()
@@ -384,4 +450,6 @@ void Gecko_RunFrame()
     }
     if (!s_engine) return;
     for (auto& p : s_engine->RunFrame()) LOG_WARN("Gecko: {}", p);
+    for (auto& e : s_extraEngines)
+        for (auto& p : e->RunFrame()) LOG_WARN("Gecko: {}", p);
 }

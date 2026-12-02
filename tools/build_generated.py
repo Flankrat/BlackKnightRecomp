@@ -164,6 +164,12 @@ def main():
     analyzed = []
     for r in present:
         os.makedirs(r.out(), exist_ok=True)
+        # a release with SD card files (Project+, sd/): the card image the program reads
+        # (tools/sd_image.py; remade only when sd/ changed)
+        sd = os.path.join(r.data_dir(), 'sd')
+        if os.path.isdir(sd):
+            import sd_image
+            sd_image.ensure(sd, os.path.join(r.data_dir(), 'sd.raw'), log=lambda s: print(f'{r.game_id}: {s}'))
         # the recompiler works on a staged copy of main.dol (patches applied); the install
         # itself is never changed (tools/stage.py)
         staged = stage(r, sys.argv[1:])

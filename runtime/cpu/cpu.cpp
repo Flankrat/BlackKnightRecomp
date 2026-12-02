@@ -3,6 +3,7 @@
 #include "ppc_context.h"
 #include "cpu.h"
 #include "discovered.h"
+#include "../gecko/gecko.h"
 #include "../log.h"
 #include "../kernel/memory.h"
 #include "../kernel/threads.h"
@@ -397,6 +398,9 @@ extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
     PPCFunc f = ppc_lookup(addr);
     if (!f) [[unlikely]]
     {
+        // a call to the Gecko code handler (Project+ calls it itself): the code engine
+        // stands in for it, and it returns like the handler would
+        if (addr == kGeckoHandlerEntry && Gecko_HandlerCall()) return;
         uint32_t phys = addr & 0x3FFFFFFF;
         bool inRam = (addr >= 0x80000000) && (phys < MEM1_SIZE || (phys >= 0x10000000 && phys < 0x10000000 + MEM2_SIZE));
         if (!inRam || (addr & 3))

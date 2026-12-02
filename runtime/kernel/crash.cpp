@@ -87,7 +87,10 @@ static void WatchdogThread()
         }
         if (g_framesPresented == lastFrames)
         {
-            LOG_INFO("watchdog: no new frames; guest at: {}", s);
+            // (code run by the interpreter shows as the function nearest it in the program:
+            // where the interpreter last was says which guest code that is)
+            extern volatile uint32_t g_interpPC;
+            LOG_INFO("watchdog: no new frames; guest at: {}; interpreter last at {:08x}", s, (uint32_t)g_interpPC);
             LOG_INFO("  exceptions: ext={} dec={}  PI cause={:08x} mask={:08x}  VI fields={}  curThread={:08x}", g_excCount[4], g_excCount[8],
                      PI_Read32(0), PI_Read32(4), g_viFieldCount, Read32(0x800000E4));
             extern uint16_t VI_Read16(uint32_t off);

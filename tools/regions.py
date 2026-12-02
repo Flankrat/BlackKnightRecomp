@@ -26,12 +26,16 @@ from game_config import CONFIG, ROOT
 
 
 class Region:
-    def __init__(self, game_id, name, ns, module=None, modules=None):
+    def __init__(self, game_id, name, ns, module=None, modules=None, base=None, launcher=None):
         self.game_id = game_id   # disc game ID, e.g. RENE8P
         self.name = name         # USA, Europe, Japan
         self.ns = ns             # name in the generated code, generated/ subdirectory
         self._module = module    # recipe "module" entry (tools/modules.py), or None
         self._modules = modules or []   # recipe "modules" entries (each with a "name")
+        # a mod release on top of another release's disc (Project+ on RSBE01): that disc's
+        # game ID, and what the mod's launcher does (tools/stage.py launcher_codes)
+        self.base = base
+        self.launcher = launcher
         self.title_id = 0x00010000_00000000 | int.from_bytes(game_id[:4].encode(), 'big')
 
     def data_dir(self):
@@ -112,7 +116,8 @@ class Region:
 
 
 # The first release in recipe.json is the reference release (runtime addresses are written down for it)
-REGIONS = [Region(r['game_id'], r['name'], r['ns'], r.get('module'), r.get('modules')) for r in CONFIG['releases']]
+REGIONS = [Region(r['game_id'], r['name'], r['ns'], r.get('module'), r.get('modules'), r.get('base'), r.get('launcher'))
+           for r in CONFIG['releases']]
 REFERENCE = REGIONS[0]
 
 

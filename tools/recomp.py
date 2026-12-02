@@ -1790,6 +1790,12 @@ class Generator:
         # the disc's own Gecko code list (a modded disc's main.dol, tools/stage.py): the program's
         # code engine runs its data writes and ifs every frame (its code writes are compiled in)
         gct = bytes.fromhex(rel.staged_info().get('builtin_gct', ''))
+        lists = rel.staged_info().get('builtin_lists') or []
+        if lists:
+            # a launcher's lists (tools/stage.py launcher_codes): "RCGL", then per list its
+            # address (big-endian) and size, then its .gct (runtime/gecko/gecko.cpp)
+            gct = b'RCGL' + b''.join(struct.pack('>II', int(e['addr'], 16), len(e['gct']) // 2) + bytes.fromhex(e['gct'])
+                                     for e in lists)
         if gct:
             m.append('// the disc\'s own Gecko code list (.gct)\nstatic const uint8_t BuiltinGct[] = {\n')
             for o in range(0, len(gct), 32):
