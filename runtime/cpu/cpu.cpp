@@ -125,7 +125,16 @@ static std::vector<RelModule> s_rel;
 static std::unordered_multimap<uint32_t, RelModule*> s_relById;
 static std::vector<RelActive> s_relActive;
 static uint64_t s_relListSig = 1;   // the module list when s_relActive was made
-static std::unordered_map<uint64_t, bool> s_relChecked;   // (id, code address) -> code matched
+static std::unordered_map<uint64_t, bool> s_relChecked;   // (id, code address, candidate) -> code matched
+
+// The key of one comparison: a module id at an address with one recompiled module of that id.
+// Per candidate: Project+ has its own versions of some modules beside the disc's, with the
+// same id and size (ft_pit, ft_ness); a miss against the disc's file must not stand for the
+// SD card's too (it did: those fighters ran in the interpreter)
+static uint64_t RelKey(uint32_t id, uint32_t lo, const RelModule* rm)
+{
+    return ((uint64_t)((rm ? rm->code->deltaIndex + 1 : 0) & 0xFFFF) << 48) | ((uint64_t)(id & 0xFFFF) << 32) | lo;
+}
 
 static bool RelModuleMatches(const RelModule& m, uint32_t lo)
 {
@@ -204,7 +213,7 @@ static void RelRefresh()
         {
             RelModule* rm = it->second;
             if (rm->code->textEnd - rm->code->textBegin != hi - lo || RelInterpretAnyway(rm->code->name)) continue;
-            uint64_t key = ((uint64_t)id << 32) | lo;
+            uint64_t key = RelKey(id, lo, rm);
             auto c = s_relChecked.find(key);
             bool ok = c != s_relChecked.end() ? c->second : (s_relChecked[key] = RelModuleMatches(*rm, lo));
             if (!ok) continue;
@@ -322,7 +331,7 @@ static bool RelRecheck(RelActive& a)
 {
     a.recheck = false;
     if (NoteModuleHooks(*a.mod, a.lo) == 0) return true;
-    s_relChecked[((uint64_t)a.id << 32) | a.lo] = false;
+    s_relChecked[RelKey(a.id, a.lo, a.mod)] = false;
     LOG_INFO("module {} (id {}) at {:08x} was patched while playing: interpreting it", a.mod->code->name, a.id, a.lo);
     a.mod = nullptr;
     return false;
@@ -388,7 +397,8 @@ static PPCFunc RelLookup(uint32_t addr)
                 {
                     // compared before the game finished linking it: compare it again
                     LOG_INFO("module id {} at {:08x} changed since it was compared: comparing it again", a.id, a.lo);
-                    s_relChecked.erase(((uint64_t)a.id << 32) | a.lo);
+                    auto range = s_relById.equal_range(a.id);
+                    for (auto it = range.first; it != range.second; ++it) s_relChecked.erase(RelKey(a.id, a.lo, it->second));
                     s_relChecked.erase(((uint64_t)a.id << 32) | 1);
                     RelRefresh();
                     return RelLookup(addr);   // in the new list (a was in the old one)

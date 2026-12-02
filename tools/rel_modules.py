@@ -45,7 +45,7 @@ from rel_link import (R_PPC_ADDR16, R_PPC_ADDR16_HA, R_PPC_ADDR16_HI, R_PPC_ADDR
 
 CANON_BASE = 0x81000000   # stand-in load address: within branch reach of main.dol (+-32 MiB)
 PLACEHOLDER_CALL = 0x80004000   # stand-in target of a branch into another module (main.dol's start)
-VERSION = 5               # bump when the output changes, so existing modules are redone
+VERSION = 6               # bump when the output changes, so existing modules are redone
 
 IMM_TYPES = (R_PPC_ADDR16, R_PPC_ADDR16_LO, R_PPC_ADDR16_HI, R_PPC_ADDR16_HA)
 RELATIVE_TYPES = (R_PPC_REL24, rel_link.R_PPC_REL14, rel_link.R_PPC_REL14_BRTAKEN, rel_link.R_PPC_REL14_BRNTAKEN)
@@ -212,6 +212,13 @@ def build(job):
         for w in range(a & ~3, a + max(4, len(data) // 2), 4):
             if begin <= w < end and w not in masked:
                 masked.append(w)
+    # Between two code sections (Project+'s sora_menu_title_sunset has a second one after its
+    # data) the game keeps the data sections, which the image has as zeros and which change
+    # while it runs: left out of the hash, or the module never matches
+    code = [(a, a + s) for _, a, s, x, d in m.sections if x and s]
+    in_code = lambda w: any(s <= w < e for s, e in code)
+    masked_set = set(masked)
+    masked += [w for w in range(begin, end, 4) if not in_code(w) and w not in masked_set]
     masked.sort()
     hash_ = masked_hash(img, begin, masked)
     if baked:
