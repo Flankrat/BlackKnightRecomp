@@ -125,6 +125,10 @@ static std::vector<RelModule> s_rel;
 static std::unordered_multimap<uint32_t, RelModule*> s_relById;
 static std::vector<RelActive> s_relActive;
 static uint64_t s_relListSig = 1;   // the module list when s_relActive was made
+// s_relActive was made while a module was still being linked (left out of it): look again
+// on the next lookup, since finishing the link doesn't change the list's signature (a
+// plugin's hook can call into a module before the game has linked it)
+static bool s_relPending = false;
 static std::unordered_map<uint64_t, bool> s_relChecked;   // (id, code address, candidate) -> code matched
 
 // The key of one comparison: a module id at an address with one recompiled module of that id.
@@ -193,6 +197,7 @@ static bool RelInterpretAnyway(const char* name)
 static void RelRefresh()
 {
     s_relActive.clear();
+    s_relPending = false;
     int guard = 0;
     for (uint32_t m = Read32(0x800030C8); m >= 0x80000000 && m < 0x80000000 + MEM1_SIZE && guard < 256; m = Read32(m + 4), guard++)
     {
@@ -206,7 +211,11 @@ static void RelRefresh()
         }
         // a module still being linked has section offsets, not addresses, in its table yet
         // (e.g. 000000cc): not checked until it has them, or it would be reported as different
-        if (hi <= lo || lo < 0x80000000) continue;
+        if (hi <= lo || lo < 0x80000000)
+        {
+            if (hi > lo) s_relPending = true;   // has code, not linked yet
+            continue;
+        }
         RelActive a{ m, id, info, lo, hi, nullptr };
         auto range = s_relById.equal_range(id);
         for (auto it = range.first; it != range.second && !a.mod; ++it)
@@ -373,7 +382,7 @@ bool Cpu_IsRecompiledModuleCode(uint32_t addr)
     // is compared before the code engine's first write into it, which would otherwise make
     // it differ (Project+ keeps data in sora_melee's and sora_scene's code)
     uint64_t sig = LinkedModulesSignature();
-    if (sig != s_relListSig)
+    if (sig != s_relListSig || s_relPending)
     {
         s_relListSig = sig;
         RelRefresh();
@@ -411,7 +420,7 @@ static PPCFunc RelLookup(uint32_t addr)
         // not found, or the module there changed: look at the module list again (only when
         // it changed, so code no module covers doesn't walk it every time)
         uint64_t sig = LinkedModulesSignature();
-        if (pass || sig == s_relListSig) return nullptr;
+        if (pass || (sig == s_relListSig && !s_relPending)) return nullptr;
         s_relListSig = sig;
         RelRefresh();
     }
