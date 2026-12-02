@@ -111,7 +111,7 @@ instructions from memory: bake those in at build time); an unknown code type tur
 only that code. Everything skipped is logged once in the program's log. Tests:
 `recomparch_gecko_test`.
 
-### A code list built into the disc (Project M and other Gecko-patched discs)
+### A code list built into the disc (Gecko-patched discs)
 
 Some mods are shipped as a whole disc image whose `main.dol` carries its own Gecko code
 handler (at 80001800) and code list (a `.gct` in a data section), hooked into the game by
@@ -121,10 +121,10 @@ in memory, which recompiled code doesn't read), and treats the list as the relea
 code file: writes into `main.dol`'s code are baked, inserted assembly is compiled in (its
 PowerPC runs from where the list is in memory, as on a console), and the list is built into
 the program (`PPCRegionCode::builtinGct`), whose code engine runs the rest every frame.
-Nothing to set up: such a disc only needs its release in the recipe (Brawl's `RSBEPM`).
+Nothing to set up: such a disc only needs its release in the recipe.
 
-Codes that write into or insert assembly into a **code module** (Project M changes
-`sora_melee`, the battle code, in a few hundred places) are compiled into the recompiled
+Codes that write into or insert assembly into a **code module** (Project+'s codes
+change `sora_melee`, Brawl's battle code) are compiled into the recompiled
 module when the recipe says where the game's memory layout puts that module:
 `"module_addresses": { "sora_melee": "8070AA14", ... }` (the address of its code, from the
 program's log line "module sora_melee (id 27) is linked at 8070aa14"). The code engine skips
@@ -137,8 +137,8 @@ the engine still puts the word into memory, since codes also keep data in the ga
 ### A mod with a launcher and SD card files (Project+)
 
 Some mods aren't a disc: they run on a retail disc, started by a launcher that loads their
-code lists, and read most of their files from the SD card while playing (Project+, the
-continuation of Project M, on the USA Brawl disc). Such a release is listed in the recipe
+code lists, and read most of their files from the SD card while playing (Project+ on the
+USA Brawl disc). Such a release is listed in the recipe
 with the disc it needs and what its launcher does:
 
 ```json

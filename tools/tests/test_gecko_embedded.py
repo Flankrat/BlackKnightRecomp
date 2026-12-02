@@ -1,5 +1,5 @@
-"""Tests for tools/gecko.py's handling of a code list built into a disc's main.dol (as on
-Project M's disc) and of codes into code modules (ModulePlace), on made-up data.
+"""Tests for tools/gecko.py's handling of a code list built into a disc's main.dol (a
+Gecko-patched disc) and of codes into code modules (ModulePlace), on made-up data.
 
   python -m unittest discover -s tools/tests      (from the repo root)
 """
@@ -117,7 +117,7 @@ class ModulePlaceTest(unittest.TestCase):
         self.assertEqual(len(res.module_baked), 1)
 
     def test_write_inside_if_into_the_module_is_switched(self):
-        # Project M writes sora_melee's code inside if-blocks: compiled both ways
+        # a code list writing sora_melee's code inside an if-block: compiled both ways
         res = gecko.classify(self.code((0x20003100, 0x60000000), (0x04800008, 0x38600001), (0xE0000000, 0x80008000)),
                              self.dol, [self.place])
         self.assertFalse(res.module_baked)

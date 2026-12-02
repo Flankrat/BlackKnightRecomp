@@ -277,8 +277,7 @@ void GeckoEngine::Report(GeckoCode& c, const std::string& what, std::vector<std:
 }
 
 // A physical address (MEM1 00000000-017FFFFF, MEM2 10000000-13FFFFFF) means the cached view
-// of the same RAM (Project M's "44000000 005A7CB0" stores its table pointer that its later
-// codes read at 805A7CB0; Project+'s "44000000 001C75A4" stores one in the game's code).
+// of the same RAM (Project+'s "44000000 001C75A4" stores a pointer in the game's code).
 static uint32_t PhysToCached(uint32_t addr, uint32_t size)
 {
     if (!Gecko_ValidAddress(addr, size) && Gecko_ValidAddress(addr | 0x80000000, size)) return addr | 0x80000000;

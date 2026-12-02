@@ -164,11 +164,11 @@ def parse_gct(data, source=''):
 
 
 def find_embedded(dol_bytes):
-    """A code list built into a modded disc's main.dol (Project M and other Gecko-patched
-    ISOs): the mod puts a Gecko code handler at 80001800 and a .gct in a data section, and
-    hooks the handler into the game by overwriting one of its blr with a branch there.
-    Returns None or {'codes': [Code], 'gct_addr': where the .gct is loaded, 'hooks':
-    [(address, word there, word to put back)]}. The hooks are undone (blr put back) so the
+    """A code list built into a modded disc's main.dol (Gecko-patched ISOs): the mod puts a
+    Gecko code handler at 80001800 and a .gct in a data section, and hooks the handler
+    into the game by overwriting one of its blr with a branch there. Returns None or
+    {'codes': [Code], 'gct_addr': where the .gct is loaded, 'hooks': [(address, word
+    there, word to put back)]}. The hooks are undone (blr put back) so the
     handler never runs: the codes are baked, compiled in or run by the program's own code
     engine instead (a handler patching code in memory would go unseen by recompiled code)."""
     dol = Dol(dol_bytes)
@@ -534,7 +534,7 @@ def classify(codes, dol, modules=None):
                 # keeps its tables that way, and the codes after it keep static addresses)
                 # (Gecko register codes, 80-8E, only use the 16 Gecko registers and memory:
                 # they never change the base address or pointer, so codes after them keep
-                # their static addresses. Project M sets registers before many of its codes.)
+                # their static addresses. Code lists often set registers before their codes.)
                 res.runtime.append((code.name, [lines[i]], f'code type {ct:02X} depends on game state'))
                 i += 1
                 # "goto" that always jumps (66 with T = 2) forward over N lines: what it jumps

@@ -293,7 +293,7 @@ void Gecko_Init(const std::string& gameId, const std::string& dataDir)
     std::filesystem::path dir = Platform_UserDir() / "gecko";
     std::vector<GeckoCode> codes;
     std::string from;
-    // a modded disc's own code list (Project M and other Gecko-patched discs): built in,
+    // a modded disc's own code list (a Gecko-patched disc): built in,
     // first; its writes into the game's code are compiled into the program
     bool builtin = false;
     size_t builtinLines = 0;

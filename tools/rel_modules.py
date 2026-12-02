@@ -206,7 +206,7 @@ def build(job):
     except (ValueError, struct.error, IndexError, KeyError) as e:
         return path, f'not linked ({e}); it will be interpreted', -1
     # Words the code list changes are left out of the hash too: the code list may write them
-    # into the module in memory before the runtime first checks it (Project M writes
+    # into the module in memory before the runtime first checks it (a code list writing
     # sora_melee while it loads), and the recompiled code already has the change.
     for a, data in baked or ():
         for w in range(a & ~3, a + max(4, len(data) // 2), 4):

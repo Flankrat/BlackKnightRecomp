@@ -145,7 +145,7 @@ class RegionMap:
             moved = [k for k in by if k] or [0]
             best = max(moved, key=lambda k: len(by[k]))
             # a section that didn't move, where a few functions were changed (a modded disc's
-            # code, e.g. Project M's baked Gecko writes, loading other addresses): unmoved
+            # code, e.g. baked Gecko writes, loading other addresses): unmoved
             unmoved = len(by.get(0, []))
             if best and unmoved > 10 * len(by[best]):
                 best = 0

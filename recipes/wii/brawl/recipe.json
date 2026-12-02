@@ -1,11 +1,11 @@
 {
-    "_comment": "Super Smash Bros. Brawl (Wii). Made by tools/new_game.py from the USA disc (RSBE01). See docs/adding-a-game.md. RSBEPM is Project M's disc (a modded USA Brawl: its own fighter/stage files and modules, and a Gecko code list built into its main.dol, which tools/stage.py compiles in).",
+    "_comment": "Super Smash Bros. Brawl (Wii). Made by tools/new_game.py from the USA disc (RSBE01). See docs/adding-a-game.md. RSBEPP is Project+ on the USA disc.",
     "title": "Super Smash Bros. Brawl",
     "console": "wii",
     "core": "core_gc_wii",
     "app_name": "BrawlRecomp",
     "app_title": "Super Smash Bros. Brawl - Recompiled",
-    "release_names": "USA, or Project M",
+    "release_names": "USA, or Project+",
     "gamebanana_id": 0,
     "motion_profile": "",
     "symbol_file": null,
@@ -32,7 +32,7 @@
                     "sora_scene:81006048",
                     "sora_menu_sel_char:81019638", "sora_menu_sel_char:8101d67c",
                     "sora_menu_sel_char:8101d680", "sora_menu_sel_char:8101d684"],
-    "_module_addresses": "where the game's memory layout puts the code of these modules (the program's log: 'module X is linked at'). Gecko code lists written for Brawl (Project M's) write into and insert assembly into them there; tools/stage.py compiles that into the recompiled modules",
+    "_module_addresses": "where the game's memory layout puts the code of these modules (the program's log: 'module X is linked at'). Gecko code lists written for Brawl (Project+'s) write into and insert assembly into them there; tools/stage.py compiles that into the recompiled modules",
     "module_addresses": {
         "sora_melee": "8070AA14",
         "sora_scene": "806BB554",
@@ -49,12 +49,7 @@
             "ns": "rsbe01"
         },
         {
-            "game_id": "RSBEPM",
-            "name": "Project M",
-            "ns": "rsbepm"
-        },
-        {
-            "_comment": "Project+ (the continuation of Project M): the USA disc (RSBE01) plus Project+'s SD card files in sd/ (tools/mod_release.py sets the folder up). What its launcher does is done when building (tools/stage.py 'launcher'): its settings file's patches and its code lists, where the launcher (codes) or the game itself (extra_lists, read from the SD card while it runs) put them. The SD card is sd.raw, made from sd/ (tools/sd_image.py).",
+            "_comment": "Project+: the USA disc (RSBE01) plus Project+'s SD card files in sd/ (tools/mod_release.py sets the folder up). What its launcher does is done when building (tools/stage.py 'launcher'): its settings file's patches and its code lists, where the launcher (codes) or the game itself (extra_lists, read from the SD card while it runs) put them. The SD card is sd.raw, made from sd/ (tools/sd_image.py).",
             "game_id": "RSBEPP",
             "name": "Project+",
             "ns": "rsbepp",

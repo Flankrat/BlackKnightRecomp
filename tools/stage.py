@@ -391,7 +391,7 @@ def stage(region, argv):
         if m.for_release(region.game_id):
             files += m.gecko_for(region.game_id)
     codes = [c for f in files for c in gecko.load(f)]
-    # a code list built into the disc's main.dol (Project M and other Gecko-patched discs):
+    # a code list built into the disc's main.dol (a Gecko-patched disc):
     # its handler is unhooked and the list goes first, as the disc's own codes
     embedded = gecko.find_embedded(modded)
     if embedded:

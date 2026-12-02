@@ -23,7 +23,7 @@ The build uses them (tools/build_generated.py, tools/rel_modules.py, tools/recom
   - names go into functions.json ("name") and into the generated C++ function names
     (fn_803FA280_strcpy), so crash reports and debuggers show what the game was doing.
 main.txt applies to every release whose main.dol has the same code sections (a modded disc
-built on the same version, like Project M's, too); a module's file only to the same file.
+built on the same version too); a module's file only to the same file.
 
 Recipe: "symbols": "symbols" (the folder, relative to the recipe). Brawl's come from
 doldecomp/brawl (CC0), config/RSBE01_02.
