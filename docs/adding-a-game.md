@@ -129,7 +129,17 @@ runs (Settings > Game options, `config.ini` `[Options]`): recipe.json
 
 `codes` lists the code files per game ID (paths relative to the JSON file; plain lists or
 Dolphin INIs), and each option names its codes in them. `setting: "widescreen"` makes an
-option follow Video > Widescreen instead of a switch of its own. `tools/stage.py` reads the
+option follow Video > Widescreen instead of a switch of its own.
+
+An optional `presets` list gives the versions the launcher offers on its Play tab (and the
+Game options tab, above the list):
+`{ "id": "slippi", "name": "Slippi", "about": "...", "options": ["ucf", ...] }`. Picking one
+turns its options on and every other option off (an option that follows a setting is left
+alone); once single options are changed the picker shows "Custom". Melee has Original (no
+patches) and Slippi (Slippi's General Codes and Lagless FoD, what Slippi turns on). One
+program, built once, runs every version: the patches are compiled in both ways anyway.
+
+`tools/stage.py` reads the
 codes after the release's other Gecko codes (after a full terminator) and `tools/gecko.py`
 sorts them like any code, except that nothing of an option is baked:
 

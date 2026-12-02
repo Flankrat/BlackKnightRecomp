@@ -1007,6 +1007,7 @@ class Release:
         # program reads (write_release)
         self.switched = self.load_switched(staged)
         self.options = staged.get('options', [])
+        self.presets = staged.get('presets', [])
         self.restores = staged.get('restores', [])
         self.hooks, self.hook_files = self.load_hooks(staged)
         self.dol_patch, self.dol_size = self.make_dol_patch()
@@ -1577,6 +1578,17 @@ class Generator:
                 m.append('\t' + ', '.join(f'0x{w:08X}u' for w in words[o:o + 8]) + ',\n')
             m.append('};\n\n')
             opt_init += f', CaveWords, 0x{first:08X}u, {len(words)}'
+        else:
+            opt_init += ', nullptr, 0, 0'
+        # the versions the launcher offers (options.json "presets"): name, what it is, and the
+        # options it turns on (indices into Options, comma-separated; the rest go off)
+        if rel.presets:
+            m.append('// presets: id, name, about, the options it turns on\nstatic const PPCGamePreset Presets[] = {\n')
+            for p in rel.presets:
+                m.append(f'\t{{ {c_str(p["id"])}, {c_str(p["name"])}, {c_str(p["about"])}, '
+                         f'"{",".join(str(i) for i in p["options"])}" }},\n')
+            m.append('};\n\n')
+            opt_init += f', Presets, {len(rel.presets)}'
         m.append('// rso: the HOME menu module recompiled at its boot-time link address (tools/rso.py),\n'
                  '// text begin, end and FNV-1a hash; used only once the module in memory matches.\n'
                  '// Then the modules that take turns at one place, the main.dol changes, and the\n'

@@ -75,18 +75,19 @@ def gecko_files(region, argv):
 def load_options(region):
     """The game's options (recipe.json "options": a JSON file in the recipe folder) for this
     release: ([option entries for staged.json], [their Gecko codes, each marked with its
-    option's index]). An option is a set of Gecko codes the player switches while playing
-    (see the module doc); its codes come from the files under "codes" for this game ID."""
+    option's index], [presets: the versions the launcher offers, with option indices]).
+    An option is a set of Gecko codes the player switches while playing (see the module
+    doc); its codes come from the files under "codes" for this game ID."""
     spec = CONFIG.get('options')
     if not spec:
-        return [], []
+        return [], [], []
     path = game_file(*spec.split('/'))
     with open(path, encoding='utf-8') as fp:
         data = json.load(fp)
     folder = os.path.dirname(path)
     files = [os.path.join(folder, *f.split('/')) for f in data.get('codes', {}).get(region.game_id, [])]
     if not files:
-        return [], []
+        return [], [], []
     by_name = {}
     for f in files:
         for c in gecko.load(f):
@@ -110,7 +111,15 @@ def load_options(region):
     for n in by_name:
         if n not in used:
             print(f'{region.game_id}: note: {spec}: the code {n!r} is in no option (not used)')
-    return entries, codes
+    # presets: the versions the launcher offers, each a set of options (by index) turned on
+    index = {opt['id']: i for i, opt in enumerate(data['options'])}
+    for p in data.get('presets', []):
+        bad = [o for o in p.get('options', []) if o not in index]
+        if bad:
+            sys.exit(f'{spec}: preset {p["id"]}: no option {", ".join(bad)}')
+    presets = [{'id': p['id'], 'name': p['name'], 'about': p.get('about', ''),
+                'options': [index[o] for o in p.get('options', [])]} for p in data.get('presets', [])]
+    return entries, codes, presets
 
 
 def _write_if_changed(path, data):
@@ -285,7 +294,7 @@ def stage(region, argv):
     codes = [c for f in files for c in gecko.load(f)]
     # the game's options: their codes go last, after a full terminator (E0, base address
     # 80000000), so an if-block or base address left open by the codes above can't reach them
-    options, option_codes = load_options(region)
+    options, option_codes, presets = load_options(region)
     if option_codes:
         codes += [gecko.Code('(end of the code files)', [(0xE0000000, 0x80008000)])] + option_codes
     res = gecko.classify(codes, Dol(modded)) if codes else gecko.Result()
@@ -302,6 +311,8 @@ def stage(region, argv):
         # the game's options (load_options), in order: the index is the option's number in
         # the generated code ("option" in "inserted", "switched" and "restores")
         'options': options,
+        # the versions the launcher offers (options.json "presets"): option indices turned on
+        'presets': presets,
         # code mods: what each did here, and their C++ hooks (tools/recomp.py compiles them in)
         'mods': mod_reports,
         'hooks': [{'mod': m.name, 'file': p} for m in mods if m.for_release(region.game_id) for p in m.hooks],

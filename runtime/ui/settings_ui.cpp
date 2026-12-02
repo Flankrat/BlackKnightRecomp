@@ -403,6 +403,7 @@ void SystemTab(SettingsHost host)
 void OptionsTab(SettingsHost host)
 {
     (void)host;   // options switch at the next frame in game, and apply from the start otherwise
+    SettingsUI_DrawVersionPicker();
     static std::string help;   // the hovered option's text (s_help points here)
     const char* lastGroup = nullptr;
     for (uint32_t i = 0; i < GameOptions_Count(); i++)
@@ -435,6 +436,29 @@ void ModsTab(SettingsHost host)
 }   // namespace
 
 void SettingsUI_SetRelease(const std::string& gameId, const std::string& dataDir) { ModsUI_SetRelease(gameId, dataDir); }
+
+void SettingsUI_DrawVersionPicker()
+{
+    uint32_t n = GameOptions_PresetCount();
+    if (!n) return;
+    int cur = GameOptions_CurrentPreset();
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+    if (ImGui::BeginCombo("Version", cur >= 0 ? GameOptions_GetPreset(cur).name : "Custom"))
+    {
+        for (uint32_t p = 0; p < n; p++)
+        {
+            const PPCGamePreset& pr = GameOptions_GetPreset(p);
+            if (ImGui::Selectable(pr.name, (int)p == cur) && (int)p != cur) GameOptions_ApplyPreset(p);
+            if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) s_help = pr.about;
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::PushTextWrapPos(0);
+    if (cur >= 0) ImGui::TextDisabled("%s", GameOptions_GetPreset(cur).about);
+    else ImGui::TextDisabled("Your own choice of patches (Settings > Game options). Pick a version to start from it.");
+    ImGui::PopTextWrapPos();
+}
+
 std::vector<std::string> SettingsUI_ActiveMods() { return ModsUI_ActiveMods(); }
 
 namespace

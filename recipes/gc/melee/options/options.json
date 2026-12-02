@@ -1,8 +1,24 @@
 {
-    "_comment": "Melee's game options: Gecko codes compiled both ways and switched while playing (Settings > Game options; tools/stage.py load_options). codes: the code files per game ID (this folder); each option names its codes in them. setting: an option that follows a setting instead of its own switch. All are off by default except widescreen, which follows Video > Widescreen. The codes come from Slippi and Melee Unlocked (README.md, LICENSE).",
+    "_comment": "Melee's game options: Gecko codes compiled both ways and switched while playing (Settings > Game options; tools/stage.py load_options). codes: the code files per game ID (this folder); each option names its codes in them. setting: an option that follows a setting instead of its own switch. presets: the versions the launcher's Play tab offers (each turns its options on and the rest off; options that follow a setting are left alone). All are off by default except widescreen, which follows Video > Widescreen. The codes come from Slippi and Melee Unlocked (README.md, LICENSE).",
     "codes": {
         "GALE01": ["slippi_GALE01.txt", "melee_unlocked_GALE01.txt"]
     },
+    "presets": [
+        {
+            "id": "original", "name": "Original",
+            "about": "Melee as it was released: no patches.",
+            "options": []
+        },
+        {
+            "id": "slippi", "name": "Slippi",
+            "about": "What Slippi turns on: its General Codes (UCF, neutral spawns, tournament rules, all characters and stages unlocked, faster menus and more) and Lagless Fountain of Dreams.",
+            "options": ["hide_invisible_nametags", "lagless_fod", "no_fod_doubles", "random_stage_music", "ucf",
+                        "neutral_spawn", "freeze_glitch_fix", "costume_bound_check", "tournament_rules", "unlock_all",
+                        "no_unlock_messages", "salty_runback", "skip_memcard_prompt", "faster_css", "lra_stage_load",
+                        "dpad_random_stage", "random_css_music", "hands_on_hmn", "gold_winner_names", "keep_nametag",
+                        "unplug_closes_door", "pause_camera", "cstick_single_player", "debug_menu"]
+        }
+    ],
     "options": [
         {
             "id": "widescreen", "setting": "widescreen", "group": "Display",

@@ -20,3 +20,12 @@ bool GameOptions_IsOn(uint32_t i);
 // the game sees the choice from the start of the next frame; save: write it to config.ini
 // (a TAS script's switch is for that run only)
 void GameOptions_Set(uint32_t i, bool on, bool save = true);
+
+// Presets: the versions a recipe offers (Melee: Original, Slippi), each a set of options
+// turned on. Applying one sets every option to it (except those that follow a setting);
+// the current preset is the one the options match, or -1 (custom).
+struct PPCGamePreset;
+uint32_t GameOptions_PresetCount();
+const PPCGamePreset& GameOptions_GetPreset(uint32_t p);
+void GameOptions_ApplyPreset(uint32_t p);
+int GameOptions_CurrentPreset();

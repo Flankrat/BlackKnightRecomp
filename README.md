@@ -181,7 +181,10 @@ the codes' writes to data run every frame while the option is on (and main.dol's
 put back when it is turned off). Most take effect at once; some at the next match or screen
 that sets them up. Melee has 31 (Slippi's General Codes split into their parts, Slippi's
 optional codes and Melee Unlocked's PAL stock icons; `recipes/gc/melee/options/README.md`);
-its widescreen code follows the Video tab's Widescreen setting.
+its widescreen code follows the Video tab's Widescreen setting. A recipe can also offer
+**versions**: the launcher's Play tab has a Version picker above Play (Melee: **Original**,
+the game as released, or **Slippi**, what Slippi turns on), and changing single options
+makes it "Custom". The same program runs every version.
 
 ## Crash reports
 

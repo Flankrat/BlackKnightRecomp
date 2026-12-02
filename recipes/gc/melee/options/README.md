@@ -7,7 +7,7 @@ compiles every option's codes into the program both ways (see the README's "Game
 
 | File | What it is |
 |---|---|
-| `options.json` | The options: id (the `config.ini` key), name, group, what it does, credit, and the codes each one switches. `widescreen` has no switch of its own: it follows Video > Widescreen. |
+| `options.json` | The options: id (the `config.ini` key), name, group, what it does, credit, and the codes each one switches. `widescreen` has no switch of its own: it follows Video > Widescreen. Also the versions the launcher offers: **Original** (no patches) and **Slippi** (Slippi's General Codes and Lagless Fountain of Dreams, what Slippi turns on). |
 | `slippi_GALE01.txt` | Slippi's Melee code list, one code per part (see below). |
 | `melee_unlocked_GALE01.txt` | Melee Unlocked's PAL stock icon codes. |
 | `LICENSE` | GPL-3.0, the licence of this folder. |

@@ -182,6 +182,59 @@ void GameOptions_Set(uint32_t i, bool on, bool save)
     if (save) Config_Save();
 }
 
+uint32_t GameOptions_PresetCount()
+{
+    return Region_Selected() && Region_Code().presets ? Region_Code().presetCount : 0;
+}
+
+const PPCGamePreset& GameOptions_GetPreset(uint32_t p) { return Region_Code().presets[p]; }
+
+namespace
+{
+// option i is one the preset turns on ("3,5,8")
+bool PresetHas(const PPCGamePreset& p, uint32_t i)
+{
+    for (const char* s = p.options; *s;)
+    {
+        if ((uint32_t)strtoul(s, nullptr, 10) == i) return true;
+        while (*s && *s != ',') s++;
+        if (*s == ',') s++;
+    }
+    return false;
+}
+}   // namespace
+
+void GameOptions_ApplyPreset(uint32_t p)
+{
+    const PPCGamePreset& pr = GameOptions_GetPreset(p);
+    for (uint32_t i = 0; i < GameOptions_Count(); i++)
+        if (!*GameOptions_Get(i).setting)   // one that follows a setting keeps it
+            GameOptions_Set(i, PresetHas(pr, i), false);
+    // saved once: g_config.gameOptions the way GameOptions_Set(i, on, true) would leave it
+    for (uint32_t i = 0; i < GameOptions_Count(); i++)
+    {
+        const PPCGameOption& o = GameOptions_Get(i);
+        if (*o.setting) continue;
+        bool on = PresetHas(pr, i);
+        if (on == o.defaultOn) g_config.gameOptions.erase(OptionKey(i));
+        else g_config.gameOptions[OptionKey(i)] = on;
+    }
+    Config_Save();
+    LOG_INFO("game options: version {}", pr.name);
+}
+
+int GameOptions_CurrentPreset()
+{
+    for (uint32_t p = 0; p < GameOptions_PresetCount(); p++)
+    {
+        bool match = true;
+        for (uint32_t i = 0; i < GameOptions_Count() && match; i++)
+            if (!*GameOptions_Get(i).setting && GameOptions_IsOn(i) != PresetHas(GameOptions_GetPreset(p), i)) match = false;
+        if (match) return (int)p;
+    }
+    return -1;
+}
+
 void Gecko_Init(const std::string& gameId, const std::string& dataDir)
 {
     s_engine.reset();

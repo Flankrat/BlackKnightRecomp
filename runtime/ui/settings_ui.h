@@ -33,6 +33,11 @@ void SettingsUI_SetRelease(const std::string& gameId, const std::string& dataDir
 // Titles of the mods that load with the current settings, in load order.
 std::vector<std::string> SettingsUI_ActiveMods();
 
+// The game's version picker (its presets, gecko.h: Melee's Original or Slippi), with what
+// the chosen one is; "Custom" once single options differ. Drawn by the launcher's Play tab
+// and the Game options tab; nothing for a game without presets.
+void SettingsUI_DrawVersionPicker();
+
 // The build version, right-aligned on the current line (the bottom button row).
 void SettingsUI_DrawVersion();
 

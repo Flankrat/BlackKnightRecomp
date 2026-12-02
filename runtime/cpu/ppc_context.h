@@ -105,6 +105,19 @@ struct PPCRegionCode
     // PowerPC find it there; nullptr if none
     const uint32_t* caveWords;
     uint32_t caveBase, caveCount;
+    // The versions the launcher offers (recipe options.json "presets"), e.g. Original and
+    // Slippi: each a set of options turned on; nullptr if none
+    const struct PPCGamePreset* presets;
+    uint32_t presetCount;
+};
+
+struct PPCGamePreset
+{
+    const char* id;                  // "slippi"
+    const char* name;                // shown in the launcher
+    const char* about;               // what it is
+    const char* options;             // indices of the options it turns on, "3,5,8" (the rest
+                                     // go off; options that follow a setting are left alone)
 };
 
 struct PPCDolPatch

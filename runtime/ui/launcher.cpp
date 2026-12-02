@@ -9,6 +9,7 @@
 #include "ui_console.h"
 #include "../config.h"
 #include "../external.h"
+#include "../gecko/gecko.h"
 #include "../install/verify.h"
 #include "../log.h"
 #include "../platform/platform.h"
@@ -221,6 +222,12 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
         for (auto& m : mods) list += (list.empty() ? "" : ", ") + m;
         if (mods.empty()) ImGui::TextDisabled("Mods: none (see the Mods tab)");
         else ImGui::TextWrapped("Mods active (%d): %s", (int)mods.size(), list.c_str());
+        // a game with versions (presets: Melee's Original or Slippi): which one Play starts
+        if (st.releaseError.empty() && GameOptions_PresetCount())
+        {
+            ImGui::Spacing();
+            SettingsUI_DrawVersionPicker();
+        }
         // this release ran code it loads at run time in the interpreter (no module recompiled
         // in this build, cpu.cpp SaveModuleDump): tell the person how to make it fast
         std::string id = Release_InstalledId(st.data);
