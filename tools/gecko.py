@@ -36,8 +36,13 @@ Code types handled (first byte, "po" = pointer variants 0x10 higher):
   40-4E base address / pointer codes, 60-6E repeat/goto/gosub, 80-8E/A0-AE register codes
                                                                           -> runtime
   C6 branch write                                                         -> baked like 04
-  C2 insert assembly                       -> inserted when static and in main.dol's code
-  C0 execute assembly                                                     -> unsupported
+  C2 insert assembly, F2 the same when a checksum of main.dol's code there matches
+      -> inserted when the address is static and in main.dol's code; inside an if-block
+         "guarded": compiled with a switch the program's code engine turns on when it runs
+         the code with the execution on (so the same code file must be in gecko/ next to
+         the program for the if to run)
+  D2/F4 (insert at the pointer), C0 execute assembly                       -> unsupported
+  CC on/off switch, CE/DE address range ifs, F6 memory search (if)        -> runtime
   D6 branch write through the pointer                                     -> runtime
   E0 full terminator (closes if-blocks, may reset the base address), E2 endif, F0 end of list
 Any other type: the line count of such codes is not known, so that code and every code
@@ -147,26 +152,28 @@ class Result:
 
     def __init__(self):
         self.baked = []        # (code name, address, bytes) applied to main.dol
-        self.inserted = []     # (code name, address, [words]) C2 assembly, lifted into the function
+        self.inserted = []     # (code name, address, [words], guarded) C2/F2 assembly, lifted into the function
         self.runtime = []      # (code name, [(hi, lo), ...] of the entry, reason)
         self.unsupported = []  # (code name, reason)
 
     def caves(self):
-        """(code name, address, cave address, words) of each C2 code. The cave address is where
-        the inserted PowerPC "is" for the recompiler: its own branch targets and return
-        addresses. Nothing is written there; the addresses are the Gecko code handler's area
-        (80001800-80003000), which no game's code uses, so they never meet a real function."""
+        """(code name, address, cave address, words, guarded) of each inserted code. The cave
+        address is where the inserted PowerPC "is" for the recompiler: its own branch targets
+        and return addresses. Nothing is written there; the addresses are the Gecko code
+        handler's area (from 80001800), which no game's code uses, so they never meet a real
+        function. guarded: inside an if-block, so the program turns it on at run time."""
         out, cave = [], CAVE_BASE
-        for n, a, words in self.inserted:
-            out.append((n, a, cave, words))
+        for n, a, words, guarded in self.inserted:
+            out.append((n, a, cave, words, guarded))
             cave += 4 * len(words)
         return out
 
     def to_json(self):
         return {
             'baked': [{'code': n, 'addr': f'{a:08X}', 'size': len(b)} for n, a, b in self.baked],
-            'inserted': [{'code': n, 'addr': f'{a:08X}', 'cave': f'{c:08X}', 'words': [f'{w:08X}' for w in ws]}
-                         for n, a, c, ws in self.caves()],
+            'inserted': [{'code': n, 'addr': f'{a:08X}', 'cave': f'{c:08X}', 'words': [f'{w:08X}' for w in ws],
+                          'guard': f'{hook_key(a, ws):08X}' if g else None}
+                         for n, a, c, ws, g in self.caves()],
             'runtime': [{'code': n, 'lines': [f'{h:08X} {l:08X}' for h, l in ls], 'reason': r}
                         for n, ls, r in self.runtime],
             'unsupported': [{'code': n, 'reason': r} for n, r in self.unsupported],
@@ -185,6 +192,39 @@ def _write_bytes(hi, lo, extra):
     # 06: string write of lo bytes, from the following lines
     data = b''.join(struct.pack('>II', h, l) for h, l in extra)
     return data[:lo]
+
+
+def hook_key(addr, words):
+    """The key of an insert-assembly code: FNV-1a over its address and words, big-endian.
+    The same as Gecko_HookKey in runtime/gecko/gecko_engine.cpp: the generated code asks
+    Gecko_HookOn(key) whether the program's code engine has turned that code on."""
+    h = 2166136261
+    for v in [addr] + list(words):
+        for s in (24, 16, 8, 0):
+            h ^= (v >> s) & 0xFF
+            h = (h * 16777619) & 0xFFFFFFFF
+    return h
+
+
+def _checksum_ok(dol, addr, lo):
+    """F2 codes: the YY (signed) halfwords after (YY > 0) or before (YY < 0) the address XOR to
+    ZZZZ (F2______ YYZZZZNN). Whether the halfword at the address itself counts isn't clear
+    from the documentation; either reading is accepted (the runtime does the same)."""
+    yy = lo >> 24
+    yy = yy - 256 if yy & 0x80 else yy
+    want = (lo >> 8) & 0xFFFF
+    step, count = (2, yy) if yy >= 0 else (-2, -yy)
+
+    def xor_from(first):
+        v = 0
+        for k in range(count):
+            a = first + step * k
+            s = dol.section_at(a)
+            if s is None or a + 2 > s.end:
+                return None
+            v ^= struct.unpack_from('>H', s.data, a - s.addr)[0]
+        return v
+    return want in (xor_from(addr), xor_from(addr + step))
 
 
 def _text_target(dol, addr, size):
@@ -247,10 +287,10 @@ def classify(codes, dol):
                 i += 1
             elif group in (0x40, 0x60, 0x80, 0xA0) and ct < 0xC0:
                 # base address/pointer, repeat/goto/gosub, Gecko register codes: game state
-                if group == 0x40 and kind in (0x40, 0x42, 0x46):
+                if kind in (0x40, 0x42, 0x46, 0x50, 0x52, 0x56):
                     ba_static = False      # base address no longer the default
-                if group == 0xA0 and kind in (0xA8, 0xAA, 0xA0, 0xA2, 0xA4, 0xA6):
-                    depth += 1             # register/counter conditionals open a block
+                if ct >= 0xA0 and not (hi & 1):
+                    depth += 1             # register/counter ifs open a block (bit 0: endif first)
                 if group == 0x60 or group == 0x80:
                     ba_static = False      # control flow / register writes: be safe
                 res.runtime.append((code.name, [lines[i]], f'code type {ct:02X} depends on game state'))
@@ -267,27 +307,50 @@ def classify(codes, dol):
                 else:
                     res.unsupported.append((code.name, f'C6 branch {addr:08X} -> {lo:08X} outside the game code'))
                 i += 1
-            elif kind == 0xC2:
-                # insert assembly: the instruction at the address becomes a branch to the
-                # code's PowerPC, whose last word becomes a branch back to address + 4
+            elif kind in (0xC2, 0xD2, 0xF2, 0xF4):
+                # insert assembly (F2/F4: only when a checksum of the code there matches): the
+                # instruction at the address becomes a branch to the code's PowerPC, whose last
+                # word becomes a branch back to address + 4. Inside an if-block the real handler
+                # installs it the first time the block runs: compiled with a switch the
+                # program's code engine turns on then ("guarded").
+                n = (lo & 0xFF) if kind in (0xF2, 0xF4) else lo
                 addr = DEFAULT_BA + (hi & 0x01FFFFFF)
-                body = lines[i + 1:i + 1 + lo]
+                body = lines[i + 1:i + 1 + n]
                 words = [w for h, l in body for w in (h, l)]
-                if lo == 0 or len(body) < lo:
-                    res.unsupported.append((code.name, f'C2 at {addr:08X}: {lo} lines announced, {len(body)} there'))
-                elif depth or not ba_static:
-                    res.unsupported.append((code.name, f'C2 at {addr:08X} inside an if-block or after a base '
-                                                       'address change (installed only on some frames)'))
+                if n == 0 or len(body) < n:
+                    res.unsupported.append((code.name, f'{kind:02X} at {addr:08X}: {n} lines announced, {len(body)} there'))
+                elif kind in (0xD2, 0xF4):
+                    res.unsupported.append((code.name, f'{kind:02X} inserts assembly at the pointer (po), an address '
+                                                       'only known at run time'))
+                elif not ba_static:
+                    res.unsupported.append((code.name, f'{kind:02X} at {addr:08X} after a base address change '
+                                                       '(address only known at run time)'))
                 elif not _text_target(dol, addr, 4):
-                    res.unsupported.append((code.name, f'C2 at {addr:08X}: not in main.dol\'s code '
+                    res.unsupported.append((code.name, f'{kind:02X} at {addr:08X}: not in main.dol\'s code '
                                                        '(a module, or data)'))
+                elif kind == 0xF2 and not _checksum_ok(dol, addr, lo):
+                    res.unsupported.append((code.name, f'F2 at {addr:08X}: checksum doesn\'t match this main.dol '
+                                                       '(a console wouldn\'t insert it either)'))
                 else:
                     for old in [x for x in res.inserted if x[1] == addr]:
                         res.inserted.remove(old)   # like the real handler: the later code wins
-                        res.unsupported.append((old[0], f'C2 at {addr:08X} replaced by {code.name!r} '
+                        res.unsupported.append((old[0], f'insert assembly at {addr:08X} replaced by {code.name!r} '
                                                         '(same address)'))
-                    res.inserted.append((code.name, addr, words))
-                i += 1 + lo
+                    res.inserted.append((code.name, addr, words, depth > 0))
+                i += 1 + n
+            elif kind == 0xCC:
+                res.runtime.append((code.name, [lines[i]], 'on/off switch'))
+                i += 1
+            elif kind in (0xCE, 0xDE):
+                if not (hi & 1):
+                    depth += 1             # address range check: an if (T = 1: endif first)
+                res.runtime.append((code.name, [lines[i]], 'address range check (if)'))
+                i += 1
+            elif kind == 0xF6:
+                n = hi & 0xFF
+                depth += 1                 # search: an if
+                res.runtime.append((code.name, lines[i:i + 1 + n], 'memory search (if)'))
+                i += 1 + n
             elif kind == 0xC0:
                 res.unsupported.append((code.name, 'execute assembly every frame (C0) is not supported yet'))
                 i += 1 + lo                        # the assembly lines
@@ -297,6 +360,8 @@ def classify(codes, dol):
                 # high half to XXXX (and the pointer to YYYY) when XXXX is not 0.
                 if kind == 0xE0:
                     depth = 0
+                elif (hi >> 20) & 0xF == 1:
+                    depth = max(0, depth - (hi & 0xFF))   # else: ends VV ifs, the last one goes on
                 else:
                     depth = max(0, depth - max(1, hi & 0xFF))
                 x = lo >> 16
@@ -354,8 +419,9 @@ def main(argv):
     res = classify(codes, dol)
     for n, a, b in res.baked:
         print(f'baked        {a:08X} {len(b):4} bytes  {n}')
-    for n, a, c, ws in res.caves():
-        print(f'inserted     {a:08X} {len(ws):4} words  {n}  (recompiled into its function; cave {c:08X})')
+    for n, a, c, ws, g in res.caves():
+        when = f'; inside an if-block: switch {hook_key(a, ws):08X}' if g else ''
+        print(f'inserted     {a:08X} {len(ws):4} words  {n}  (recompiled into its function; cave {c:08X}{when})')
     for n, ls, r in res.runtime:
         print(f'runtime      {ls[0][0]:08X} {ls[0][1]:08X}  {n}: {r}')
     for n, r in res.unsupported:

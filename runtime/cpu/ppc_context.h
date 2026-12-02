@@ -117,6 +117,9 @@ extern "C" uint32_t g_callCounts[0x200000];
 extern "C" {
 extern volatile uint32_t g_ppcIrqPending;
 extern uint32_t g_tasProbe[16];   // read-only test probes (tools/recomp.py PROBES)
+// a Gecko insert-assembly code inside an if-block, compiled in by tools/recomp.py: true once
+// the code engine has reached it with the execution on (runtime/gecko/gecko.cpp)
+bool Gecko_HookOn(uint32_t key);
 // Set by Region_Select for the shared code: the release being played, and per address that
 // differs between a game's releases its offset from the first one's. Defined by the runtime
 // (cpu.cpp) and shared by every game in the exe, so the array has a fixed capacity.

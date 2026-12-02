@@ -119,8 +119,9 @@ class GeckoTest(unittest.TestCase):
     def test_insert_assembly_is_inserted_and_skipped_correctly(self):
         res = gecko.classify([code('asm', 'C2003104 00000001', '38600001 00000000', '04003108 38600002')],
                              self.dol)
-        self.assertEqual(res.inserted, [('asm', 0x80003104, [0x38600001, 0])])
+        self.assertEqual(res.inserted, [('asm', 0x80003104, [0x38600001, 0], False)])
         self.assertEqual(res.unsupported, [])
+        self.assertIsNone(res.to_json()['inserted'][0]['guard'])
         self.assertEqual([a for _, a, _ in res.baked], [0x80003108])   # line after the asm
         # the main.dol bytes are not changed by it (the recompiler puts it in place)
         self.assertEqual(gecko.apply(self.raw, self.dol, res.baked)[0x100 + 4:0x108], struct.pack('>I', NOP))
@@ -128,23 +129,60 @@ class GeckoTest(unittest.TestCase):
     def test_inserted_assembly_gets_its_own_cave(self):
         res = gecko.classify([code('a', 'C2003104 00000001', '38600001 00000000'),
                               code('b', 'C2003110 00000002', '38600001 38800002', '60000000 00000000')], self.dol)
-        caves = [(n, a, c, len(w)) for n, a, c, w in res.caves()]
+        caves = [(n, a, c, len(w)) for n, a, c, w, _ in res.caves()]
         self.assertEqual(caves, [('a', 0x80003104, gecko.CAVE_BASE, 2), ('b', 0x80003110, gecko.CAVE_BASE + 8, 4)])
         self.assertEqual(res.to_json()['inserted'][1]['cave'], f'{gecko.CAVE_BASE + 8:08X}')
 
     def test_inserted_assembly_later_code_wins(self):
         res = gecko.classify([code('a', 'C2003104 00000001', '38600001 00000000'),
                               code('b', 'C2003104 00000001', '38600002 00000000')], self.dol)
-        self.assertEqual([n for n, _, _ in res.inserted], ['b'])
+        self.assertEqual([n for n, *_ in res.inserted], ['b'])
         self.assertIn('replaced', res.unsupported[0][1])
 
-    def test_inserted_assembly_outside_code_or_conditional_is_unsupported(self):
+    def test_inserted_assembly_outside_code_or_at_the_pointer_is_unsupported(self):
         res = gecko.classify([code('data', 'C2004000 00000001', '38600001 00000000'),
-                              code('if', '20003100 60000000', 'C2003104 00000001', '38600001 00000000',
-                                   'E2000001 00000000'),
+                              code('po', 'D2003104 00000001', '38600001 00000000'),
+                              code('moved', '42000000 80000004', 'C2003104 00000001', '38600001 00000000'),
                               code('short', 'C2003104 00000003', '38600001 00000000')], self.dol)
         self.assertEqual(res.inserted, [])
-        self.assertEqual([n for n, _ in res.unsupported], ['data', 'if', 'short'])
+        self.assertEqual([n for n, _ in res.unsupported], ['data', 'po', 'moved', 'short'])
+
+    def test_inserted_assembly_in_an_if_block_is_guarded(self):
+        res = gecko.classify([code('if', '20003100 60000000', 'C2003104 00000001', '38600001 00000000',
+                                   'E2000001 00000000', '04003108 38600002')], self.dol)
+        self.assertEqual(res.inserted, [('if', 0x80003104, [0x38600001, 0], True)])
+        # the switch key matches the runtime's Gecko_HookKey (tools/gecko_test checks the same value)
+        self.assertEqual(res.to_json()['inserted'][0]['guard'], '3F92964B')
+        self.assertEqual([a for _, a, _ in res.baked], [0x80003108])    # after the endif: baked again
+
+    def test_checksum_insert(self):
+        # the DOL's code is all 60000000: XOR of 2 halfwords 6000 ^ 0000 = 6000
+        ok = gecko.classify([code('ok', 'F2003104 02600001', '38600001 00000000')], self.dol)
+        self.assertEqual([(n, a) for n, a, *_ in ok.inserted], [('ok', 0x80003104)])
+        bad = gecko.classify([code('bad', 'F2003104 02123401', '38600001 00000000')], self.dol)
+        self.assertEqual(bad.inserted, [])
+        self.assertIn('checksum', bad.unsupported[0][1])
+        back = gecko.classify([code('back', 'F2003110 FE600001', '38600001 00000000')], self.dol)
+        self.assertEqual(len(back.inserted), 1)                      # YY < 0: the halfwords before
+
+    def test_new_if_types_open_blocks(self):
+        for first in ('A0003100 01000000', 'A8000010 00000005', 'CE000000 80008100', 'CC000000 00000000'):
+            res = gecko.classify([code('x', first, '04003104 38600001')], self.dol)
+            if first.startswith('CC'):
+                self.assertEqual(len(res.baked), 1)                  # a switch is not an if
+            else:
+                self.assertEqual(res.baked, [], first)               # the write is inside the if
+        # endif-then forms keep the depth: the write after "endif, then if" + endif is baked
+        res = gecko.classify([code('x', '20003100 60000000', 'CE000001 80008100', 'E2000001 00000000',
+                                   '04003104 38600001')], self.dol)
+        self.assertEqual(len(res.baked), 1)
+        # else (E2 T=1, VV=0) doesn't close the block
+        res = gecko.classify([code('x', '20003100 60000000', 'E2100000 00000000', '04003104 38600001')], self.dol)
+        self.assertEqual(res.baked, [])
+        # a search code skips its data lines and opens a block
+        res = gecko.classify([code('x', 'F6000001 80008100', '60000000 60000000', '04003104 38600001')], self.dol)
+        self.assertEqual(res.baked, [])
+        self.assertFalse(res.unsupported)
 
     def test_execute_assembly_is_unsupported_and_skipped_correctly(self):
         res = gecko.classify([code('c0', 'C0000000 00000001', '4E800020 00000000', '04003108 38600002')],
@@ -153,7 +191,7 @@ class GeckoTest(unittest.TestCase):
         self.assertEqual([a for _, a, _ in res.baked], [0x80003108])
 
     def test_unknown_type_stops_baking(self):
-        res = gecko.classify([code('u', 'F6000001 00000000', '04003104 38600001'),
+        res = gecko.classify([code('u', 'FA000001 00000000', '04003104 38600001'),
                               code('later', '04003108 38600002')], self.dol)
         self.assertFalse(res.baked)
         self.assertEqual([n for n, _ in res.unsupported], ['u', 'later'])

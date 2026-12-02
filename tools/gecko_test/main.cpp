@@ -131,10 +131,149 @@ int main()
     CHECK(Has(p, "outside the console's memory"));
 
     // unsupported code types turn off only that code
-    p = Run("$asm\nC2001000 00000001\n38600001 00000000\n$ok\n04001A00 00000001\n");
-    CHECK(Has(p, "insert assembly") && R32(0x80001A00) == 1);
-    p = Run("$reg\n80000000 00000001\n$ok\n04001A04 00000001\n");
-    CHECK(Has(p, "code type 80") && R32(0x80001A04) == 1);
+    p = Run("$c0\nC0000000 00000001\n4E800020 00000000\n$ok\n04001A00 00000001\n");
+    CHECK(Has(p, "C0") && R32(0x80001A00) == 1);
+    p = Run("$unknown\nFA000000 00000000\n$ok\n04001A04 00000001\n");
+    CHECK(Has(p, "code type FA") && R32(0x80001A04) == 1);
+
+    // Gecko registers: 80 set/add, 84 store (with a count), 82 load
+    Run("$r\n80000001 00000005\n80100001 00000003\n84200001 80004000\n");
+    CHECK(R32(0x80004000) == 8);
+    {
+        std::fill(s_mem.begin(), s_mem.end(), 0);
+        W32(0x80004010, 0xAB001234);
+        GeckoEngine e(Mem());
+        e.SetCodes(Gecko_ParseText("$ld\n82200002 80004010\n82000003 80004010\n82110004 00004012\n"));
+        e.RunFrame();
+        CHECK(e.Register(2) == 0xAB001234 && e.Register(3) == 0xAB && e.Register(4) == 0x1234);   // 82 Y=1: ba + X
+    }
+    Run("$st\n80000004 00000007\n84000024 80004020\n");      // byte 07 at 3 consecutive addresses
+    CHECK(*P(0x80004020) == 7 && *P(0x80004022) == 7 && *P(0x80004023) == 0);
+    // 86/88 operations: mul, slw, add into memory at [grN], operand from memory, register operand
+    {
+        std::fill(s_mem.begin(), s_mem.end(), 0);
+        W32(0x80004100, 10);
+        GeckoEngine e(Mem());
+        e.SetCodes(Gecko_ParseText("$ops\n80000005 00000006\n86100005 00000007\n86500005 00000001\n"
+                                   "80000006 80004100\n86010006 00000005\n80000009 00000000\n86020009 80004100\n"
+                                   "80000007 00000002\n80000008 00000003\n88000007 00000008\n"
+                                   "8000000A 3F800000\n8690000A 40000000\n"));
+        e.RunFrame();
+        CHECK(e.Register(5) == 84);                       // 6 * 7 << 1
+        CHECK(R32(0x80004100) == 15);                     // [gr6] += 5
+        CHECK(e.Register(9) == 15);                       // gr9 += [80004100]
+        CHECK(e.Register(7) == 5);                        // gr7 += gr8
+        CHECK(e.Register(10) == 0x40400000);              // 1.0f + 2.0f = 3.0f
+    }
+    // 8A / 8C memory copies
+    {
+        std::fill(s_mem.begin(), s_mem.end(), 0);
+        W32(0x80004200, 0x11223344);
+        GeckoEngine e(Mem());
+        e.SetCodes(Gecko_ParseText("$cp\n80000009 80004200\n8000000A 80004300\n8A00049A 00000004\n"
+                                   "8C0004FA 00004200\n"));
+        e.RunFrame();
+        CHECK(R32(0x80004304) == 0x11223344);             // [gr9] -> gr10 + 4
+        CHECK(R32(0x80004300) == 0x11223344);             // ba + 4200 -> [gr10]
+    }
+
+    // flow control: goto, gosub/return, repeat, an endless loop
+    Run("$g\n66200001 00000000\n04004400 00000001\n04004404 00000002\n");
+    CHECK(R32(0x80004400) == 0 && R32(0x80004404) == 2);
+    Run("$sub\n68200002 00000003\n04004410 00000001\n66200002 00000000\n04004414 00000002\n64200000 00000003\n"
+        "04004418 00000003\n");
+    CHECK(R32(0x80004410) == 1 && R32(0x80004414) == 2 && R32(0x80004418) == 3);
+    Run("$rep\n80000001 00000000\n60000003 00000000\n80100001 00000001\n62000000 00000000\n84200001 80004420\n");
+    CHECK(R32(0x80004420) == 4);
+    p = Run("$loop\n6620FFFF 00000000\n$ok\n04004430 00000001\n");
+    CHECK(Has(p, "never ends"));
+    // goto only when the execution is off (6610)
+    Run("$goff\n20004440 00000001\n66100001 00000000\n04004444 00000001\nE0000000 80008000\n04004448 00000002\n");
+    CHECK(R32(0x80004444) == 0 && R32(0x80004448) == 2);
+
+    // address range check (CE) and else (E2 T=1)
+    Run("$ce\nCE000000 80008100\n04004500 00000001\nE0000000 80008000\nCE000000 81008200\n04004504 00000001\n"
+        "E0000000 80008000\n");
+    CHECK(R32(0x80004500) == 1 && R32(0x80004504) == 0);
+    Run("$else\n20004510 00000001\n04004514 00000001\nE2100000 00000000\n04004518 00000002\nE0000000 80008000\n");
+    CHECK(R32(0x80004514) == 0 && R32(0x80004518) == 2);
+
+    // register if (A0): 16-bit [gr1] == [gr2]
+    {
+        std::fill(s_mem.begin(), s_mem.end(), 0);
+        W32(0x80004600, 0x00050000);
+        W32(0x80004604, 0x00050000);
+        GeckoEngine e(Mem());
+        e.SetCodes(Gecko_ParseText("$a0\n80000001 80004600\n80000002 80004604\nA0000000 21000000\n"
+                                   "04004608 00000001\nE0000000 80008000\n"));
+        e.RunFrame();
+        CHECK(R32(0x80004608) == 1);
+    }
+    // counter if (A8): true on the 3rd frame the block runs
+    {
+        std::fill(s_mem.begin(), s_mem.end(), 0);
+        GeckoEngine e(Mem());
+        e.SetCodes(Gecko_ParseText("$cnt\nA8000000 00000003\n04004700 00000001\nE0000000 80008000\n"));
+        e.RunFrame();
+        e.RunFrame();
+        CHECK(R32(0x80004700) == 0);
+        e.RunFrame();
+        CHECK(R32(0x80004700) == 1);
+    }
+    // on/off switch (CC): toggles each time the if goes false and true again
+    {
+        std::fill(s_mem.begin(), s_mem.end(), 0);
+        GeckoEngine e(Mem());
+        e.SetCodes(Gecko_ParseText("$sw\n20004800 00000001\nCC000000 00000000\n04004804 00000001\nE0000000 80008000\n"));
+        e.RunFrame();                                     // not pressed
+        W32(0x80004800, 1);
+        e.RunFrame();                                     // pressed: on
+        bool on1 = R32(0x80004804) == 1;
+        W32(0x80004804, 0);
+        e.RunFrame();                                     // still held: stays on
+        bool on2 = R32(0x80004804) == 1;
+        W32(0x80004804, 0);
+        W32(0x80004800, 0);
+        e.RunFrame();                                     // released
+        W32(0x80004800, 1);
+        e.RunFrame();                                     // pressed again: off
+        CHECK(on1 && on2 && R32(0x80004804) == 0);
+    }
+    // 46: ba = the address of a line of the code list, which is copied to 80002000
+    Run("$own\n46000008 00000000\n66200001 00000000\n12345678 9ABCDEF0\n82210001 00000000\n84200001 80004900\n");
+    CHECK(R32(0x80002000) == 0x46000008 && R32(0x80004900) == 0x12345678);
+    // F6: search once, po = where found; an if
+    {
+        std::fill(s_mem.begin(), s_mem.end(), 0);
+        W32(0x80005000, 0xCAFEBABE);
+        W32(0x80005004, 0x01020304);
+        GeckoEngine e(Mem());
+        e.SetCodes(Gecko_ParseText("$find\nF6000001 80008001\nCAFEBABE 01020304\n14000008 00000001\nE0000000 80008000\n"
+                                   "$miss\nF6000001 80008001\n0BADF00D 0BADF00D\n04005100 00000001\nE0000000 80008000\n"));
+        e.RunFrame();
+        CHECK(R32(0x80005008) == 1 && R32(0x80005100) == 0);
+        W32(0x80005008, 0);
+        e.RunFrame();                                     // the saved result is used again
+        CHECK(R32(0x80005008) == 1);
+    }
+    // insert assembly: the engine turns on the compiled-in code (same key as tools/gecko.py)
+    {
+        const uint32_t w[2] = { 0x38600001, 0 };
+        CHECK(Gecko_HookKey(0x80003104, w, 2) == 0x3F92964Bu);
+        std::vector<uint32_t> keys;
+        std::fill(s_mem.begin(), s_mem.end(), 0);
+        GeckoMemory m = Mem();
+        m.hookOn = [&](uint32_t k) { keys.push_back(k); };
+        GeckoEngine e(m);
+        e.SetCodes(Gecko_ParseText("$c2\nC2003104 00000001\n38600001 00000000\n"
+                                   "$off\n20004A00 00000001\nC2003108 00000001\n38600002 00000000\nE0000000 80008000\n"
+                                   "$f2\nF2003104 02000001\n38600001 00000000\n"
+                                   "$f2bad\nF2003104 02123401\n38600003 00000000\n"
+                                   "$after\n04004A04 00000001\n"));
+        auto pr = e.RunFrame();
+        CHECK(keys.size() == 2 && keys[0] == 0x3F92964Bu && keys[1] == 0x3F92964Bu);   // C2, F2 (checksum 0)
+        CHECK(Has(pr, "checksum") && R32(0x80004A04) == 1);
+    }
 
     // problems are reported once, not every frame
     p = Run("$code\n04003104 38600001\n", 3);

@@ -2,6 +2,7 @@
 #include "gecko_engine.h"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <format>
 #include <set>
@@ -121,6 +122,102 @@ bool Gecko_ValidAddress(uint32_t a, uint32_t size)
            in(0x90000000, 0x04000000) || in(0xD0000000, 0x04000000);     // MEM2 cached/uncached
 }
 
+uint32_t Gecko_HookKey(uint32_t addr, const uint32_t* words, size_t count)
+{
+    uint32_t h = 2166136261u;   // FNV-1a, byte by byte, big-endian words
+    auto put = [&](uint32_t v) {
+        for (int s = 24; s >= 0; s -= 8)
+        {
+            h ^= (uint8_t)(v >> s);
+            h *= 16777619u;
+        }
+    };
+    put(addr);
+    for (size_t i = 0; i < count; i++) put(words[i]);
+    return h;
+}
+
+namespace
+{
+constexpr size_t kMaxSteps = 200000;   // lines run in one frame before a loop counts as endless
+
+// a Gecko register operation (86/88): T selects it; false when T is not one
+bool RegisterOp(uint32_t t, uint32_t a, uint32_t b, uint32_t& r)
+{
+    switch (t)
+    {
+    case 0x0: r = a + b; return true;
+    case 0x1: r = a * b; return true;
+    case 0x2: r = a | b; return true;
+    case 0x3: r = a & b; return true;
+    case 0x4: r = a ^ b; return true;
+    case 0x5: r = (b & 0x20) ? 0 : a << (b & 31); return true;   // slw: 32+ shifts give 0
+    case 0x6: r = (b & 0x20) ? 0 : a >> (b & 31); return true;   // srw
+    case 0x7: r = std::rotl(a, (int)(b & 31)); return true;
+    case 0x8: r = (uint32_t)((int32_t)a >> std::min<uint32_t>(b & 0x3F, 31)); return true;   // sraw
+    case 0x9: r = std::bit_cast<uint32_t>(std::bit_cast<float>(a) + std::bit_cast<float>(b)); return true;
+    case 0xA: r = std::bit_cast<uint32_t>(std::bit_cast<float>(a) * std::bit_cast<float>(b)); return true;
+    default: return false;
+    }
+}
+}   // namespace
+
+void GeckoEngine::SetCodes(std::vector<GeckoCode> codes)
+{
+    m_codes = std::move(codes);
+    m_flat = false;
+}
+
+// The enabled codes as one list. Codes that use 46/4E (the address of their own lines) need
+// the list in guest memory, as on a console; it is copied there once and read from there.
+void GeckoEngine::Flatten()
+{
+    m_lines.clear();
+    m_owner.clear();
+    for (size_t k = 0; k < m_codes.size(); k++)
+    {
+        if (!m_codes[k].enabled) continue;
+        for (uint64_t l : m_codes[k].lines)
+        {
+            m_lines.push_back(l);
+            m_owner.push_back(k);
+        }
+    }
+    bool ownLines = false;   // (a data line that looks like 46/4E only costs the copy)
+    for (uint64_t l : m_lines)
+        if (((l >> 56) & 0xF6) == 0x46) ownLines = true;   // 46/47/4E/4F
+    m_inGuest = false;
+    if (ownLines && kGeckoListBase + 8 * (m_lines.size() + 1) <= kGeckoListEnd)
+    {
+        m_inGuest = true;
+        size_t i = 0;
+        for (; i < m_lines.size(); i++)
+        {
+            m_mem.write32(kGeckoListBase + 8 * (uint32_t)i, (uint32_t)(m_lines[i] >> 32));
+            m_mem.write32(kGeckoListBase + 8 * (uint32_t)i + 4, (uint32_t)m_lines[i]);
+        }
+        m_mem.write32(kGeckoListBase + 8 * (uint32_t)i, 0xF0000000);   // end of the list
+        m_mem.write32(kGeckoListBase + 8 * (uint32_t)i + 4, 0);
+    }
+    m_flat = true;
+}
+
+uint64_t GeckoEngine::Line(size_t i)
+{
+    if (!m_inGuest) return m_lines[i];
+    uint32_t a = kGeckoListBase + 8 * (uint32_t)i;
+    return (uint64_t)m_mem.read32(a) << 32 | m_mem.read32(a + 4);
+}
+
+void GeckoEngine::SetLine(size_t i, uint64_t v)
+{
+    m_lines[i] = v;
+    if (!m_inGuest) return;
+    uint32_t a = kGeckoListBase + 8 * (uint32_t)i;
+    m_mem.write32(a, (uint32_t)(v >> 32));
+    m_mem.write32(a + 4, (uint32_t)v);
+}
+
 bool GeckoEngine::Active() const
 {
     return std::all_of(m_ifs.begin(), m_ifs.end(), [](bool b) { return b; });
@@ -138,6 +235,23 @@ void GeckoEngine::Report(GeckoCode& c, const std::string& what, std::vector<std:
     if (c.problem == what) return;   // each problem once per code
     c.problem = what;
     out.push_back(c.name + ": " + what);
+}
+
+bool GeckoEngine::Read(GeckoCode& c, uint32_t addr, uint32_t size, uint32_t& v, std::vector<std::string>& out)
+{
+    if (!Gecko_ValidAddress(addr, size))
+    {
+        Report(c, std::format("reads {:08X}, outside the console's memory (skipped)", addr), out);
+        return false;
+    }
+    v = size == 1 ? m_mem.read8(addr) : size == 2 ? m_mem.read16(addr) : m_mem.read32(addr);
+    return true;
+}
+
+void GeckoEngine::WriteValue(GeckoCode& c, uint32_t addr, uint32_t size, uint32_t v, std::vector<std::string>& out)
+{
+    uint8_t b[4] = { (uint8_t)(v >> 24), (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v };
+    Write(c, addr, b + 4 - size, size, out);
 }
 
 void GeckoEngine::Write(GeckoCode& c, uint32_t addr, const uint8_t* data, uint32_t size, std::vector<std::string>& out)
@@ -163,37 +277,51 @@ void GeckoEngine::Write(GeckoCode& c, uint32_t addr, const uint8_t* data, uint32
 std::vector<std::string> GeckoEngine::RunFrame()
 {
     std::vector<std::string> out;
+    if (!m_flat) Flatten();
     // a real handler starts every pass with the default base address and pointer
     m_ba = m_po = kDefault;
     m_ifs.clear();
-    for (auto& c : m_codes)
+    size_t steps = 0;
+    size_t i = 0;
+    while (i < m_lines.size())
     {
-        if (!c.enabled) continue;
-        auto& L = c.lines;
+        GeckoCode& c = m_codes[m_owner[i]];
+        if (!c.enabled) { i++; continue; }   // turned off earlier in this frame
         auto unsupported = [&](const std::string& what) {
             c.enabled = false;
+            m_flat = false;              // the list is rebuilt without it next frame
             Report(c, what + "; code turned off", out);
             m_ifs.clear();               // don't let a half-run code affect the next ones
             m_ba = m_po = kDefault;
         };
-        size_t i = 0;
-        while (i < L.size() && c.enabled)
+        if (++steps > kMaxSteps)
         {
-            uint32_t hi = (uint32_t)(L[i] >> 32), lo = (uint32_t)L[i];
-            uint32_t ct = hi >> 24;
-            bool po = ct < 0x40 && (ct & 0x10);
-            uint32_t off = hi & 0x01FFFFFF;   // the low bit of the first byte is address bit 24
-            uint32_t op = ct & 0xEE;           // code type without the po and address bits
-            if (ct < 0x20 && (op == 0x00 || op == 0x02 || op == 0x04))
+            unsupported(std::format("ran more than {} lines in one frame (a goto or repeat that never ends)", kMaxSteps));
+            break;
+        }
+        // the lines after this one (multi-line codes); 0 past the end
+        auto word = [&](size_t k) -> uint32_t {   // k-th word after this line (0, 1 = next line)
+            size_t l = i + 1 + k / 2;
+            if (l >= m_lines.size()) return 0;
+            uint64_t v = Line(l);
+            return (k & 1) ? (uint32_t)v : (uint32_t)(v >> 32);
+        };
+        uint64_t L = Line(i);
+        uint32_t hi = (uint32_t)(L >> 32), lo = (uint32_t)L;
+        uint32_t ct = hi >> 24;
+        uint32_t off = hi & 0x01FFFFFF;   // the low bit of the first byte is address bit 24
+        bool act = Active();
+
+        if (ct < 0x20)
+        {
+            // ---------------------------------------------------------------- writes
+            uint32_t op = ct & 0xEE;
+            uint32_t addr = ((ct & 0x10) ? m_po : m_ba) + off;
+            if (op == 0x00 || op == 0x02 || op == 0x04)
             {
-                if (Active())
+                if (act)
                 {
-                    uint32_t addr = (po ? m_po : m_ba) + off;
-                    if (op == 0x04)
-                    {
-                        uint8_t b[4] = { (uint8_t)(lo >> 24), (uint8_t)(lo >> 16), (uint8_t)(lo >> 8), (uint8_t)lo };
-                        Write(c, addr, b, 4, out);
-                    }
+                    if (op == 0x04) WriteValue(c, addr, 4, lo, out);
                     else
                     {
                         // 00: byte lo & 0xFF, 02: halfword lo & 0xFFFF; (lo >> 16) + 1 times
@@ -209,122 +337,411 @@ std::vector<std::string> GeckoEngine::RunFrame()
                 }
                 i++;
             }
-            else if (ct < 0x20 && op == 0x06)
+            else if (op == 0x06)
             {
                 // string write: lo bytes in the following lines
                 size_t n = (lo + 7) / 8;
-                if (i + 1 + n > L.size()) { unsupported("string write runs past the end of the code"); break; }
-                if (Active() && lo)
+                if (i + 1 + n > m_lines.size()) { unsupported("string write runs past the end of the code"); continue; }
+                if (act && lo)
                 {
                     std::vector<uint8_t> b;
-                    for (size_t k = 0; k < n; k++)
-                        for (int s = 56; s >= 0; s -= 8) b.push_back((uint8_t)(L[i + 1 + k] >> s));
-                    Write(c, (po ? m_po : m_ba) + off, b.data(), lo, out);
+                    for (size_t k = 0; k < 2 * n; k++)
+                        for (int s = 24; s >= 0; s -= 8) b.push_back((uint8_t)(word(k) >> s));
+                    Write(c, addr, b.data(), lo, out);
                 }
                 i += 1 + n;
             }
-            else if (ct < 0x20 && op == 0x08)
+            else if (op == 0x08)
             {
                 // serial write: 08XXXXXX YYYYYYYY / TNNNZZZZ VVVVVVVV: value Y, NNN + 1 times,
                 // address += ZZZZ and value += V each time; T: 0 byte, 1 halfword, 2 word
-                if (i + 1 >= L.size()) { unsupported("serial write runs past the end of the code"); break; }
-                uint32_t h2 = (uint32_t)(L[i + 1] >> 32), step = (uint32_t)L[i + 1];
+                if (i + 1 >= m_lines.size()) { unsupported("serial write runs past the end of the code"); continue; }
+                uint32_t h2 = word(0), step = word(1);
                 uint32_t t = h2 >> 28, count = ((h2 >> 16) & 0xFFF) + 1, astep = h2 & 0xFFFF;
-                if (t > 2) { unsupported(std::format("serial write size {} is not 0, 1 or 2", t)); break; }
-                if (Active())
+                if (t > 2) { unsupported(std::format("serial write size {} is not 0, 1 or 2", t)); continue; }
+                if (act)
                 {
-                    uint32_t addr = (po ? m_po : m_ba) + off, v = lo, w = 1u << t;
-                    for (uint32_t k = 0; k < count; k++, addr += astep, v += step)
-                    {
-                        uint8_t b[4] = { (uint8_t)(v >> 24), (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v };
-                        Write(c, addr, b + 4 - w, w, out);
-                    }
+                    uint32_t v = lo;
+                    for (uint32_t k = 0; k < count; k++, addr += astep, v += step) WriteValue(c, addr, 1u << t, v, out);
                 }
                 i += 2;
             }
-            else if (ct >= 0x20 && ct < 0x40)
+            else { unsupported(std::format("code type {:02X} is not a Gecko code type", ct)); continue; }
+        }
+        else if (ct < 0x40)
+        {
+            // ---------------------------------------------------------------- ifs on memory
+            uint32_t op = ct & 0xEE;
+            if (off & 1) PopIfs(1);   // "endif, then if"
+            uint32_t addr = ((ct & 0x10) ? m_po : m_ba) + (off & ~1u);
+            bool cond = false;
+            if (Active())
             {
-                if (off & 1) PopIfs(1);   // "endif, then if"
-                uint32_t addr = (po ? m_po : m_ba) + (off & ~1u);
+                bool w32 = op < 0x28;   // 20-26: 32-bit, 28-2E: 16-bit masked
+                uint32_t v, y;
+                if (Read(c, addr, w32 ? 4 : 2, v, out))
+                {
+                    if (w32) y = lo;
+                    else { v = v & ~(lo >> 16) & 0xFFFF; y = lo & 0xFFFF; }
+                    switch (op & 0x06)
+                    {
+                    case 0x00: cond = v == y; break;
+                    case 0x02: cond = v != y; break;
+                    case 0x04: cond = v > y; break;
+                    default:   cond = v < y; break;
+                    }
+                }
+            }
+            PushIf(cond);
+            i++;
+        }
+        else if (ct < 0x60)
+        {
+            // ---------------------------------------------------------------- ba / po
+            // 40/48 load, 42/4A set, 44/4C store, 46/4E own line address; 5x: Y adds po
+            uint32_t fam = ct & 0x0E, f = fam & 0x06;
+            uint32_t& dst = fam >= 0x08 ? m_po : m_ba;
+            uint32_t T = (hi >> 20) & 0xF, Y = (hi >> 16) & 0xF, Z = (hi >> 12) & 0xF, N = hi & 0xF;
+            if (act)
+            {
+                if (f == 0x06)
+                {
+                    if (!m_inGuest)
+                    {
+                        unsupported("uses the address of its own lines (46/4E), but the enabled codes don't fit "
+                                    "in 80002000-80003000 where they would be copied");
+                        continue;
+                    }
+                    dst = kGeckoListBase + 8 * (uint32_t)(i + 1) + (uint32_t)(int32_t)(int16_t)(hi & 0xFFFF);
+                }
+                else
+                {
+                    uint32_t a = lo + (Y ? ((ct & 0x10) ? m_po : m_ba) : 0) + (Z ? m_gr[N] : 0);
+                    uint32_t v;
+                    if (f == 0x00) { if (Read(c, a, 4, v, out)) dst = T ? dst + v : v; }
+                    else if (f == 0x02) dst = T ? dst + a : a;
+                    else WriteValue(c, a, 4, dst, out);
+                }
+            }
+            i++;
+        }
+        else if (ct < 0x80)
+        {
+            // ---------------------------------------------------------------- flow control
+            uint32_t P = lo & 0xF, Yc = (hi >> 20) & 0xF;
+            bool go = Yc == 2 || (Yc == 0 && act) || (Yc == 1 && !act);
+            auto jump = [&](size_t to) {
+                if (to > m_lines.size()) { unsupported("jumps past the end of the code list"); return false; }
+                i = to;
+                return true;
+            };
+            int32_t rel = (int16_t)(hi & 0xFFFF);
+            switch (ct & 0xFE)
+            {
+            case 0x60:   // set repeat: bP = (next line, NNNN)
+                if (act) m_b[P] = { i + 1, hi & 0xFFFF };
+                i++;
+                break;
+            case 0x62:   // execute repeat
+                if (act && m_b[P].count) { m_b[P].count--; jump(m_b[P].line); }
+                else i++;
+                break;
+            case 0x64:   // return to bP's line
+                if (go) jump(m_b[P].line);
+                else i++;
+                break;
+            case 0x66:   // goto: next line + XXXX lines
+            case 0x68:   // gosub: the same, remembering the next line in bP
+                if (go)
+                {
+                    if ((int64_t)i + 1 + rel < 0) { unsupported("jumps before the start of the code list"); break; }
+                    if ((ct & 0xFE) == 0x68) m_b[P].line = i + 1;
+                    jump((size_t)((int64_t)i + 1 + rel));
+                }
+                else i++;
+                break;
+            default: unsupported(std::format("code type {:02X} is not a Gecko code type", ct)); break;
+            }
+        }
+        else if (ct < 0xA0)
+        {
+            // ---------------------------------------------------------------- Gecko registers
+            uint32_t ptr = (ct & 0x10) ? m_po : m_ba;
+            uint32_t& gN = m_gr[hi & 0xF];
+            uint32_t op = ct & 0xEE;
+            if (!act) { i++; continue; }
+            if (op == 0x80)
+            {
+                // 80SY000N: grN (S=1: +=) X (+ba/po when Y=1)
+                uint32_t v = lo + (((hi >> 16) & 0xF) ? ptr : 0);
+                gN = ((hi >> 20) & 0xF) ? gN + v : v;
+            }
+            else if (op == 0x82)
+            {
+                // 82UY000N: grN = [X (+ba/po)], U: 0 byte, 1 halfword, 2 word
+                uint32_t u = (hi >> 20) & 0xF, v;
+                if (u > 2) { unsupported(std::format("load size {} is not 0, 1 or 2", u)); continue; }
+                if (Read(c, lo + (((hi >> 16) & 0xF) ? ptr : 0), 1u << u, v, out)) gN = v;
+            }
+            else if (op == 0x84)
+            {
+                // 84TBYYYN: grN to YYY+1 consecutive T-sized addresses from X (+ba/po when B=1)
+                uint32_t t = (hi >> 20) & 0xF, count = ((hi >> 4) & 0xFFF) + 1;
+                if (t > 2) { unsupported(std::format("store size {} is not 0, 1 or 2", t)); continue; }
+                uint32_t a = lo + (((hi >> 16) & 0xF) ? ptr : 0);
+                for (uint32_t k = 0; k < count; k++) WriteValue(c, a + k * (1u << t), 1u << t, gN, out);
+            }
+            else if (op == 0x86 || op == 0x88)
+            {
+                // 86TY000N X / 88TY000N K: Y bit 0: the target is [grN]; Y bit 1: the operand is
+                // read from memory at X (86) or [grK] (88)
+                uint32_t t = (hi >> 20) & 0xF, y = (hi >> 16) & 0xF;
+                uint32_t b = op == 0x86 ? lo : m_gr[lo & 0xF], a, r;
+                if ((y & 2) && !Read(c, b, 4, b, out)) { i++; continue; }
+                if (y & 1) { if (!Read(c, gN, 4, a, out)) { i++; continue; } }
+                else a = gN;
+                if (!RegisterOp(t, a, b, r)) { unsupported(std::format("register operation {:X} is not one", t)); continue; }
+                if (y & 1) WriteValue(c, gN, 4, r, out);
+                else gN = r;
+            }
+            else if (op == 0x8A || op == 0x8C)
+            {
+                // 8AYYYYNK X: YYYY bytes from [grN] to grK + X (K = F: ba/po + X)
+                // 8CYYYYNK X: YYYY bytes from grN + X (N = F: ba/po + X) to [grK]
+                uint32_t n = (hi >> 8) & 0xFFFF, N = (hi >> 4) & 0xF, K = hi & 0xF;
+                uint32_t src = op == 0x8A ? m_gr[N] : (N == 0xF ? ptr : m_gr[N]) + lo;
+                uint32_t dst = op == 0x8A ? (K == 0xF ? ptr : m_gr[K]) + lo : m_gr[K];
+                if (n)
+                {
+                    if (!Gecko_ValidAddress(src, n))
+                        Report(c, std::format("copies from {:08X}, outside the console's memory (skipped)", src), out);
+                    else
+                    {
+                        std::vector<uint8_t> buf(n);
+                        for (uint32_t k = 0; k < n; k++) buf[k] = m_mem.read8(src + k);
+                        Write(c, dst, buf.data(), n, out);
+                    }
+                }
+            }
+            else { unsupported(std::format("code type {:02X} is not a Gecko code type", ct)); continue; }
+            i++;
+        }
+        else if (ct < 0xC0)
+        {
+            // ---------------------------------------------------------------- register / counter ifs
+            uint32_t op = ct & 0xEE;
+            uint32_t ptr = (ct & 0x10) ? m_po : m_ba;
+            if (op <= 0xA6)
+            {
+                // A0-A6 ______ KN00MMMM: 16-bit [grN] and not M ==, !=, >, < [grK] and not M;
+                // N or K = F: the halfword at ba/po + ______ instead
+                if (off & 1) PopIfs(1);
                 bool cond = false;
                 if (Active())
                 {
-                    bool word = op < 0x28;   // 20-26: 32-bit, 28-2E: 16-bit masked
-                    if (Gecko_ValidAddress(addr, word ? 4 : 2))
+                    uint32_t K = lo >> 28, N = (lo >> 24) & 0xF, m = lo & 0xFFFF;
+                    uint32_t aN = N == 0xF ? ptr + (off & ~1u) : m_gr[N];
+                    uint32_t aK = K == 0xF ? ptr + (off & ~1u) : m_gr[K];
+                    uint32_t vN, vK;
+                    if (Read(c, aN, 2, vN, out) && Read(c, aK, 2, vK, out))
                     {
-                        uint32_t v, y;
-                        if (word) { v = m_mem.read32(addr); y = lo; }
-                        else { v = m_mem.read16(addr) & ~(lo >> 16) & 0xFFFF; y = lo & 0xFFFF; }
+                        vN &= ~m & 0xFFFF;
+                        vK &= ~m & 0xFFFF;
                         switch (op & 0x06)
                         {
-                        case 0x00: cond = v == y; break;
-                        case 0x02: cond = v != y; break;
-                        case 0x04: cond = v > y; break;
-                        default:   cond = v < y; break;
+                        case 0x00: cond = vN == vK; break;
+                        case 0x02: cond = vN != vK; break;
+                        case 0x04: cond = vN > vK; break;
+                        default:   cond = vN < vK; break;
                         }
                     }
-                    else Report(c, std::format("if reads {:08X}, outside the console's memory (false)", addr), out);
                 }
                 PushIf(cond);
-                i++;
             }
-            else if ((ct & 0xFE) == 0xDE)
+            else
             {
-                if (off & 1) PopIfs(1);
-                PushIf(m_po >= (lo & 0xFFFF0000) && m_po < (lo << 16));   // "pointer is valid"
-                i++;
-            }
-            else if (ct == 0x40 || ct == 0x42 || ct == 0x48 || ct == 0x4A || hi == 0x58010000)
-            {
-                if (ct != 0x58 && (hi & 0x00FFFFFF))
+                // A8-AE 0ZZZZT MMMMXXXX: counter ZZZZ (kept in the line) counts up while the
+                // execution is on and drops to 0 when it is off; then if (X and not M) ==, !=,
+                // >, < counter. T bit 0: endif first; T bit 3: counter back to 0 when true
+                uint32_t T = hi & 0xF;
+                if (T & 1) PopIfs(1);
+                uint32_t cnt = (hi >> 4) & 0xFFFF;
+                cnt = Active() ? (cnt + 1) & 0xFFFF : 0;
+                uint32_t x = lo & ~(lo >> 16) & 0xFFFF;
+                bool cond = false;
+                switch (op)
                 {
-                    unsupported(std::format("code type {:08X} (base address/pointer with options)", hi));
-                    break;
+                case 0xA8: cond = x == cnt; break;
+                case 0xAA: cond = x != cnt; break;
+                case 0xAC: cond = x > cnt; break;
+                default:   cond = x < cnt; break;
                 }
-                if (Active())
+                if (cond && (T & 8)) cnt = 0;
+                SetLine(i, (uint64_t)((hi & 0xFFF0000Fu) | cnt << 4) << 32 | lo);
+                PushIf(cond);
+            }
+            i++;
+        }
+        else if (ct < 0xE0)
+        {
+            // ---------------------------------------------------------------- assembly, switch, range
+            uint32_t op = ct & 0xEE;
+            uint32_t ptr = (ct & 0x10) ? m_po : m_ba;
+            if (op == 0xC0)
+            {
+                unsupported("execute assembly every frame (C0) is not supported yet");
+                continue;
+            }
+            if (op == 0xC2)
+            {
+                // insert assembly: compiled into the game at build time (tools/gecko.py); reaching
+                // it with the execution on turns it on, like the real handler writing the branch
+                size_t n = lo;
+                if (i + 1 + n > m_lines.size()) { unsupported("insert assembly runs past the end of the code"); continue; }
+                if (act)
                 {
-                    uint32_t src = ct == 0x58 ? m_po + lo : lo;
-                    bool load = ct == 0x40 || ct == 0x48 || ct == 0x58;
-                    uint32_t v = lo;
-                    if (load)
-                    {
-                        if (!Gecko_ValidAddress(src, 4))
-                        {
-                            Report(c, std::format("loads from {:08X}, outside the console's memory (pointer unchanged)", src), out);
-                            i++;
-                            continue;
-                        }
-                        v = m_mem.read32(src);
-                    }
-                    if (ct == 0x40 || ct == 0x42) m_ba = v;
-                    else m_po = v;
+                    uint32_t addr = ptr + off;
+                    std::vector<uint32_t> w(2 * n);
+                    for (size_t k = 0; k < 2 * n; k++) w[k] = word(k);
+                    if (m_mem.hookOn) m_mem.hookOn(Gecko_HookKey(addr, w.data(), w.size()));
+                }
+                i += 1 + n;
+                continue;
+            }
+            if (op == 0xC6)
+            {
+                // branch write "b Y" at ba/po + ______: a write into the game's code
+                if (act)
+                {
+                    uint32_t addr = ptr + off;
+                    WriteValue(c, addr, 4, 0x48000000 | ((lo - addr) & 0x03FFFFFC), out);
                 }
                 i++;
+                continue;
             }
-            else if (ct == 0xE0 || ct == 0xE2)
+            if (op == 0xCC)
             {
-                if (ct == 0xE0) m_ifs.clear();
+                // on/off switch, state in its own line: bit 0 on, bit 1 the execution was off since
+                // the last toggle. Each time the execution comes back on, the switch toggles; it
+                // then sets the execution to its state. Runs whether the execution is on or off.
+                uint32_t s = lo;
+                if (!act) s |= 2;
                 else
                 {
-                    if ((hi >> 20) & 0xF) { unsupported("else (E2 with T = 1)"); break; }
-                    PopIfs(std::max(1u, hi & 0xFF));
+                    if (s & 2) s = (s ^ 1) & ~2u;
+                    if (m_ifs.empty()) m_ifs.push_back(s & 1);
+                    else m_ifs.back() = (s & 1) != 0;
                 }
+                if (s != lo) SetLine(i, (uint64_t)hi << 32 | s);
+                i++;
+                continue;
+            }
+            if (op == 0xCE)
+            {
+                // if XXXX0000 <= ba/po < YYYY0000 (never when XXXX >= YYYY); T = 1: endif first
+                if (hi & 1) PopIfs(1);
+                uint32_t a = lo & 0xFFFF0000, b = lo << 16;
+                PushIf(a < b && ptr >= a && ptr < b);
+                i++;
+                continue;
+            }
+            unsupported(std::format("code type {:02X} is not a Gecko code type", ct));
+        }
+        else
+        {
+            // ---------------------------------------------------------------- terminators, F codes
+            uint32_t op = ct & 0xFE;
+            if (op == 0xE0 || op == 0xE2)
+            {
+                if (op == 0xE0) m_ifs.clear();
+                else if (((hi >> 20) & 0xF) == 1)
+                {
+                    // else: end VV ifs, then turn the innermost one over
+                    PopIfs((int)(hi & 0xFF));
+                    if (!m_ifs.empty()) m_ifs.back() = !m_ifs.back();
+                }
+                else PopIfs(std::max(1u, hi & 0xFF));
                 if (lo >> 16) m_ba = lo & 0xFFFF0000;
                 if (lo & 0xFFFF) m_po = lo << 16;
                 i++;
             }
-            else if (ct == 0xF0) break;   // end of the code list
-            else if ((ct & 0xFE) == 0xC0 || (ct & 0xFE) == 0xC2)
+            else if (op == 0xF0) break;   // end of the code list
+            else if (op == 0xF2 || op == 0xF4)
             {
-                unsupported(std::format("{} assembly ({:02X}) needs the injected PowerPC recompiled (not supported yet)",
-                                        (ct & 0xFE) == 0xC0 ? "execute" : "insert", ct));
-                break;
+                // insert assembly with a 16-bit XOR checksum: F2______ YYZZZZNN (F4: po). Like
+                // C2 when the YY halfwords after (YY > 0) or before (YY < 0) ba/po + ______ XOR to
+                // ZZZZ. Whether the halfword at the address itself counts isn't documented
+                // clearly; either reading turns it on.
+                size_t n = lo & 0xFF;
+                if (i + 1 + n > m_lines.size()) { unsupported("insert assembly runs past the end of the code"); continue; }
+                if (act)
+                {
+                    uint32_t addr = (op == 0xF4 ? m_po : m_ba) + off;
+                    int yy = (int8_t)(lo >> 24);
+                    uint32_t want = (lo >> 8) & 0xFFFF;
+                    auto xorFrom = [&](int64_t first, int step, int count) {
+                        uint32_t x = 0, v;
+                        for (int k = 0; k < count; k++)
+                        {
+                            uint32_t a = (uint32_t)(first + (int64_t)step * k);
+                            if (!Gecko_ValidAddress(a, 2)) return 0x10000u;   // never matches
+                            v = m_mem.read16(a);
+                            x ^= v;
+                        }
+                        return x;
+                    };
+                    int count = yy < 0 ? -yy : yy, step = yy < 0 ? -2 : 2;
+                    bool ok = xorFrom(addr, step, count) == want || xorFrom((int64_t)addr + step, step, count) == want;
+                    if (ok)
+                    {
+                        std::vector<uint32_t> w(2 * n);
+                        for (size_t k = 0; k < 2 * n; k++) w[k] = word(k);
+                        if (m_mem.hookOn) m_mem.hookOn(Gecko_HookKey(addr, w.data(), w.size()));
+                    }
+                    else Report(c, std::format("checksum at {:08X} doesn't match: not inserted (as on a console)", addr), out);
+                }
+                i += 1 + n;
             }
-            else
+            else if (op == 0xF6)
             {
-                unsupported(std::format("code type {:02X} is not supported", ct));
-                break;
+                // F60000NN XXXXYYYY + NN lines: an if. Searches XXXX0000-YYYY0000 (XXXX = 8000:
+                // from 80003000) for the NN lines' words once; found: po = there and the line
+                // becomes F60003NN <address>; not found: false, F60001NN XXXXYYYY
+                size_t n = hi & 0xFF;
+                if (i + 1 + n > m_lines.size()) { unsupported("search runs past the end of the code"); continue; }
+                uint32_t state = (hi >> 8) & 0xFF;
+                bool cond = false;
+                if (act)
+                {
+                    if (state == 0)
+                    {
+                        uint32_t from = (lo >> 16) == 0x8000 ? 0x80003000 : lo & 0xFFFF0000, to = lo << 16;
+                        std::vector<uint32_t> w(2 * n);
+                        for (size_t k = 0; k < 2 * n; k++) w[k] = word(k);
+                        uint32_t found = 0;
+                        if (!w.empty() && to > from && Gecko_ValidAddress(from, to - from))
+                        {
+                            uint32_t len = 4 * (uint32_t)w.size();
+                            for (uint32_t a = from; a + len <= to && !found; a += 4)
+                            {
+                                if (m_mem.read32(a) != w[0]) continue;
+                                size_t k = 1;
+                                while (k < w.size() && m_mem.read32(a + 4 * (uint32_t)k) == w[k]) k++;
+                                if (k == w.size()) found = a;
+                            }
+                        }
+                        else Report(c, std::format("search range {:08X}-{:08X} is not in the console's memory", from, to), out);
+                        if (found) SetLine(i, (uint64_t)((hi & 0xFF0000FFu) | 0x0300u) << 32 | found);
+                        else SetLine(i, (uint64_t)((hi & 0xFF0000FFu) | 0x0100u) << 32 | lo);
+                        state = found ? 3 : 1;
+                        lo = found ? found : lo;
+                    }
+                    if (state == 3) { m_po = lo; cond = true; }
+                }
+                PushIf(cond);
+                i += 1 + n;
             }
+            else { unsupported(std::format("code type {:02X} is not a Gecko code type", ct)); }
         }
     }
     return out;

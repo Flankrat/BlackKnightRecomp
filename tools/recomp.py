@@ -73,7 +73,7 @@ class FuncGen:
         # (Release.inserts). Their PowerPC is recompiled in place of that instruction; their
         # own branch targets are labels gk_<cave address> inside that instruction's code.
         self.ins = {a: v for a, v in getattr(rc, 'inserts', {}).items() if self.start <= a < self.end}
-        self.caves = [(c, c + 4 * len(ws)) for c, ws, _ in self.ins.values()]
+        self.caves = [(c, c + 4 * len(ws)) for c, ws, *_ in self.ins.values()]
         self.cave_labels = set()
 
     def inside(self, t):
@@ -167,7 +167,7 @@ class FuncGen:
             for t in self.jt.get(a, ()):
                 if self.inside(t):
                     self.labels.add(t)
-        for a, (cave, words, _) in self.ins.items():
+        for a, (cave, words, *_) in self.ins.items():
             # the C2 code's branches (all but its last word, the branch back to a + 4)
             for k, w in enumerate(words[:-1]):
                 c = cave + 4 * k
@@ -205,12 +205,19 @@ class FuncGen:
         a branch to the code there). The code's PowerPC is recompiled as if it sat at its cave
         address; its last word, which the handler overwrites with a branch back to a + 4,
         becomes that jump. Returns True: control always leaves through that jump (or the
-        code's own branches)."""
-        cave, words, name = self.ins[a]
+        code's own branches).
+
+        A guarded code (inside an if-block of its code list) is wrapped in
+        if (Gecko_HookOn(key)) { ... } followed by the original instruction: the code engine
+        turns it on the first time it reaches the code with the if true, as the real handler
+        writes the branch then. Returns what the original instruction returns."""
+        cave, words, name, guard = self.ins[a]
         safe = ''.join(ch if ch.isprintable() and ch not in '*/\\' else '_' for ch in name)
         # (no 0x literals in the comment: the release merge rewrites those, see LIT)
-        self.emit(f'// Gecko C2 code "{safe}": inserted assembly in place of '
-                  f'{self.dol.read32(a):08X} at {a:08X}')
+        self.emit(f'// Gecko code "{safe}": inserted assembly in place of '
+                  f'{self.dol.read32(a):08X} at {a:08X}' + (' once turned on' if guard is not None else ''))
+        if guard is not None:
+            self.emit(f'if (Gecko_HookOn({h(guard)}u)) {{')
         for k, w in enumerate(words):
             c = cave + 4 * k
             if c in self.cave_labels:
@@ -219,7 +226,10 @@ class FuncGen:
                 self.emit(self.goto(c, a + 4))      # the branch back
             else:
                 self.insn(c, decode(w))
-        return True
+        if guard is None:
+            return True
+        self.emit('}')
+        return self.insn(a, decode(self.dol.read32(a)))   # not turned on yet: the game's own instruction
 
     def insn(self, a, i):
         """Emit one instruction. Returns True if control never falls through."""
@@ -889,7 +899,7 @@ class Release:
 
     def load_inserts(self):
         """Gecko C2 codes of this release (tools/stage.py, out/<id>/staging/staged.json
-        "inserted"): {address: (cave address, words, code name)}. A code whose address is
+        "inserted"): {address: (cave address, words, code name, switch key or None)}. A code whose address is
         not inside one of main.dol's functions is left out with a warning."""
         path = self.region.out('staging', 'staged.json')
         if not os.path.exists(path):
@@ -901,7 +911,8 @@ class Release:
                 print(f'{self.region.game_id}: warning: Gecko C2 code {e["code"]!r} at {a:08X} is not '
                       'inside a function; not applied', file=sys.stderr)
                 continue
-            out[a] = (int(e['cave'], 16), [int(w, 16) for w in e['words']], e['code'])
+            guard = int(e['guard'], 16) if e.get('guard') else None
+            out[a] = (int(e['cave'], 16), [int(w, 16) for w in e['words']], e['code'], guard)
         return out
 
     def is_func(self, a):

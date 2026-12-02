@@ -99,6 +99,9 @@ def report(region, info):
     for c in info.get('inserted', []):
         print(f'  inserted: {c["code"]}: assembly at {c["addr"]} ({len(c["words"])} words), '
               'recompiled into the function there')
+        if c.get('guard'):
+            print(f'    inside an if-block: it runs once the program reaches it with the if true, so put the '
+                  f'same code file in gecko/{region.game_id}.ini next to the program (switch {c["guard"]})')
     for r in info['runtime']:
         print(f'  note: {r["code"]}: {r["lines"][0]}: {r["reason"]} - not baked in; it runs every frame '
               'when its code file is gecko/<game ID>.ini next to the program (runtime/gecko)')

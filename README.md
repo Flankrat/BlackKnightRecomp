@@ -198,10 +198,12 @@ Attach that folder to a bug report: it holds nothing from the game itself.
   each mod replaces and any conflicts.
 * **Gecko codes**: `gecko/<game ID>.ini` (a Dolphin game settings file works; the codes under
   `[Gecko_Enabled]` run), `.txt` or `.gct` next to the exe. Codes run every frame like on a
-  console. Codes that write the game's instructions are baked in at build time
-  (`tools/build_generated.py --gecko <game ID>=<file>`), and so are "insert ASM" codes (C2):
-  their PowerPC is recompiled into the function they hook. "Execute ASM" codes (C0) aren't
-  supported yet. The log names every skipped code and why.
+  console; every Gecko code type works except "execute ASM" (C0). Codes that change the
+  game's instructions are applied when the game is built
+  (`tools/build_generated.py --gecko <game ID>=<file>`): writes into its code are baked in,
+  and "insert ASM" codes (C2/F2) are recompiled into the function they hook (one inside an
+  if-block runs once the program reaches it with the if true, so keep that file next to the
+  program too). The log names every skipped code and why.
 
 ## Building
 

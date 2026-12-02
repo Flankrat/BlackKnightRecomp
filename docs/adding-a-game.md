@@ -71,9 +71,19 @@ instruction. `stage.py` lists each C2 code in `staged.json` (`"inserted"`, with 
 "cave" address in the code handler's area 80001800-80003000 so its own branches have
 targets), and `tools/recomp.py` emits the code's instructions in place of the hooked one,
 its last word as a jump to the next instruction, and its internal branch targets as
-`gk_<cave address>` labels. main.dol itself isn't changed. Limits: the address must be in
-main.dol's code (not a module) and the code outside if-blocks; a code hooking a function the
-runtime replaces (`overrides.txt`) only runs when the runtime calls the original.
+`gk_<cave address>` labels. main.dol itself isn't changed. `F2` codes (insert ASM with a
+16-bit XOR checksum) are the same, when the checksum matches main.dol's code there.
+
+A C2/F2 code inside an if-block is installed by a real handler the first time the block runs
+with its condition true. Such a code is compiled with a switch: the generated code checks
+`Gecko_HookOn(<key>)` (the key: FNV-1a of the address and the code's words, the same in
+`tools/gecko.py` and `runtime/gecko`), and runs the inserted code from then on, the game's
+own instruction before. The program's code engine turns the switch on when it reaches the
+code with the execution on, so the same code file must also be in `gecko/<game ID>.ini`
+next to the program, where the if runs. Limits: the address must be in main.dol's code (not
+a module) and known at build time (not `D2`/`F4` at the pointer, not after a base address
+change); a code hooking a function the runtime replaces (`overrides.txt`) only runs when the
+runtime calls the original.
 `python tools/gecko.py <codes> --dol main.dol` shows how a
 code file would be sorted without building anything. Tests:
 `python -m unittest discover -s tools/tests`.
@@ -82,13 +92,24 @@ code file would be sorted without building anything. Tests:
 
 The program loads `gecko/<game ID>.ini` (Dolphin game INI: only `[Gecko_Enabled]` codes),
 `.txt` (plain list) or `.gct` next to the exe and runs the codes at the start of every frame
-(`runtime/gecko/gecko_engine.cpp`, called from the VI), like a console's code handler. It
-runs writes (`00`/`02`/`04`/`06`/`08`, base address or pointer), if-blocks (`20`-`2E`,
-`30`-`3E`, `DE` pointer range check, `E0`/`E2`), and the plain base address / pointer codes
-(`40`/`42`/`48`/`4A` without options, `58010000` pointer in pointer). Writes into the game's
-own code are skipped (the recompiled code doesn't read its instructions from memory: bake
-those in at build time); other code types turn off only that code. Everything skipped is
-logged once in the program's log. Tests: `recomparch_gecko_test`.
+(`runtime/gecko/gecko_engine.cpp`, called from the VI), like a console's code handler: the
+enabled codes as one list, with the state a handler keeps between frames (16 Gecko
+registers, 16 branch registers, counters and switches stored in their own lines). It runs
+every Gecko 1.9 code type except execute ASM (`C0`):
+- writes `00`-`08` (base address or pointer), ifs `20`-`3E`, register ifs `A0`-`A6`,
+  counter ifs `A8`-`AE`, address range checks `CE`/`DE`, the on/off switch `CC`, endif and
+  else `E2`, the full terminator `E0`, the memory search `F6`;
+- base address / pointer codes `40`-`5C` with all their options (add, + grN, + ba/po,
+  store), `46`/`4E` (the address of a code line: the list is then copied into guest memory
+  at 80002000-80003000, where a handler keeps it, and read from there);
+- flow control `60`-`68` (repeat, return, goto, gosub; a loop that never ends turns its
+  code off), Gecko registers `80`-`8C` (set, load, store, operations, memory copies);
+- insert ASM `C2`/`F2`: these need the build (above); here they only turn on the
+  compiled-in code when they are reached with the execution on.
+Writes into the game's own code are skipped (the recompiled code doesn't read its
+instructions from memory: bake those in at build time); an unknown code type turns off
+only that code. Everything skipped is logged once in the program's log. Tests:
+`recomparch_gecko_test`.
 
 ## Adding a game
 

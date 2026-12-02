@@ -7,6 +7,7 @@
 #include "../log.h"
 #include "../platform/platform.h"
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -46,7 +47,34 @@ bool IsCode(uint32_t a)
         if (a >= s && a < e) return true;
     return false;
 }
+
+// Insert-assembly codes inside if-blocks that the build compiled in, turned on by the engine
+// (keys, see Gecko_HookKey). Written by the engine (VI), read by the game's code on the CPU
+// thread: a slot is filled before the count that publishes it.
+constexpr int kMaxHooks = 256;
+std::atomic<uint32_t> s_hookKeys[kMaxHooks];
+std::atomic<int> s_hookCount{ 0 };
+
+void HookActivate(uint32_t key)
+{
+    int n = s_hookCount.load(std::memory_order_acquire);
+    for (int k = 0; k < n; k++)
+        if (s_hookKeys[k].load(std::memory_order_relaxed) == key) return;   // on already (stays on)
+    if (n >= kMaxHooks) return;
+    s_hookKeys[n].store(key, std::memory_order_relaxed);
+    s_hookCount.store(n + 1, std::memory_order_release);
+    LOG_INFO("Gecko: insert-assembly code {:08X} turned on (it runs if the build compiled it in: the code "
+             "file in the recipe's \"gecko\" list or tools/build_generated.py --gecko; the build prints its key)", key);
+}
 }   // namespace
+
+extern "C" bool Gecko_HookOn(uint32_t key)
+{
+    int n = s_hookCount.load(std::memory_order_acquire);
+    for (int k = 0; k < n; k++)
+        if (s_hookKeys[k].load(std::memory_order_relaxed) == key) return true;
+    return false;
+}
 
 void Gecko_Init(const std::string& gameId, const std::string& dataDir)
 {
@@ -76,6 +104,7 @@ void Gecko_Init(const std::string& gameId, const std::string& dataDir)
     m.write16 = [](uint32_t a, uint16_t v) { Write16(a, v); };
     m.write32 = [](uint32_t a, uint32_t v) { Write32(a, v); };
     m.isCode = IsCode;
+    m.hookOn = HookActivate;
     s_engine = std::make_unique<GeckoEngine>(std::move(m));
     s_engine->SetCodes(std::move(codes));
 }
