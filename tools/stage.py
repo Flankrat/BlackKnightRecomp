@@ -13,8 +13,10 @@ Patches, applied in this order (see tools/gecko.py for what happens to each code
   1. the release's Gecko code files from recipe.json, "gecko": {"<game ID>": [file, ...]}
      (paths relative to the recipe folder)
   2. --gecko <game ID>=<file> arguments (any path; repeatable)
-Only codes that write the game's code (.text) are baked in; the others are listed in
-out/<id>/staging/staged.json ("runtime", "unsupported") and printed as warnings.
+Only codes that write the game's code (.text) are baked in; inserted assembly (C2) is listed
+in out/<id>/staging/staged.json ("inserted") for tools/recomp.py to recompile into the
+function it hooks; the others are listed there too ("runtime", "unsupported") and printed
+as warnings.
 
 staged.json also records the SHA-1 of the base and the staged main.dol; build_generated.py
 reanalyses a release when the staged main.dol changed since its functions.json was made.
@@ -94,6 +96,9 @@ def report(region, info):
     n = len(info['baked'])
     patched = 'unchanged copy of the install' if info['staged_sha1'] == info['base_sha1'] else f'{n} baked writes'
     print(f'{region.game_id}: staged main.dol ({patched})')
+    for c in info.get('inserted', []):
+        print(f'  inserted: {c["code"]}: assembly at {c["addr"]} ({len(c["words"])} words), '
+              'recompiled into the function there')
     for r in info['runtime']:
         print(f'  note: {r["code"]}: {r["lines"][0]}: {r["reason"]} - not baked in; it runs every frame '
               'when its code file is gecko/<game ID>.ini next to the program (runtime/gecko)')

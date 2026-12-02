@@ -116,11 +116,41 @@ class GeckoTest(unittest.TestCase):
         res = gecko.classify([code('b', 'C6003100 80003180')], self.dol)
         self.assertEqual(res.baked[0][2], struct.pack('>I', 0x48000080))   # b +0x80
 
-    def test_insert_assembly_is_unsupported_and_skipped_correctly(self):
+    def test_insert_assembly_is_inserted_and_skipped_correctly(self):
         res = gecko.classify([code('asm', 'C2003104 00000001', '38600001 00000000', '04003108 38600002')],
                              self.dol)
-        self.assertIn('insert assembly', res.unsupported[0][1])
+        self.assertEqual(res.inserted, [('asm', 0x80003104, [0x38600001, 0])])
+        self.assertEqual(res.unsupported, [])
         self.assertEqual([a for _, a, _ in res.baked], [0x80003108])   # line after the asm
+        # the main.dol bytes are not changed by it (the recompiler puts it in place)
+        self.assertEqual(gecko.apply(self.raw, self.dol, res.baked)[0x100 + 4:0x108], struct.pack('>I', NOP))
+
+    def test_inserted_assembly_gets_its_own_cave(self):
+        res = gecko.classify([code('a', 'C2003104 00000001', '38600001 00000000'),
+                              code('b', 'C2003110 00000002', '38600001 38800002', '60000000 00000000')], self.dol)
+        caves = [(n, a, c, len(w)) for n, a, c, w in res.caves()]
+        self.assertEqual(caves, [('a', 0x80003104, gecko.CAVE_BASE, 2), ('b', 0x80003110, gecko.CAVE_BASE + 8, 4)])
+        self.assertEqual(res.to_json()['inserted'][1]['cave'], f'{gecko.CAVE_BASE + 8:08X}')
+
+    def test_inserted_assembly_later_code_wins(self):
+        res = gecko.classify([code('a', 'C2003104 00000001', '38600001 00000000'),
+                              code('b', 'C2003104 00000001', '38600002 00000000')], self.dol)
+        self.assertEqual([n for n, _, _ in res.inserted], ['b'])
+        self.assertIn('replaced', res.unsupported[0][1])
+
+    def test_inserted_assembly_outside_code_or_conditional_is_unsupported(self):
+        res = gecko.classify([code('data', 'C2004000 00000001', '38600001 00000000'),
+                              code('if', '20003100 60000000', 'C2003104 00000001', '38600001 00000000',
+                                   'E2000001 00000000'),
+                              code('short', 'C2003104 00000003', '38600001 00000000')], self.dol)
+        self.assertEqual(res.inserted, [])
+        self.assertEqual([n for n, _ in res.unsupported], ['data', 'if', 'short'])
+
+    def test_execute_assembly_is_unsupported_and_skipped_correctly(self):
+        res = gecko.classify([code('c0', 'C0000000 00000001', '4E800020 00000000', '04003108 38600002')],
+                             self.dol)
+        self.assertIn('C0', res.unsupported[0][1])
+        self.assertEqual([a for _, a, _ in res.baked], [0x80003108])
 
     def test_unknown_type_stops_baking(self):
         res = gecko.classify([code('u', 'F6000001 00000000', '04003104 38600001'),

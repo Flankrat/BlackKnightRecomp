@@ -16,8 +16,11 @@ main.dol before recompiling: the patched instructions are then recompiled like t
 ("baked"). A write into data, BSS or heap memory cannot: the game overwrites those, so
 the handler's every-frame rewrite matters ("runtime"). Conditional codes, codes that use
 or change the base address/pointer, and anything inside an if-block also depend on the
-game's state, so they are runtime codes too. Inserted assembly (C0/C2) needs the injected
-PowerPC recompiled as extra functions; that is not supported yet ("unsupported").
+game's state, so they are runtime codes too. Inserted assembly (C2, "insert ASM") is
+recompiled into the function it hooks ("inserted"): tools/recomp.py puts the code's PowerPC
+in place of the hooked instruction, and the code's last word, which the real handler
+overwrites with a branch back, becomes a jump to the next instruction. Assembly run every
+frame (C0) is not supported yet ("unsupported").
 
 The runtime and unsupported codes are listed in the result (tools/stage.py writes them to
 out/<id>/staging/staged.json) so they are never silently dropped. The program itself runs
@@ -33,7 +36,8 @@ Code types handled (first byte, "po" = pointer variants 0x10 higher):
   40-4E base address / pointer codes, 60-6E repeat/goto/gosub, 80-8E/A0-AE register codes
                                                                           -> runtime
   C6 branch write                                                         -> baked like 04
-  C0 execute assembly, C2 insert assembly                                 -> unsupported
+  C2 insert assembly                       -> inserted when static and in main.dol's code
+  C0 execute assembly                                                     -> unsupported
   D6 branch write through the pointer                                     -> runtime
   E0 full terminator (closes if-blocks, may reset the base address), E2 endif, F0 end of list
 Any other type: the line count of such codes is not known, so that code and every code
@@ -49,6 +53,7 @@ from dol import Dol   # noqa: E402
 
 DEFAULT_BA = 0x80000000          # base address after boot and after every E0 terminator
 GCT_MAGIC = b'\x00\xd0\xc0\xde\x00\xd0\xc0\xde'
+CAVE_BASE = 0x80001800           # where inserted (C2) assembly is placed (see Result.caves)
 
 
 class Code:
@@ -142,12 +147,26 @@ class Result:
 
     def __init__(self):
         self.baked = []        # (code name, address, bytes) applied to main.dol
+        self.inserted = []     # (code name, address, [words]) C2 assembly, lifted into the function
         self.runtime = []      # (code name, [(hi, lo), ...] of the entry, reason)
         self.unsupported = []  # (code name, reason)
+
+    def caves(self):
+        """(code name, address, cave address, words) of each C2 code. The cave address is where
+        the inserted PowerPC "is" for the recompiler: its own branch targets and return
+        addresses. Nothing is written there; the addresses are the Gecko code handler's area
+        (80001800-80003000), which no game's code uses, so they never meet a real function."""
+        out, cave = [], CAVE_BASE
+        for n, a, words in self.inserted:
+            out.append((n, a, cave, words))
+            cave += 4 * len(words)
+        return out
 
     def to_json(self):
         return {
             'baked': [{'code': n, 'addr': f'{a:08X}', 'size': len(b)} for n, a, b in self.baked],
+            'inserted': [{'code': n, 'addr': f'{a:08X}', 'cave': f'{c:08X}', 'words': [f'{w:08X}' for w in ws]}
+                         for n, a, c, ws in self.caves()],
             'runtime': [{'code': n, 'lines': [f'{h:08X} {l:08X}' for h, l in ls], 'reason': r}
                         for n, ls, r in self.runtime],
             'unsupported': [{'code': n, 'reason': r} for n, r in self.unsupported],
@@ -248,9 +267,29 @@ def classify(codes, dol):
                 else:
                     res.unsupported.append((code.name, f'C6 branch {addr:08X} -> {lo:08X} outside the game code'))
                 i += 1
-            elif kind in (0xC0, 0xC2):
-                what = 'execute' if kind == 0xC0 else 'insert'
-                res.unsupported.append((code.name, f'{what} assembly ({ct:02X}) needs lifted PowerPC (not supported yet)'))
+            elif kind == 0xC2:
+                # insert assembly: the instruction at the address becomes a branch to the
+                # code's PowerPC, whose last word becomes a branch back to address + 4
+                addr = DEFAULT_BA + (hi & 0x01FFFFFF)
+                body = lines[i + 1:i + 1 + lo]
+                words = [w for h, l in body for w in (h, l)]
+                if lo == 0 or len(body) < lo:
+                    res.unsupported.append((code.name, f'C2 at {addr:08X}: {lo} lines announced, {len(body)} there'))
+                elif depth or not ba_static:
+                    res.unsupported.append((code.name, f'C2 at {addr:08X} inside an if-block or after a base '
+                                                       'address change (installed only on some frames)'))
+                elif not _text_target(dol, addr, 4):
+                    res.unsupported.append((code.name, f'C2 at {addr:08X}: not in main.dol\'s code '
+                                                       '(a module, or data)'))
+                else:
+                    for old in [x for x in res.inserted if x[1] == addr]:
+                        res.inserted.remove(old)   # like the real handler: the later code wins
+                        res.unsupported.append((old[0], f'C2 at {addr:08X} replaced by {code.name!r} '
+                                                        '(same address)'))
+                    res.inserted.append((code.name, addr, words))
+                i += 1 + lo
+            elif kind == 0xC0:
+                res.unsupported.append((code.name, 'execute assembly every frame (C0) is not supported yet'))
                 i += 1 + lo                        # the assembly lines
             elif kind in (0xE0, 0xE2):
                 # E0000000 XXXXYYYY full terminator: closes every if-block;
@@ -315,6 +354,8 @@ def main(argv):
     res = classify(codes, dol)
     for n, a, b in res.baked:
         print(f'baked        {a:08X} {len(b):4} bytes  {n}')
+    for n, a, c, ws in res.caves():
+        print(f'inserted     {a:08X} {len(ws):4} words  {n}  (recompiled into its function; cave {c:08X})')
     for n, ls, r in res.runtime:
         print(f'runtime      {ls[0][0]:08X} {ls[0][1]:08X}  {n}: {r}')
     for n, r in res.unsupported:

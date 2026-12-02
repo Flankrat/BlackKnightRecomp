@@ -62,8 +62,19 @@ command line. Only writes into the game's code (`.text`: `00`/`02`/`04`/`06` wri
 `C6` branch writes outside if-blocks) are baked in. The others are listed in
 `out/<game ID>/staging/staged.json` and printed, not baked in: writes into data memory,
 conditionals and pointer codes have to run every frame, which the program does itself (see
-"Gecko codes at run time" below), and `C0`/`C2` assembly needs the injected PowerPC
-recompiled (not supported yet). `python tools/gecko.py <codes> --dol main.dol` shows how a
+"Gecko codes at run time" below), and `C0` assembly (run every frame) is not supported yet.
+
+`C2` codes ("insert ASM") are recompiled with the function they hook. On a console the code
+handler copies the code's PowerPC somewhere free, writes a branch to it over the instruction
+at the code's address, and overwrites the code's last word with a branch back to the next
+instruction. `stage.py` lists each C2 code in `staged.json` (`"inserted"`, with a made-up
+"cave" address in the code handler's area 80001800-80003000 so its own branches have
+targets), and `tools/recomp.py` emits the code's instructions in place of the hooked one,
+its last word as a jump to the next instruction, and its internal branch targets as
+`gk_<cave address>` labels. main.dol itself isn't changed. Limits: the address must be in
+main.dol's code (not a module) and the code outside if-blocks; a code hooking a function the
+runtime replaces (`overrides.txt`) only runs when the runtime calls the original.
+`python tools/gecko.py <codes> --dol main.dol` shows how a
 code file would be sorted without building anything. Tests:
 `python -m unittest discover -s tools/tests`.
 

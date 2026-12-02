@@ -69,9 +69,18 @@ class FuncGen:
         self.out = []
         self.labels = set()
         self.calls = set()
+        # Gecko C2 codes hooking an instruction of this function: {address: (cave, words, name)}
+        # (Release.inserts). Their PowerPC is recompiled in place of that instruction; their
+        # own branch targets are labels gk_<cave address> inside that instruction's code.
+        self.ins = {a: v for a, v in getattr(rc, 'inserts', {}).items() if self.start <= a < self.end}
+        self.caves = [(c, c + 4 * len(ws)) for c, ws, _ in self.ins.values()]
+        self.cave_labels = set()
 
     def inside(self, t):
         return self.start <= t < self.end
+
+    def in_cave(self, t):
+        return any(s <= t < e for s, e in self.caves)
 
     def emit(self, s):
         self.out.append('\t' + s)
@@ -135,6 +144,10 @@ class FuncGen:
 
     def goto(self, a, t):
         """Code for an unconditional jump from a to t (inside or outside)."""
+        if self.in_cave(t):
+            # inside a Gecko C2 code's PowerPC
+            chk = 'PPC_CHECK_IRQ(); ' if t <= a else ''
+            return f'{{ {chk}goto gk_{t:X}; }}'
         if self.inside(t):
             self.labels.add(t)
             chk = 'PPC_CHECK_IRQ(); ' if t <= a else ''
@@ -154,12 +167,29 @@ class FuncGen:
             for t in self.jt.get(a, ()):
                 if self.inside(t):
                     self.labels.add(t)
+        for a, (cave, words, _) in self.ins.items():
+            # the C2 code's branches (all but its last word, the branch back to a + 4)
+            for k, w in enumerate(words[:-1]):
+                c = cave + 4 * k
+                ins = decode(w)
+                if ins.op in ('b', 'bc') and not ins.lk:
+                    t = (ins.li if ins.aa else c + ins.li) if ins.op == 'b' else (ins.bd if ins.aa else c + ins.bd)
+                    t &= 0xFFFFFFFF
+                    if self.in_cave(t):
+                        self.cave_labels.add(t)
+                    elif self.inside(t):
+                        self.labels.add(t)
+            if self.inside(a + 4):
+                self.labels.add(a + 4)
         # one entry per instruction, between the call count and the fall-through tail call
         entries = [f'\tPPC_COUNT_CALL({h(self.start)});']
         last_term = False
         for a in range(self.start, self.end, 4):
             self.out = []
-            last_term = self.insn(a, decode(self.dol.read32(a)))
+            if a in self.ins:
+                last_term = self.inserted(a)
+            else:
+                last_term = self.insn(a, decode(self.dol.read32(a)))
             entries.append('\n'.join(self.out))
         self.out = []
         if not last_term:
@@ -169,6 +199,27 @@ class FuncGen:
         # label positions as entry indices (the label goes before that entry)
         labels = frozenset(1 + (t - self.start) // 4 for t in self.labels)
         return Body(self.f.get('name'), labels, entries)
+
+    def inserted(self, a):
+        """Emit a Gecko C2 code in place of the instruction at a (the real code handler writes
+        a branch to the code there). The code's PowerPC is recompiled as if it sat at its cave
+        address; its last word, which the handler overwrites with a branch back to a + 4,
+        becomes that jump. Returns True: control always leaves through that jump (or the
+        code's own branches)."""
+        cave, words, name = self.ins[a]
+        safe = ''.join(ch if ch.isprintable() and ch not in '*/\\' else '_' for ch in name)
+        # (no 0x literals in the comment: the release merge rewrites those, see LIT)
+        self.emit(f'// Gecko C2 code "{safe}": inserted assembly in place of '
+                  f'{self.dol.read32(a):08X} at {a:08X}')
+        for k, w in enumerate(words):
+            c = cave + 4 * k
+            if c in self.cave_labels:
+                self.out.append(f'gk_{c:X}:')
+            if k == len(words) - 1:
+                self.emit(self.goto(c, a + 4))      # the branch back
+            else:
+                self.insn(c, decode(w))
+        return True
 
     def insn(self, a, i):
         """Emit one instruction. Returns True if control never falls through."""
@@ -816,6 +867,7 @@ class Release:
         self.overrides = {at[n]: n for n in overrides}
         self.probes = {at[n]: v for n, v in PROBES.items()}
         self.patches = {at[n]: v for n, v in PATCHES.items()}
+        self.inserts = self.load_inserts()
         # Optional: the linked HOME menu module (see tools/rso.py), appended as an extra
         # text section; the runtime only uses it after checking the code in memory.
         self.rso, self.rso_funcs = None, []
@@ -834,6 +886,23 @@ class Release:
             if a not in self.starts:
                 sys.exit(f'{region.game_id}: override {n} ({a:08X}) is not a function start')
         self.names = {}   # function start -> the name the generated code calls it by
+
+    def load_inserts(self):
+        """Gecko C2 codes of this release (tools/stage.py, out/<id>/staging/staged.json
+        "inserted"): {address: (cave address, words, code name)}. A code whose address is
+        not inside one of main.dol's functions is left out with a warning."""
+        path = self.region.out('staging', 'staged.json')
+        if not os.path.exists(path):
+            return {}
+        out = {}
+        for e in json.load(open(path)).get('inserted', []):
+            a = int(e['addr'], 16)
+            if not any(s <= a < end for s, end in self.main_funcs):
+                print(f'{self.region.game_id}: warning: Gecko C2 code {e["code"]!r} at {a:08X} is not '
+                      'inside a function; not applied', file=sys.stderr)
+                continue
+            out[a] = (int(e['cave'], 16), [int(w, 16) for w in e['words']], e['code'])
+        return out
 
     def is_func(self, a):
         return a in self.starts
