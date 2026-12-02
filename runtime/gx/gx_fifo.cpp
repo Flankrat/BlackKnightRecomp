@@ -93,6 +93,8 @@ static bool s_peTokenInt = false, s_peFinishInt = false;
 static uint16_t s_peIntCtrl = 0;   // bit0 token enable, bit1 finish enable
 // PE flags are set by the GPU thread and acknowledged by the CPU thread
 static std::recursive_mutex s_peMutex;
+// draw-done (finish) interrupts raised and acknowledged, for GX_DebugState
+static std::atomic<uint32_t> s_peFinishCount{ 0 }, s_peFinishAcks{ 0 };
 
 static void PE_UpdateInterrupts()
 {
@@ -106,7 +108,12 @@ uint16_t PE_Read16(uint32_t off)
     switch (off)
     {
     case 0x0A:
-        return (s_peIntCtrl & 3) | (s_peTokenInt ? 4 : 0) | (s_peFinishInt ? 8 : 0);
+        // Bits 2 and 3 (token / draw-done interrupt) only acknowledge when written and read
+        // as 0 (Dolphin does the same). Handlers update this register by read-modify-write:
+        // Brawl's SDK reads it, sets its own bit and writes it back. Read back as set, a
+        // pending draw-done went out with the token handler's write and was acknowledged
+        // unseen, and the game waited for it forever (in GXDrawDone).
+        return s_peIntCtrl & 3;
     case 0x0E:
         return s_peToken;
     case 0x10: case 0x12: case 0x14: case 0x16:   // bounding box left/right/top/bottom
@@ -129,7 +136,11 @@ void PE_Write16(uint32_t off, uint16_t v)
         std::lock_guard lk(s_peMutex);
         s_peIntCtrl = v & 3;
         if (v & 4) s_peTokenInt = false;
-        if (v & 8) s_peFinishInt = false;
+        if (v & 8)
+        {
+            s_peFinishInt = false;
+            s_peFinishAcks++;
+        }
         PE_UpdateInterrupts();
         break;
     }
@@ -257,6 +268,7 @@ static void LoadIndexedXF(int array, uint32_t word)
 void GX_PE_Finish()
 {
     std::lock_guard lk(s_peMutex);
+    s_peFinishCount++;
     s_peFinishInt = true;
     PE_UpdateInterrupts();
 }
@@ -602,6 +614,34 @@ void GX_FlushPipe()
 {
     if (s_threadStarted) Publish();
     else ProcessFifo();
+}
+
+// For the hang watchdog (kernel/crash.cpp): how far the GPU thread got, what waits in its
+// queue (bytes it has not parsed: a command it is waiting to see complete, and its first
+// bytes) and the PE interrupt state.
+std::string GX_DebugState()
+{
+    std::string s = std::format("thread={} ringW={} ringR={} cpuLocal={} gather={} sleeping={}", s_threadStarted,
+                                s_ringW.load(), s_ringR.load(), s_localW, s_gatherCount, s_gpuSleeping.load());
+    // where gather-pipe writes go now: the GP's FIFO, or RAM (a display list being recorded)
+    s += std::format(" | PI fifo base={:08x} wptr={:08x}, CP fifo base={:08x}, recording={}", PI_GetFifoBase(),
+                     PI_GetFifoWptr(), s_cpFifoBase, RecordingToRAM());
+    s += std::format(" | pe: ctrl={:x} finish={} ({} raised, {} acknowledged) token={} tokenValue={:04x}", s_peIntCtrl,
+                     s_peFinishInt, s_peFinishCount.load(), s_peFinishAcks.load(), s_peTokenInt, s_peToken);
+    // unparsed bytes (read without the lock: a snapshot for a stuck thread is good enough)
+    size_t left = s_fifo.size() > s_fifoPos ? s_fifo.size() - s_fifoPos : 0;
+    s += std::format(" | unparsed={}:", left);
+    for (size_t i = 0; i < std::min<size_t>(left, 24); i++) s += std::format(" {:02x}", s_fifo[s_fifoPos + i]);
+    // written by the CPU but not handed over yet (a partial 32-byte burst), with the 32 bytes
+    // before them
+    if (s_threadStarted)
+    {
+        size_t w = s_ringW.load(), from = w >= 32 ? w - 32 : 0;
+        s += std::format(" | last handed over + not yet ({} bytes):", s_localW - w);
+        for (size_t i = from; i < s_localW && i < from + 64; i++)
+            s += std::format("{}{:02x}", i == w ? " ||" : " ", s_ring[i % RING_SIZE]);
+    }
+    return s;
 }
 
 // Starts the GPU thread (after the renderer is initialised).

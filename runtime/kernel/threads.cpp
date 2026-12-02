@@ -281,10 +281,7 @@ void Threads_RunMain(uint32_t entry)
     PPCContext& ctx = s_mainThread.ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.msr = 0x00002032;   // FP | IR | DR | RI
-    ctx.r[1] = 0x816FFFF0;
-    ctx.hid0 = 0x0011C464;
-    ctx.hid2 = 0xE0000000;  // PSE | WPE (paired singles, write gather) | LCE
-    ctx.hid4 = 0x83900000;
+    ctx.r[1] = 0x816FFFF0;   // (the HID registers are the CPU's: cpu.cpp)
     PPCFunc f = ppc_lookup(entry);
     if (!f) FATAL("entry point {:08x} not found", entry);
     LOG_INFO("jumping to entry point {:08x}", entry);

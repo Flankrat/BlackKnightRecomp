@@ -52,7 +52,9 @@ struct PPCContext
     uint32_t sr[16];
     uint32_t srr0, srr1;
     uint32_t sprg[4];
-    uint32_t hid0, hid1, hid2, hid4, wpar, dma_u, dma_l, l2cr, dar, dsisr, ear;
+    // (HID0/1/2/4, WPAR, the locked cache DMA and L2CR are the CPU's, not a thread's: one set
+    // for every guest thread, in cpu.cpp)
+    uint32_t dar, dsisr, ear;
     uint32_t mmcr0, mmcr1, pmc[4], thrm[3], ictc;
     uint32_t reserve, reserve_addr;
 };

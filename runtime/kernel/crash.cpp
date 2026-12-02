@@ -94,6 +94,8 @@ static void WatchdogThread()
                      VI_Read16(0x34), VI_Read16(0x36), VI_Read16(0x38), VI_Read16(0x3A), VI_Read16(0x3C), VI_Read16(0x3E), VI_Read16(0), VI_Read16(2), VI_Read16(0x2C));
             bool armed; extern uint64_t Dec_Deadline(bool*); uint64_t dl = Dec_Deadline(&armed);
             LOG_INFO("  DEC armed={} remaining={}", armed, (int64_t)(dl - Timebase_Now()));
+            extern std::string GX_DebugState();
+            LOG_INFO("  GX: {}", GX_DebugState());
             if (g_curThread)
             {
                 const PPCContext& c = g_curThread->ctx;

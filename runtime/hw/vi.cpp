@@ -211,3 +211,11 @@ void VI_Init()
     s_evt = Sched_RegisterEvent("VI", OnEvent);
     ScheduleNext();
 }
+
+void VI_SetBootFormat(bool pal)
+{
+    // The format the system menu left the VI in is the console's (its region's), and the
+    // SDK's VIInit keeps it when it reads 0x800000CC: a USA console left in PAL timings made
+    // Brawl (NTSC) run at 50 fields per second.
+    R(0x02) = (uint16_t)((R(0x02) & ~(3u << 8)) | ((pal ? 1u : 0u) << 8));
+}

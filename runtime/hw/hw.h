@@ -74,6 +74,7 @@ void EFB_Write32(uint32_t ea, uint32_t v);
 
 // module init
 void VI_Init();
+void VI_SetBootFormat(bool pal);   // boot: the console region's video format (0 NTSC, 1 PAL)
 void EXI_Init();
 void DSP_Init();
 void SI_Init();

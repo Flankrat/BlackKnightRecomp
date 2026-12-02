@@ -356,6 +356,23 @@ uint64_t Dec_Deadline(bool* armed)
 }
 
 // ---------------------------------------------------------------- SPRs
+// The CPU's configuration registers: one set for the whole CPU, whichever guest thread
+// runs (each thread's PPCContext holds only what a context switch saves). Kept per
+// thread, a setting one thread made was missing in threads created later: Brawl turns the
+// locked cache on (HID2 LCE) in one thread and decodes its THP movies in another, whose
+// HID2 still said "off", so the decoder stopped with error 28 (locked cache not enabled).
+namespace
+{
+struct CpuSprs
+{
+    uint32_t hid0 = 0x0011C464;
+    uint32_t hid1 = 0;
+    uint32_t hid2 = 0xE0000000;   // LSQE | WPE | PSE: quantized loads, write gather, paired singles
+    uint32_t hid4 = 0x83900000;
+    uint32_t wpar = 0, dmaU = 0, dmaL = 0, l2cr = 0;
+} s_spr;
+}   // namespace
+
 extern "C" uint32_t ppc_mfspr(PPCContext& ctx, uint32_t spr)
 {
     switch (spr)
@@ -370,18 +387,18 @@ extern "C" uint32_t ppc_mfspr(PPCContext& ctx, uint32_t spr)
     case 272: case 273: case 274: case 275: return ctx.sprg[spr - 272];
     case 282: return ctx.ear;
     case 287: return 0x00087102;   // PVR: Broadway
-    case 920: return ctx.hid2;
-    case 921: return ctx.wpar;
-    case 922: return ctx.dma_u;
-    case 923: return ctx.dma_l;
+    case 920: return s_spr.hid2;
+    case 921: return s_spr.wpar;
+    case 922: return s_spr.dmaU;
+    case 923: return s_spr.dmaL;
     case 936: return ctx.mmcr0;  // UMMCR0
     case 952: return ctx.mmcr0;
     case 956: return ctx.mmcr1;
     case 953: case 954: case 957: case 958: return 0;   // PMC
-    case 1008: return ctx.hid0;
-    case 1009: return ctx.hid1;
-    case 1011: return ctx.hid4;
-    case 1017: return ctx.l2cr;
+    case 1008: return s_spr.hid0;
+    case 1009: return s_spr.hid1;
+    case 1011: return s_spr.hid4;
+    case 1017: return s_spr.l2cr;
     case 1019: return ctx.ictc;
     case 1020: case 1021: case 1022: return ctx.thrm[spr - 1020];
     default:
@@ -403,32 +420,32 @@ extern "C" void ppc_mtspr(PPCContext& ctx, uint8_t* base, uint32_t spr, uint32_t
     case 285: Timebase_Set((Timebase_Now() & 0xFFFFFFFFull) | ((uint64_t)v << 32)); break;
     case 272: case 273: case 274: case 275: ctx.sprg[spr - 272] = v; break;
     case 282: ctx.ear = v; break;
-    case 920: ctx.hid2 = v; break;
-    case 921: ctx.wpar = v; break;
-    case 922: ctx.dma_u = v; break;
+    case 920: s_spr.hid2 = v; break;
+    case 921: s_spr.wpar = v; break;
+    case 922: s_spr.dmaU = v; break;
     case 923:
-        ctx.dma_l = v;
+        s_spr.dmaL = v;
         if (v & 2)   // DMA trigger (locked cache)
         {
-            uint32_t memAddr = ctx.dma_u & ~31u;
+            uint32_t memAddr = s_spr.dmaU & ~31u;
             uint32_t lcAddr = v & ~31u;
-            uint32_t len = ((ctx.dma_u & 0x1F) << 2) | ((v >> 2) & 3);
+            uint32_t len = ((s_spr.dmaU & 0x1F) << 2) | ((v >> 2) & 3);
             if (len == 0) len = 128;
             len *= 32;
             if (v & 0x10)   // load: memory -> locked cache
                 memcpy(base + lcAddr, base + memAddr, len);
             else
                 memcpy(base + memAddr, base + lcAddr, len);
-            ctx.dma_l &= ~2u;
+            s_spr.dmaL &= ~2u;
         }
         break;
     case 952: case 936: ctx.mmcr0 = v; break;
     case 956: ctx.mmcr1 = v; break;
     case 953: case 954: case 957: case 958: break;
-    case 1008: ctx.hid0 = v; break;
-    case 1009: ctx.hid1 = v; break;
-    case 1011: ctx.hid4 = v; break;
-    case 1017: ctx.l2cr = v; break;
+    case 1008: s_spr.hid0 = v; break;
+    case 1009: s_spr.hid1 = v; break;
+    case 1011: s_spr.hid4 = v; break;
+    case 1017: s_spr.l2cr = v; break;
     case 1019: ctx.ictc = v; break;
     case 1020: case 1021: case 1022: ctx.thrm[spr - 1020] = v; break;
     default:

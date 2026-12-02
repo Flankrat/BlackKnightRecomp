@@ -1,0 +1,20 @@
+{
+    "_comment": "Super Smash Bros. Brawl (Wii). Made by tools/new_game.py from the USA disc (RSBE01). See docs/adding-a-game.md.",
+    "title": "Super Smash Bros. Brawl",
+    "console": "wii",
+    "core": "core_gc_wii",
+    "app_name": "BrawlRecomp",
+    "app_title": "Super Smash Bros. Brawl - Recompiled",
+    "release_names": "USA",
+    "gamebanana_id": 0,
+    "motion_profile": "",
+    "symbol_file": null,
+    "home_menu_rso": null,
+    "releases": [
+        {
+            "game_id": "RSBE01",
+            "name": "USA",
+            "ns": "rsbe01"
+        }
+    ]
+}
