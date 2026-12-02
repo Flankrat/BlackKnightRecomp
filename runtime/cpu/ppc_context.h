@@ -111,7 +111,34 @@ struct PPCRegionCode
     // Slippi: each a set of options turned on; nullptr if none
     const struct PPCGamePreset* presets;
     uint32_t presetCount;
+    // Modules recompiled for any load address (tools/rel_modules.py): the game puts them
+    // wherever its memory allows; the runtime finds them in the OS's module list
+    // (runtime/cpu/cpu.cpp); nullptr if none
+    const struct PPCRelModule* relModules;
+    uint32_t relModuleCount;
+    // A modded disc's own Gecko code list (built into its main.dol, tools/stage.py), as .gct
+    // bytes: its writes into code are compiled in; the code engine runs the rest (data writes,
+    // ifs) every frame (runtime/gecko/gecko.cpp); nullptr if none
+    const uint8_t* builtinGct;
+    uint32_t builtinGctSize;
 };
+
+// A module recompiled at a stand-in address (tools/rel_modules.py). Its code reads the
+// values the game's linker fills in from memory, and adds g_ppcModDelta[deltaIndex] (where
+// the module really is, minus the stand-in address) to its own code addresses.
+struct PPCRelModule
+{
+    const char* name;                // file name without .rel
+    uint32_t moduleId;               // the .rel's module id
+    uint32_t deltaIndex;             // its g_ppcModDelta entry
+    uint32_t textBegin, textEnd;     // its code at the stand-in address
+    uint64_t hash;                   // FNV-1a 64 of the code with the masked words zeroed
+    const uint32_t* masked;          // code words (index from textBegin) the linker fills in
+    uint32_t maskedCount;
+    const PPCFuncMapping* funcs;     // by stand-in address, ends with { 0, nullptr }
+};
+#define PPC_MAX_MOD_DELTAS 1024
+extern "C" uint32_t g_ppcModDelta[PPC_MAX_MOD_DELTAS];
 
 struct PPCGamePreset
 {

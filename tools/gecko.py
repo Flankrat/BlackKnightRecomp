@@ -163,6 +163,100 @@ def parse_gct(data, source=''):
     return [Code(os.path.basename(source) or 'gct', lines, source)]
 
 
+def find_embedded(dol_bytes):
+    """A code list built into a modded disc's main.dol (Project M and other Gecko-patched
+    ISOs): the mod puts a Gecko code handler at 80001800 and a .gct in a data section, and
+    hooks the handler into the game by overwriting one of its blr with a branch there.
+    Returns None or {'codes': [Code], 'gct_addr': where the .gct is loaded, 'hooks':
+    [(address, word there, word to put back)]}. The hooks are undone (blr put back) so the
+    handler never runs: the codes are baked, compiled in or run by the program's own code
+    engine instead (a handler patching code in memory would go unseen by recompiled code)."""
+    dol = Dol(dol_bytes)
+    gct_addr = None
+    for s in dol.sections:
+        if s.kind == 'data' and bytes(s.data[:8]) == GCT_MAGIC:
+            gct_addr, data = s.addr, bytes(s.data)
+            break
+    if gct_addr is None:
+        return None
+    handler = [s for s in dol.text if CAVE_BASE <= s.addr < CAVE_END]
+    hooks = []
+    for s in dol.text:
+        if s in handler:
+            continue
+        for o in range(0, s.size, 4):
+            w = struct.unpack_from('>I', s.data, o)[0]
+            if (w >> 26) != 18 or (w & 3):
+                continue   # not a plain "b"
+            li = w & 0x03FFFFFC
+            li -= 0x04000000 if li & 0x02000000 else 0
+            t = (s.addr + o + li) & 0xFFFFFFFF
+            if any(h.addr <= t < h.addr + h.size for h in handler):
+                hooks.append((s.addr + o, w, 0x4E800020))   # the handler returns with blr
+    codes = parse_gct(data, 'code list built into main.dol')
+    for c in codes:
+        c.gct_addr = gct_addr
+    return {'codes': codes, 'gct_addr': gct_addr, 'hooks': hooks}
+
+
+def unhook(dol_bytes, hooks):
+    """main.dol bytes with the code handler hooks (find_embedded) undone."""
+    out = bytearray(dol_bytes)
+    for s in Dol(dol_bytes).text:
+        for a, _, back in hooks:
+            if s.addr <= a < s.end:
+                struct.pack_into('>I', out, s.offset + a - s.addr, back)
+    return bytes(out)
+
+
+class ModulePlace:
+    """A code module where a code list expects it (recipe "module_addresses": the addresses
+    the game's own memory layout gives it, which code lists written for the game assume):
+    its code at [lo, hi) there, at canon_lo in the recompiled module (tools/rel_modules.py),
+    and its linked code (img, at canon_lo) for the original instructions."""
+
+    def __init__(self, name, lo, canon_lo, img):
+        self.name, self.lo, self.hi, self.canon_lo, self.img = name, lo, lo + len(img), canon_lo, img
+
+    def word(self, a):
+        o = a - self.lo
+        return struct.unpack_from('>I', self.img, o)[0]
+
+    def canon(self, a):
+        return a - self.lo + self.canon_lo
+
+
+def _module_at(modules, addr, size):
+    for m in modules or ():
+        if m.lo <= addr and addr + size <= m.hi:
+            return m
+    return None
+
+
+def _module_branch(m, addr, word):
+    """A branch instruction written at addr (where the code list expects the module) as it
+    must read at the stand-in address: a target outside the module keeps its address."""
+    if (word >> 26) != 18 or (word & 2):
+        return word
+    li = word & 0x03FFFFFC
+    li -= 0x04000000 if li & 0x02000000 else 0
+    t = (addr + li) & 0xFFFFFFFF
+    if m.lo <= t < m.hi:
+        return word                      # inside the module: the same distance
+    return (word & ~0x03FFFFFC) | ((t - m.canon(addr)) & 0x03FFFFFC)
+
+
+def _module_words(m, addr, data):
+    """Bytes written at addr into module m, with each whole instruction that is a branch out of
+    the module made to keep its target at the stand-in address (_module_branch); a 32-bit
+    write or a string write (06) of several instructions alike."""
+    out = bytearray(data)
+    for o in range((-addr) & 3, len(out) - 3, 4):
+        w = struct.unpack_from('>I', out, o)[0]
+        struct.pack_into('>I', out, o, _module_branch(m, addr + o, w))
+    return bytes(out)
+
+
 def load(path):
     """Enabled codes of a .gct, .ini or .txt code file."""
     data = open(path, 'rb').read()
@@ -188,17 +282,28 @@ class Result:
         self.restores = []     # (option index, address, bytes): main.dol's data an option writes
         self.runtime = []      # (code name, [(hi, lo), ...] of the entry, reason)
         self.unsupported = []  # (code name, reason)
+        # writes and inserted assembly into a code module where the code list expects it
+        # (ModulePlace): (code name, module, stand-in address, bytes) baked into the module's
+        # recompiled code; (code name, module, stand-in address, words, guard, cave or None)
+        self.module_baked = []
+        self.module_inserted = []
+        # inserted codes' own place in memory (a code list loaded with main.dol, find_embedded):
+        # {(code name, address): cave address}
+        self.cave_at = {}
 
     def caves(self):
         """(code name, address, cave address, words, guard) of each inserted code. The cave
         address is where the inserted PowerPC "is" for the recompiler: its own branch targets
-        and return addresses. Nothing is written there; the addresses are the Gecko code
-        handler's area (from 80001800), which no game's code uses, so they never meet a real
-        function. guard: see inserted."""
+        and return addresses. A code from a list built into main.dol is where that list puts
+        it (its lines are in memory there, as the real handler branches to them); the others
+        are given addresses in the Gecko code handler's area (from 80001800), which no game's
+        code uses, and the program writes their words there. guard: see inserted."""
         out, cave = [], CAVE_BASE
         for n, a, words, guard in self.inserted:
-            out.append((n, a, cave, words, guard))
-            cave += 4 * len(words)
+            own = self.cave_at.get((n, a))
+            out.append((n, a, own if own else cave, words, guard))
+            if not own:
+                cave += 4 * len(words)
         return out
 
     def to_json(self):
@@ -214,6 +319,12 @@ class Result:
             'runtime': [{'code': n, 'lines': [f'{h:08X} {l:08X}' for h, l in ls], 'reason': r}
                         for n, ls, r in self.runtime],
             'unsupported': [{'code': n, 'reason': r} for n, r in self.unsupported],
+            'module_baked': [{'code': n, 'module': m, 'addr': f'{a:08X}', 'bytes': b.hex().upper()}
+                             for n, m, a, b in self.module_baked],
+            'module_inserted': [{'code': n, 'module': m, 'addr': f'{a:08X}', 'cave': f'{c:08X}',
+                                 'words': [f'{w:08X}' for w in ws],
+                                 'guard': f'{hook_key(orig, ws):08X}' if g == 'hook' else None}
+                                for n, m, a, ws, g, c, orig in self.module_inserted],
         }
 
 
@@ -294,11 +405,14 @@ def _dol_bytes(dol, addr, size):
     return bytes(s.data[addr - s.addr:addr - s.addr + size])
 
 
-def classify(codes, dol):
+def classify(codes, dol, modules=None):
     """Sort the codes (in order, as one list like the code handler runs them) into a Result.
 
     State that carries from code to code like in the real handler: the base address (changed
     by 4x codes, reset by E0) and if-block nesting.
+
+    modules: [ModulePlace] code modules where the code list expects them; static writes and
+    inserted assembly into their code go into the modules' recompiled code like main.dol's.
     """
     res = Result()
     ba_static = True           # base address is still DEFAULT_BA (no 4x code changed it)
@@ -339,7 +453,12 @@ def classify(codes, dol):
                     res.runtime.append((code.name, entry, 'base address changed by an earlier code'))
                 else:
                     data = _write_bytes(hi, lo, entry[1:])
-                    if _text_target(dol, addr, len(data)):
+                    m = None if _text_target(dol, addr, len(data)) else _module_at(modules, addr, len(data))
+                    if m and code.option is None:
+                        # a module's code: baked into its recompiled code (a branch keeps
+                        # its target when the module is recompiled at its stand-in address)
+                        res.module_baked.append((code.name, m.name, m.canon(addr), _module_words(m, addr, data)))
+                    elif _text_target(dol, addr, len(data)):
                         if code.option is None:
                             res.baked.append((code.name, addr, data))
                         else:      # compiled both ways
@@ -373,8 +492,11 @@ def classify(codes, dol):
                 addr = DEFAULT_BA + (hi & 0x01FFFFFF)
                 insn = 0x48000000 | ((lo - addr) & 0x03FFFFFC)
                 target_ok = dol.section_at(lo) is not None and dol.section_at(lo).kind == 'text'
+                m = _module_at(modules, addr, 4)
                 if depth or not ba_static:
                     res.runtime.append((code.name, [lines[i]], 'branch write depends on game state'))
+                elif m and code.option is None:
+                    res.module_baked.append((code.name, m.name, m.canon(addr), struct.pack('>I', _module_branch(m, addr, insn))))
                 elif _text_target(dol, addr, 4) and target_ok and code.option is not None:
                     res.switched.append((code.name, addr, insn, code.option))
                 elif _text_target(dol, addr, 4) and target_ok:
@@ -400,6 +522,18 @@ def classify(codes, dol):
                 elif not ba_static:
                     res.unsupported.append((code.name, f'{kind:02X} at {addr:08X} after a base address change '
                                                        '(address only known at run time)'))
+                elif not _text_target(dol, addr, 4) and _module_at(modules, addr, 4) and code.option is None:
+                    # a code module's: compiled into its recompiled code; its PowerPC runs
+                    # from where the code list puts it in memory (a list built into main.dol)
+                    m = _module_at(modules, addr, 4)
+                    cave = getattr(code, 'gct_addr', None)
+                    if cave is None:
+                        res.unsupported.append((code.name, f'{kind:02X} at {addr:08X} in module {m.name}: only codes '
+                                                           'of a list built into main.dol are compiled into modules'))
+                    else:
+                        cave += 8 + 8 * (i + 1)   # the code's first assembly line, after the header
+                        res.module_inserted.append((code.name, m.name, m.canon(addr), words,
+                                                    'hook' if depth else None, cave, addr))
                 elif not _text_target(dol, addr, 4):
                     res.unsupported.append((code.name, f'{kind:02X} at {addr:08X}: not in main.dol\'s code '
                                                        '(a module, or data)'))
@@ -417,6 +551,9 @@ def classify(codes, dol):
                         res.unsupported.append((old[0], f'insert assembly at {addr:08X} replaced by {code.name!r} '
                                                         '(same address)'))
                     res.inserted.append((code.name, addr, words, guard))
+                    if getattr(code, 'gct_addr', None) is not None:
+                        # a list built into main.dol: its PowerPC is in memory already
+                        res.cave_at[(code.name, addr)] = code.gct_addr + 8 + 8 * (i + 1)
                 i += 1 + n
             elif kind == 0xCC:
                 res.runtime.append((code.name, [lines[i]], 'on/off switch'))

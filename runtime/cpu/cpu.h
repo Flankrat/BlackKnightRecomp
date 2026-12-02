@@ -6,6 +6,8 @@ constexpr uint64_t TB_FREQ = 243000000ull / 4;   // 60.75 MHz
 
 void Cpu_Init();
 void Cpu_SetFunction(uint32_t guest, PPCFunc f);
+// addr is in the code of a module that is linked now and runs recompiled (tools/rel_modules.py)
+bool Cpu_IsRecompiledModuleCode(uint32_t addr);
 
 void Timebase_Init();
 uint64_t Timebase_Now();

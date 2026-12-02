@@ -97,6 +97,143 @@ static PPCFunc SwapModuleLookup(uint32_t addr)
     return nullptr;
 }
 
+// Modules recompiled for any load address (PPCRegionCode::relModules, tools/rel_modules.py).
+// The game links each wherever its memory allows; the OS's module list says where. A call
+// into module memory looks up which linked module covers the address; the first time a
+// module is seen at a place its code is checked against the recompiled one (the hash leaves
+// out the words the game's linker fills in, so it holds at any address) and its
+// g_ppcModDelta entry is set to where it is. A module that doesn't match is interpreted.
+extern "C" uint32_t g_ppcModDelta[PPC_MAX_MOD_DELTAS] = {};
+struct RelModule
+{
+    const PPCRelModule* code;
+    std::vector<PPCFunc> table;   // by (stand-in address - textBegin) / 4
+};
+struct RelActive
+{
+    uint32_t header, id, secInfo;   // the module's header in memory (checked on each use)
+    uint32_t lo, hi;                // its code there
+    RelModule* mod;                 // nullptr: not recompiled (or different code)
+};
+static std::vector<RelModule> s_rel;
+static std::unordered_multimap<uint32_t, RelModule*> s_relById;
+static std::vector<RelActive> s_relActive;
+static uint64_t s_relListSig = 1;   // the module list when s_relActive was made
+static std::unordered_map<uint64_t, bool> s_relChecked;   // (id, code address) -> code matched
+
+static bool RelModuleMatches(const RelModule& m, uint32_t lo)
+{
+    const PPCRelModule& c = *m.code;
+    // inside MEM1 or MEM2
+    uint64_t end = (uint64_t)lo + (c.textEnd - c.textBegin);
+    if (!((lo >= 0x80000000 && end <= 0x80000000ull + MEM1_SIZE) || (lo >= 0x90000000 && end <= 0x90000000ull + MEM2_SIZE)))
+        return false;
+    uint64_t h = 0xCBF29CE484222325ull;
+    const uint8_t* p = g_base + lo;
+    for (uint32_t i = 0, k = 0, n = (c.textEnd - c.textBegin) / 4; i < n; i++)
+    {
+        bool masked = k < c.maskedCount && c.masked[k] == i;
+        if (masked) k++;
+        for (int b = 0; b < 4; b++) h = (h ^ (masked ? 0 : p[4 * i + b])) * 0x100000001B3ull;
+    }
+    return h == c.hash;
+}
+
+// BKR_INTERPRET_MODULES=name,name (or *): run those modules in the interpreter even though
+// they are recompiled. For finding which module's recompiled code misbehaves.
+static bool RelInterpretAnyway(const char* name)
+{
+    static const std::string list = [] { const char* e = getenv("BKR_INTERPRET_MODULES"); return e ? "," + std::string(e) + "," : std::string(); }();
+    return !list.empty() && (list == ",*," || list.find("," + std::string(name) + ",") != std::string::npos);
+}
+
+// Rebuilds the list of linked modules and which recompiled module each one is.
+static void RelRefresh()
+{
+    s_relActive.clear();
+    int guard = 0;
+    for (uint32_t m = Read32(0x800030C8); m >= 0x80000000 && m < 0x80000000 + MEM1_SIZE && guard < 256; m = Read32(m + 4), guard++)
+    {
+        uint32_t id = Read32(m), n = Read32(m + 0x0C), info = Read32(m + 0x10);
+        // its code: the executable sections (contiguous)
+        uint32_t lo = 0xFFFFFFFF, hi = 0;
+        for (uint32_t i = 0; i < n && i < 64 && info >= 0x80000000; i++)
+        {
+            uint32_t off = Read32(info + 8 * i), size = Read32(info + 8 * i + 4);
+            if ((off & 1) && size) { lo = std::min(lo, off & ~1u); hi = std::max(hi, (off & ~1u) + size); }
+        }
+        if (hi <= lo) continue;
+        RelActive a{ m, id, info, lo, hi, nullptr };
+        auto range = s_relById.equal_range(id);
+        for (auto it = range.first; it != range.second && !a.mod; ++it)
+        {
+            RelModule* rm = it->second;
+            if (rm->code->textEnd - rm->code->textBegin != hi - lo || RelInterpretAnyway(rm->code->name)) continue;
+            uint64_t key = ((uint64_t)id << 32) | lo;
+            auto c = s_relChecked.find(key);
+            bool ok = c != s_relChecked.end() ? c->second : (s_relChecked[key] = RelModuleMatches(*rm, lo));
+            if (!ok) continue;
+            a.mod = rm;
+            uint32_t delta = lo - rm->code->textBegin;
+            if (g_ppcModDelta[rm->code->deltaIndex] != delta)
+            {
+                g_ppcModDelta[rm->code->deltaIndex] = delta;
+                LOG_INFO("module {} (id {}) is linked at {:08x}: using its recompiled code", rm->code->name, id, lo);
+            }
+        }
+        if (!a.mod && range.first != range.second && !s_relChecked.count(((uint64_t)id << 32) | 1))
+        {
+            s_relChecked[((uint64_t)id << 32) | 1] = true;
+            LOG_INFO("module id {} at {:08x} differs from the recompiled one: interpreting it", id, lo);
+        }
+        s_relActive.push_back(a);
+    }
+}
+
+bool Cpu_IsRecompiledModuleCode(uint32_t addr)
+{
+    if (s_rel.empty()) return false;
+    // the module list is looked at again at most every millisecond (the code engine asks
+    // this for each of its writes; the list only changes when the game links a module)
+    static uint64_t lastCheck = 0;
+    uint64_t now = Timebase_Now();
+    if (now - lastCheck > TB_FREQ / 1000)
+    {
+        lastCheck = now;
+        uint64_t sig = LinkedModulesSignature();
+        if (sig != s_relListSig)
+        {
+            s_relListSig = sig;
+            RelRefresh();
+        }
+    }
+    for (const RelActive& a : s_relActive)
+        if (a.mod && addr >= a.lo && addr < a.hi) return true;
+    return false;
+}
+
+static PPCFunc RelLookup(uint32_t addr)
+{
+    for (int pass = 0; pass < 2; pass++)
+    {
+        for (const RelActive& a : s_relActive)
+        {
+            if (addr < a.lo || addr >= a.hi) continue;
+            // still that module (its header unchanged): use it
+            if (Read32(a.header) == a.id && Read32(a.header + 0x10) == a.secInfo)
+                return a.mod ? a.mod->table[(addr - a.lo) / 4] : nullptr;
+            break;
+        }
+        // not found, or the module there changed: look at the module list again (only when
+        // it changed, so code no module covers doesn't walk it every time)
+        uint64_t sig = LinkedModulesSignature();
+        if (pass || sig == s_relListSig) return nullptr;
+        s_relListSig = sig;
+        RelRefresh();
+    }
+    return nullptr;
+}
+
 extern "C" volatile uint32_t g_ppcIrqPending = 0;
 extern "C" uint32_t g_cfgFrameRate = 30;
 // the release being played and its address offsets in the shared code (Region_Select)
@@ -119,6 +256,9 @@ void Cpu_Init()
             s_rsoTable[(m->guest - s_rsoBegin) / 4] = m->host;
             continue;
         }
+        // (a modded disc's Gecko code handler at 80001800 is recompiled too, but never runs:
+        // tools/stage.py unhooks it)
+        if (m->guest < CODE_BEGIN || m->guest >= CODE_END) continue;
         s_table[(m->guest - CODE_BEGIN) / 4] = m->host;
     }
     LOG_INFO("registered {} recompiled functions", n);
@@ -136,6 +276,21 @@ void Cpu_Init()
     }
     if (!s_mods.empty())
         LOG_INFO("{} recompiled modules the game links at run time ({:08x}-{:08x})", s_mods.size(), s_modsLo, s_modsHi);
+    // modules recompiled for any load address: function tables by stand-in address
+    s_rel.clear();
+    s_relById.clear();
+    s_rel.reserve(code.relModuleCount);
+    for (uint32_t i = 0; code.relModules && i < code.relModuleCount; i++)
+    {
+        RelModule rm;
+        rm.code = &code.relModules[i];
+        rm.table.assign((rm.code->textEnd - rm.code->textBegin) / 4, nullptr);
+        for (const PPCFuncMapping* m = rm.code->funcs; m->host; m++)
+            rm.table[(m->guest - rm.code->textBegin) / 4] = m->host;
+        s_rel.push_back(std::move(rm));
+    }
+    for (RelModule& rm : s_rel) s_relById.emplace(rm.code->moduleId, &rm);
+    if (!s_rel.empty()) LOG_INFO("{} modules recompiled for any load address", s_rel.size());
     Timebase_Init();
 }
 
@@ -152,9 +307,13 @@ extern "C" PPCFunc ppc_lookup(uint32_t addr)
         return s_rsoTable[(addr - s_rsoBegin) / 4];
     if (addr >= s_modsLo && addr < s_modsHi && !(addr & 3))
         return SwapModuleLookup(addr);
-    if (addr < CODE_BEGIN || addr >= CODE_END || (addr & 3))
-        return nullptr;
-    return s_table[(addr - CODE_BEGIN) / 4];
+    if (addr & 3) return nullptr;
+    if (addr >= CODE_BEGIN && addr < CODE_END)
+        if (PPCFunc f = s_table[(addr - CODE_BEGIN) / 4]) return f;
+    // module code (wherever the game linked it)
+    if (!s_rel.empty() && addr >= 0x80000000)
+        return RelLookup(addr);
+    return nullptr;
 }
 
 // Logs every .rel module the game has linked (the OS's module list, head at 0x800030C8)
@@ -264,7 +423,7 @@ extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
         }
         // linked module code (above main.dol in MEM1, or in MEM2) and no module recompiled
         // for this release: keep what the next build needs
-        if (s_rsoBegin == 0 && s_mods.empty() && (addr >= 0x90000000 || (addr >= CODE_END && addr < 0x80000000 + MEM1_SIZE)))
+        if (s_rsoBegin == 0 && s_mods.empty() && s_rel.empty() && (addr >= 0x90000000 || (addr >= CODE_END && addr < 0x80000000 + MEM1_SIZE)))
             SaveModuleDump(base, addr);
         static std::unordered_map<uint32_t, int> seen;
         if (seen[addr]++ == 0)

@@ -111,6 +111,25 @@ instructions from memory: bake those in at build time); an unknown code type tur
 only that code. Everything skipped is logged once in the program's log. Tests:
 `recomparch_gecko_test`.
 
+### A code list built into the disc (Project M and other Gecko-patched discs)
+
+Some mods are shipped as a whole disc image whose `main.dol` carries its own Gecko code
+handler (at 80001800) and code list (a `.gct` in a data section), hooked into the game by
+replacing one of its `blr` with a branch to the handler. `tools/stage.py` finds that
+(`gecko.find_embedded`), puts the `blr` back so the handler never runs (it would patch code
+in memory, which recompiled code doesn't read), and treats the list as the release's first
+code file: writes into `main.dol`'s code are baked, inserted assembly is compiled in (its
+PowerPC runs from where the list is in memory, as on a console), and the list is built into
+the program (`PPCRegionCode::builtinGct`), whose code engine runs the rest every frame.
+Nothing to set up: such a disc only needs its release in the recipe (Brawl's `RSBEPM`).
+
+Codes that write into or insert assembly into a **code module** (Project M changes
+`sora_melee`, the battle code, in a few hundred places) are compiled into the recompiled
+module when the recipe says where the game's memory layout puts that module:
+`"module_addresses": { "sora_melee": "8070AA14", ... }` (the address of its code, from the
+program's log line "module sora_melee (id 27) is linked at 8070aa14"). The code engine skips
+writes into a module that runs recompiled, like writes into `main.dol`'s code.
+
 ### Game options (Gecko codes switched while playing)
 
 A recipe can make Gecko codes into options the player switches on and off while the game
@@ -374,9 +393,24 @@ easier to find: it becomes a reference too.
 
 Some games load part of their code from a module file and link it with the SDK's `OSLink`
 (Zero Gravity: `_MAIN.REL` inside `Image2.cvm`). That code isn't in `main.dol`, so it runs in
-the interpreter (slow) until it is recompiled. Where the game places the module depends on
-its memory use, so it is found once per release, then every build links it from the
-install by itself:
+the interpreter (slow) until it is recompiled.
+
+**`.rel` files in the install: nothing to do.** Every `.rel` file of the install that no
+`"module"`/`"modules"` entry names is recompiled for any load address by
+`tools/rel_modules.py`, which `tools/build_generated.py` runs (Brawl: its 126 fighter, stage
+and menu modules, which the game puts wherever its memory allows). Each is linked at a
+stand-in address; the instructions whose values the game's linker fills in when it loads
+the module (addresses of the module's own data, calls into other modules) read those values
+from memory while they run, and the module's own code addresses add where it really is. The
+program finds each module in the OS's module list, checks its code (the hash leaves out the
+words the linker fills in) and uses the recompiled code, or the interpreter if it differs.
+No memory dump, no addresses to write down. `"relocatable_modules"` in `recipe.json` can
+limit it to some install folders (`["files/module"]`) or turn it off (`false`).
+
+The rest of this section is for modules inside archives (`.cvm`), compressed modules and
+`.rso` modules, which are recompiled at the one place the game puts them. Where the game
+places such a module depends on its memory use, so it is found once per release, then every
+build links it from the install by itself:
 
 1. Run the game once with `BKR_DUMPMEM1=1` (MEM1 is written to `mem1_dump.bin` next to the
    exe on the first call into code that isn't recompiled) and copy that to

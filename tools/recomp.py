@@ -22,7 +22,7 @@ import region_map
 from dol import Dol, Section
 from game_addrs import load_inc
 from regions import REGIONS, ROOT, by_id
-from game_config import GAME, load_hooks
+from game_config import CONFIG, GAME, load_hooks
 from ppc import decode
 
 # C++ namespace of this game's recompiled code: several games are linked into one exe,
@@ -110,7 +110,13 @@ class FuncGen:
             return None
         if lis >> 16 != (0x3C00 | rx << 5) or ori >> 16 != (0x6000 | rx << 5 | rx):
             return None
-        return ((lis & 0xFFFF) << 16) | (ori & 0xFFFF)
+        return self.translate(((lis & 0xFFFF) << 16) | (ori & 0xFFFF))
+
+    def translate(self, t):
+        """A game address used by a Gecko code's PowerPC, as the recompiled code knows it
+        (a module where the code list expects it: its stand-in address)."""
+        tr = getattr(self.rc, 'translate', None)
+        return tr(t) if tr else t
 
     def emit(self, s):
         self.out.append('\t' + s)
@@ -154,13 +160,85 @@ class FuncGen:
 
     def call(self, target, ret_addr):
         self.calls.add(target)
-        self.emit(f'ctx.lr = {h(ret_addr)}; {self.rc.fname(target)}(ctx, base);')
+        self.emit(f'ctx.lr = {self.pc(ret_addr)}; {self.rc.fname(target)}(ctx, base);')
 
     def tailcall(self, target):
         if self.rc.is_func(target):
             self.calls.add(target)
             return f'{{ {self.rc.fname(target)}(ctx, base); return; }}'
-        return f'{{ PPC_CALL_INDIRECT({h(target)}); return; }}'
+        return f'{{ PPC_CALL_INDIRECT({self.pc(target)}); return; }}'
+
+    def pc(self, x):
+        """Address x as the game sees it. In a module recompiled for any load address
+        (tools/rel_modules.py) code addresses are stand-ins: the real one adds where the
+        module is (g_ppcModDelta, set by the runtime when it finds the module in memory)."""
+        k = getattr(self.rc, 'reloc_k', None)
+        if k is not None and self.rc.canon_lo <= x < self.rc.canon_hi:
+            return f'({h(x)}u + g_ppcModDelta[{k}])'
+        return h(x)
+
+    def dyn_insn(self, a, i, kind):
+        """An instruction of a relocatable module whose value the game's linker fills in when
+        it loads the module (tools/rel_modules.py "dyn"): the value is read from the
+        instruction in memory, so it is right wherever the modules are. Returns like insn()."""
+        e, R = self.emit, self.r
+        where = self.pc(a)
+        if kind == 'rel24':
+            # a branch into another module: its target from the linked branch in memory
+            t = (f'{{ uint32_t pc_ = {where}; uint32_t t_ = pc_ + (uint32_t)((int32_t)((ld32(base, pc_) & 0x03FFFFFC) << 6) >> 6); ')
+            if i.op != 'b' or i.aa:
+                raise ValueError(f'{a:08x}: linker-filled branch is {i.op}')
+            if i.lk:
+                e(t + f'ctx.lr = {self.pc(a + 4)}; PPC_CALL_INDIRECT(t_); }}')
+                return False
+            e(t + 'PPC_CALL_INDIRECT(t_); return; }')
+            return True
+        # the low halfword of the instruction: an address half or an offset
+        m = f'ld16(base, {where} + 2)'
+        s16 = f'(uint32_t)(int32_t)(int16_t){m}'
+        op, d, A, S = i.op, i.rd, i.ra, i.rs
+        if op == 'addi':
+            e(f'{R(d)} = {self.ra0(A)} + {s16};')
+            return False
+        if op == 'addis':
+            e(f'{R(d)} = {self.ra0(A)} + ((uint32_t){m} << 16);')
+            return False
+        if op in ('ori', 'oris', 'xori', 'xoris', 'andi.', 'andis.'):
+            v = f'((uint32_t){m} << 16)' if op in ('oris', 'xoris', 'andis.') else f'(uint32_t){m}'
+            o = {'o': '|', 'x': '^', 'a': '&'}[op[0]]
+            e(f'{R(A)} = {R(S)} {o} {v};')
+            if op.startswith('and'):
+                self.cr_record(R(A))
+            return False
+        if op in ('addic', 'addic.'):
+            e(f'{{ uint64_t t_ = (uint64_t){R(A)} + {s16}; {R(d)} = (uint32_t)t_; ctx.xer_ca = (uint8_t)(t_ >> 32); }}')
+            if op == 'addic.':
+                self.cr_record(R(d))
+            return False
+        if op == 'subfic':
+            e(f'{{ uint64_t t_ = (uint64_t)(uint32_t)~{R(A)} + {s16} + 1; {R(d)} = (uint32_t)t_; ctx.xer_ca = (uint8_t)(t_ >> 32); }}')
+            return False
+        if op == 'mulli':
+            e(f'{R(d)} = (uint32_t)((int32_t){R(A)} * (int32_t){s16});')
+            return False
+        if op == 'cmpi':
+            e(f'PPC_CMPS({i.crfd}, (int32_t){R(A)}, (int32_t){s16});')
+            return False
+        if op == 'cmpli':
+            e(f'PPC_CMPU({i.crfd}, {R(A)}, (uint32_t){m});')
+            return False
+        if op in ('lmw', 'stmw'):
+            e(f'ea = {self.ra0(A)} + {s16};')
+            for k, reg in enumerate(range(d, 32)):
+                e(f'{R(reg)} = {self.ld(4, f"ea + {4 * k}", A)};' if op == 'lmw'
+                  else self.st(4, f'ea + {4 * k}', R(reg), A))
+            return False
+        p = i.w >> 26
+        if 32 <= p <= 45 or 48 <= p <= 55:
+            upd = op.endswith('u')
+            ea = f'{R(A)} + {s16}' if A else s16
+            return self.ldst(op[:-1] if upd else op, upd, d, A, ea)
+        raise ValueError(f'{a:08x}: linker-filled value in {op}, which the recompiler does not handle')
 
     def cond(self, bo, bi):
         pre = ''
@@ -219,6 +297,8 @@ class FuncGen:
                     t = branch_target(c, w)
                     if t is None:
                         continue
+                    if not self.in_cave(t):
+                        t = self.translate(t)   # into a module where the code list expects it
                     if self.in_cave(t):
                         self.cave_labels.add(t)
                     elif self.inside(t):
@@ -308,6 +388,9 @@ class FuncGen:
         if a in self.rc.patches:
             self.emit(self.rc.patches[a])
             return False
+        kind = getattr(self.rc, 'dyn', {}).get(a)
+        if kind:
+            return self.dyn_insn(a, i, kind)
         op = i.op
         e = self.emit
         R = self.r
@@ -316,9 +399,11 @@ class FuncGen:
         # ------------------------------------------------------ branches
         if op == 'b':
             t = ((i.li if i.aa else a + i.li) & 0xFFFFFFFF)
+            if self.in_cave(a) and not self.in_cave(t):
+                t = self.translate(t)   # a Gecko code branching into the game's code
             if i.lk:
                 if t == nxt:
-                    e(f'ctx.lr = {h(nxt)};')
+                    e(f'ctx.lr = {self.pc(nxt)};')
                     return False
                 if self.in_cave(t) and self.cave_words.get(t) == 0x4E800021:
                     # a Gecko code finding its own data: "bl X" to a "blrl" at X comes straight
@@ -328,24 +413,26 @@ class FuncGen:
                     return False
                 if self.in_cave(t):
                     # a routine of the code itself: its blr comes back here (bclr below)
-                    e(f'ctx.lr = {h(nxt)}; goto gk_{t:X};')
+                    e(f'ctx.lr = {self.pc(nxt)}; goto gk_{t:X};')
                     return True
                 if self.rc.is_func(t):
                     self.call(t, nxt)
                 else:
-                    e(f'ctx.lr = {h(nxt)}; PPC_CALL_INDIRECT({h(t)});')
+                    e(f'ctx.lr = {self.pc(nxt)}; PPC_CALL_INDIRECT({self.pc(t)});')
                 return False
             e(self.goto(a, t))
             return True
         if op == 'bc':
             t = ((i.bd if i.aa else a + i.bd) & 0xFFFFFFFF)
+            if self.in_cave(a) and not self.in_cave(t):
+                t = self.translate(t)
             pre, c = self.cond(i.bo, i.bi)
             if i.lk:
                 if self.rc.is_func(t):
                     self.calls.add(t)
-                    e(f'{pre}if ({c}) {{ ctx.lr = {h(nxt)}; {self.rc.fname(t)}(ctx, base); }}')
+                    e(f'{pre}if ({c}) {{ ctx.lr = {self.pc(nxt)}; {self.rc.fname(t)}(ctx, base); }}')
                 else:
-                    e(f'{pre}if ({c}) {{ ctx.lr = {h(nxt)}; PPC_CALL_INDIRECT({h(t)}); }}')
+                    e(f'{pre}if ({c}) {{ ctx.lr = {self.pc(nxt)}; PPC_CALL_INDIRECT({self.pc(t)}); }}')
                 return False
             if c == 'true':
                 e(pre + self.goto(a, t))
@@ -355,7 +442,7 @@ class FuncGen:
         if op == 'bclr':
             pre, c = self.cond(i.bo, i.bi)
             if i.lk:
-                e(f'{pre}if ({c}) {{ uint32_t t_ = ctx.lr; ctx.lr = {h(nxt)}; PPC_CALL_INDIRECT(t_); }}')
+                e(f'{pre}if ({c}) {{ uint32_t t_ = ctx.lr; ctx.lr = {self.pc(nxt)}; PPC_CALL_INDIRECT(t_); }}')
                 return False
             # inside a Gecko code with routines of its own: a return to one of its calls goes
             # back there (the calls set lr to their next instruction), anything else returns
@@ -369,18 +456,18 @@ class FuncGen:
         if op == 'bcctr':
             pre, c = self.cond(i.bo, i.bi)
             if i.lk:
-                e(f'{pre}if ({c}) {{ ctx.lr = {h(nxt)}; PPC_CALL_INDIRECT(ctx.ctr); }}')
+                e(f'{pre}if ({c}) {{ ctx.lr = {self.pc(nxt)}; PPC_CALL_INDIRECT(ctx.ctr); }}')
                 return False
             t = self.cave_ctr_target(a)
             if t is not None and c == 'true' and (self.inside(t) or self.rc.is_func(t)):
                 # a Gecko code jumping back into the game's code by address (lis/ori/mtctr/
                 # bctr): often into the middle of the function it hooks, which only a label
                 # reaches (an indirect jump there would run the interpreter)
-                e(f'ctx.ctr = {h(t)}; ' + self.goto(a, t))
+                e(f'ctx.ctr = {self.pc(t)}; ' + self.goto(a, t))
                 return True
             if a in self.jt:
                 # cases by offset from the function start: the same in every release
-                lines = [f'switch (ctx.ctr - {h(self.start)}) {{']
+                lines = [f'switch (ctx.ctr - {self.pc(self.start)}) {{']
                 for t in sorted(set(self.jt[a])):
                     lines.append(f'\tcase {h(t - self.start)}: {self.goto(a, t)}')
                 lines.append(f'\tdefault: {{ PPC_CALL_INDIRECT(ctx.ctr); return; }}')
@@ -996,6 +1083,12 @@ class Release:
         # Optional: modules that take turns at one place (recipe "modules", tools/modules.py),
         # each recompiled on its own; their functions are keyed (module index, start)
         self.mods = [ModuleUnit(self, i, m['name']) for i, m in enumerate(region.modules())]
+        # Optional: modules recompiled for any load address (tools/rel_modules.py), after them
+        # (same function keys); k: each one's g_ppcModDelta entry
+        idx = region.out('relmods', 'index.json')
+        names = json.load(open(idx)) if os.path.exists(idx) else []
+        self.relmods = [RelModuleUnit(self, len(self.mods) + k, n, k) for k, n in enumerate(names)]
+        self.mods += self.relmods
         for a, n in self.overrides.items():
             if a not in self.starts:
                 sys.exit(f'{region.game_id}: override {n} ({a:08X}) is not a function start')
@@ -1180,6 +1273,50 @@ class ModuleUnit:
 
     def fname(self, a):
         return self.rel.names[(self.idx, a)] if a in self.starts else self.rel.names[a]
+
+
+class RelModuleUnit(ModuleUnit):
+    """A module recompiled for any load address (tools/rel_modules.py, out/<id>/relmods/
+    <name>/): linked at a stand-in address; the values the game's linker fills in are read
+    from memory (dyn), and its own code addresses add g_ppcModDelta[reloc_k] (FuncGen.pc)."""
+
+    def __init__(self, rel, idx, name, k):
+        self.rel, self.idx, self.name, self.reloc_k = rel, idx, name, k
+        d = rel.region.out('relmods', name)
+        self.info = json.load(open(os.path.join(d, 'info.json')))
+        img = open(os.path.join(d, 'image.bin'), 'rb').read()
+        self.dol = copy.copy(rel.dol)
+        self.dol.sections = rel.dol.sections + [Section('text', 7, 0, self.info['text'], img)]
+        self.dol.text = [x for x in self.dol.sections if x.kind == 'text']
+        self.funcs = json.load(open(os.path.join(d, 'functions.json')))
+        self.starts = {f['start'] for f in self.funcs}
+        self.probes, self.patches = {}, {}
+        self.canon_lo, self.canon_hi = self.info['text'], self.info['text'] + self.info['size']
+        self.dyn = {int(a, 16): v for a, v in self.info['dyn'].items()}
+        self.cname = 'rm_' + ''.join(c if c.isalnum() else '_' for c in name)
+        # where Gecko code lists expect it (recipe "module_addresses"): their inserted
+        # assembly (staged.json "module_inserted") is compiled in, and addresses in it that
+        # point into the module are taken as the same place in the recompiled one (translate)
+        exp = (CONFIG.get('module_addresses') or {}).get(name)
+        self.expected = int(exp, 16) if exp else None
+        self.inserts = {}
+        for e in rel.staged_info().get('module_inserted', []):
+            if e['module'] != name:
+                continue
+            a = int(e['addr'], 16)
+            if not any(f['start'] <= a < f['end'] for f in self.funcs):
+                print(f'{rel.region.game_id}: warning: Gecko code at {a:08X} in module {name} is not inside a '
+                      'function; not applied', file=sys.stderr)
+                continue
+            guard = ('hook', int(e['guard'], 16)) if e.get('guard') else None
+            self.inserts.setdefault(a, []).append((int(e['cave'], 16), [int(w, 16) for w in e['words']], e['code'], guard))
+
+    def translate(self, t):
+        """An address a Gecko code uses for this module (where the code list expects it) as
+        the stand-in address of the recompiled module; others unchanged."""
+        if self.expected is not None and self.expected <= t < self.expected + (self.canon_hi - self.canon_lo):
+            return t - self.expected + self.canon_lo
+        return t
 
 
 def release_bodies(args):
@@ -1509,21 +1646,40 @@ class Generator:
         rso = rel.rso
         rso_init = (f'0x{rso["text"]:08X}u, 0x{rso["text"] + rso["size"]:08X}u, 0x{rso["hash"]:016X}ull'
                     if rso else '0, 0, 0')
-        # modules that take turns at one place: each one's functions, then the list
+        # modules: each one's functions (by their stand-in address for those recompiled for
+        # any load address), then the lists
         for mod in rel.mods:
             m.append(f'// module {mod.name}\nstatic const PPCFuncMapping Module_{mod.cname}[] = {{\n')
             for f in mod.funcs:
                 m.append(f'\t{{ 0x{f["start"]:08X}, {hosts[(mod.idx, f["start"])]} }},\n')
             m.append('\t{ 0, nullptr }\n};\n\n')
-        if rel.mods:
-            m.append('// the modules: name, linked code begin, end, FNV-1a hash, functions\n'
+        swap = [mod for mod in rel.mods if not isinstance(mod, RelModuleUnit)]
+        if swap:
+            m.append('// the modules that take turns at one place: name, linked code begin, end, FNV-1a hash, functions\n'
                      'static const PPCModuleCode Modules[] = {\n')
-            for mod in rel.mods:
+            for mod in swap:
                 i = mod.info
                 m.append(f'\t{{ "{mod.name}", 0x{i["text"]:08X}u, 0x{i["text"] + i["size"]:08X}u, '
                          f'0x{i["hash"]:016X}ull, Module_{mod.cname} }},\n')
             m.append('};\n\n')
-        mods_init = f'Modules, {len(rel.mods)}' if rel.mods else 'nullptr, 0'
+        mods_init = f'Modules, {len(swap)}' if swap else 'nullptr, 0'
+        # modules recompiled for any load address: the code words the game's linker fills in
+        # (left out of the hash), then name, module id, g_ppcModDelta entry, stand-in code
+        # begin/end, hash, those words, functions
+        for mod in rel.relmods:
+            words = [(a - mod.canon_lo) // 4 for a in mod.info['masked']]
+            m.append(f'static const uint32_t Masked_{mod.cname}[] = {{\n')
+            for o in range(0, len(words), 16):
+                m.append('\t' + ','.join(str(w) for w in words[o:o + 16]) + ',\n')
+            m.append('\t0\n};\n')
+        if rel.relmods:
+            m.append('static const PPCRelModule RelModules[] = {\n')
+            for mod in rel.relmods:
+                i = mod.info
+                m.append(f'\t{{ "{mod.name}", {i["module"]}u, {mod.reloc_k}u, 0x{mod.canon_lo:08X}u, 0x{mod.canon_hi:08X}u, '
+                         f'0x{i["masked_hash"]:016X}ull, Masked_{mod.cname}, {len(i["masked"])}u, Module_{mod.cname} }},\n')
+            m.append('};\n\n')
+        relmods_init = f'RelModules, {len(rel.relmods)}' if rel.relmods else 'nullptr, 0'
         # how the staged main.dol (code mods, baked Gecko codes) differs from the installed
         # one: the program applies these bytes when it loads main.dol (runtime/kernel/boot.cpp)
         if rel.dol_patch:
@@ -1567,8 +1723,10 @@ class Generator:
         opt_init = f'Options, {len(rel.options)}' if rel.options else 'nullptr, 0'
         # the inserted (C2) codes' words at their cave addresses: some read data from their own
         # PowerPC ("bl" to a "blrl" just before it), so the program puts them in memory there
+        # (only those in the code handler's area: a code list built into main.dol is in
+        # memory already, where its codes run from)
         cave_words = {c + 4 * k: w for codes in rel.inserts.values() for c, ws, *_ in codes
-                      for k, w in enumerate(ws)}
+                      for k, w in enumerate(ws) if c < 0x80003000}
         if cave_words:
             first, last = min(cave_words), max(cave_words)
             m.append('// the inserted Gecko codes\' words, from their first cave address on\n'
@@ -1589,6 +1747,20 @@ class Generator:
                          f'"{",".join(str(i) for i in p["options"])}" }},\n')
             m.append('};\n\n')
             opt_init += f', Presets, {len(rel.presets)}'
+        else:
+            opt_init += ', nullptr, 0'
+        opt_init += ', ' + relmods_init
+        # the disc's own Gecko code list (a modded disc's main.dol, tools/stage.py): the program's
+        # code engine runs its data writes and ifs every frame (its code writes are compiled in)
+        gct = bytes.fromhex(rel.staged_info().get('builtin_gct', ''))
+        if gct:
+            m.append('// the disc\'s own Gecko code list (.gct)\nstatic const uint8_t BuiltinGct[] = {\n')
+            for o in range(0, len(gct), 32):
+                m.append('\t' + ','.join(f'0x{b:02X}' for b in gct[o:o + 32]) + ',\n')
+            m.append('};\n\n')
+            opt_init += f', BuiltinGct, {len(gct)}u'
+        else:
+            opt_init += ', nullptr, 0'
         m.append('// rso: the HOME menu module recompiled at its boot-time link address (tools/rso.py),\n'
                  '// text begin, end and FNV-1a hash; used only once the module in memory matches.\n'
                  '// Then the modules that take turns at one place, the main.dol changes, and the\n'

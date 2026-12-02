@@ -55,7 +55,8 @@ def load_inc():
 
 
 def read_previous():
-    return {name: [cols[r.game_id] for r in REGIONS] for name, _, cols in load_inc()}
+    # a release added to the recipe since the file was written has no column yet: 0
+    return {name: [cols.get(r.game_id, 0) for r in REGIONS] for name, _, cols in load_inc()}
 
 
 def same_insn(m, a, b):

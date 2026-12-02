@@ -11,6 +11,7 @@ Strategy:
 """
 import bisect
 import json
+import os
 import struct
 import sys
 
@@ -285,7 +286,13 @@ if __name__ == '__main__':
     # argv[2]: the disc's symbol table, or '-' for a game without one (names then come
     # only from the signature match in tools/sigdb.py)
     known = load_known(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] != '-' else {}
-    an = Analyzer(dol, known.keys())
+    # argv[4] (optional): a JSON list of more function starts, e.g. the main.dol addresses
+    # the game's .rel modules call (tools/rel_modules.py): some functions (the compiler's
+    # register save/restore entry points) are only ever called from modules
+    seeds = set(known.keys())
+    if len(sys.argv) > 4 and os.path.exists(sys.argv[4]):
+        seeds |= {a for a in json.load(open(sys.argv[4])) if any(s.addr <= a < s.addr + s.size for s in dol.text)}
+    an = Analyzer(dol, seeds)
     funcs = an.run()
     jt_targets = {t for f in funcs for ts in f.jumptables.values() for t in ts}
     dp = data_code_pointers(an, jt_targets) - an.starts

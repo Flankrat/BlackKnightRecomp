@@ -4,7 +4,9 @@
 #include "gecko.h"
 #include "gecko_engine.h"
 #include "../config.h"
+#include "../cpu/cpu.h"
 #include "../kernel/memory.h"
+#include "../kernel/threads.h"
 #include "../log.h"
 #include "../mods/code_mods.h"
 #include "../mods/mods.h"
@@ -14,6 +16,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+
+extern "C" void Interp_Run(PPCContext& ctx, uint8_t* base, uint32_t entry);   // cpu/interpreter.cpp
 
 #include <atomic>
 #include <filesystem>
@@ -48,12 +52,29 @@ void ReadTextSections(const std::filesystem::path& dol)
     }
 }
 
+// Where a code list built into main.dol is loaded (a data section starting with the .gct
+// header 00D0C0DE 00D0C0DE): the address of its first line, or 0
+uint32_t FindListInGuest(const std::string& dataDir)
+{
+    std::vector<uint8_t> d = ReadFile(std::filesystem::path(dataDir) / "sys" / "main.dol");
+    if (d.size() < 0x100) return 0;
+    auto be = [&](size_t o) { return (uint32_t)d[o] << 24 | d[o + 1] << 16 | d[o + 2] << 8 | d[o + 3]; };
+    for (int i = 7; i < 18; i++)
+    {
+        uint32_t off = be(4 * i), addr = be(0x48 + 4 * i), size = be(0x90 + 4 * i);
+        if (size >= 16 && off + 8 <= d.size() && be(off) == 0x00D0C0DE && be(off + 4) == 0x00D0C0DE) return addr + 8;
+    }
+    return 0;
+}
+
 bool IsCode(uint32_t a)
 {
-    a = (a & 0x0FFFFFFF) | 0x80000000;   // the uncached mirror holds the same code
+    uint32_t c = (a & 0x0FFFFFFF) | 0x80000000;   // the uncached mirror holds the same code
     for (auto& [s, e] : s_text)
-        if (a >= s && a < e) return true;
-    return false;
+        if (c >= s && c < e) return true;
+    // the code of a module that runs recompiled (wherever the game linked it): a write there
+    // would go unseen (and make the module's code differ from the recompiled one)
+    return Cpu_IsRecompiledModuleCode(a < 0xC0000000 ? a : a - 0x40000000);
 }
 
 // Insert-assembly codes inside if-blocks that the build compiled in, turned on by the engine
@@ -252,6 +273,20 @@ void Gecko_Init(const std::string& gameId, const std::string& dataDir)
     std::filesystem::path dir = Platform_UserDir() / "gecko";
     std::vector<GeckoCode> codes;
     std::string from;
+    // a modded disc's own code list (Project M and other Gecko-patched discs): built in,
+    // first; its writes into the game's code are compiled into the program
+    bool builtin = false;
+    size_t builtinLines = 0;
+    if (Region_Selected() && Region_Code().builtinGct)
+    {
+        const PPCRegionCode& rc = Region_Code();
+        std::vector<GeckoCode> c = Gecko_ParseGct(std::vector<uint8_t>(rc.builtinGct, rc.builtinGct + rc.builtinGctSize),
+                                                  "the disc's code list");
+        for (auto& x : c) builtinLines += x.lines.size();
+        LOG_INFO("Gecko: the disc's own code list ({} lines) runs every frame", builtinLines);
+        for (auto& x : c) codes.push_back(std::move(x));
+        builtin = true;
+    }
     for (const char* ext : { ".ini", ".txt", ".gct" })
     {
         std::filesystem::path p = dir / (gameId + ext);
@@ -298,6 +333,21 @@ void Gecko_Init(const std::string& gameId, const std::string& dataDir)
     m.write32 = [](uint32_t a, uint32_t v) { Write32(a, v); };
     m.isCode = IsCode;
     m.hookOn = HookActivate;
+    // the disc's list: its code writes are compiled in (no "bake it in" reports for them),
+    // and it is in memory already, loaded with main.dol at the address of the data section
+    // that holds it (00D0C0DE header, then the lines), where codes that use the address of
+    // their own lines (46/4E) expect it
+    m.codeCompiledIn = builtin;
+    if (builtin) m.listInGuest = FindListInGuest(dataDir), m.listLines = builtinLines;
+    // execute assembly (C0): run its PowerPC in the interpreter as a call, on a copy of the
+    // running thread's registers with the stack moved below its frame (as the real handler
+    // runs it from its hook, inside the game's thread)
+    m.execute = [](uint32_t addr) {
+        if (!g_curThread) return;
+        PPCContext c = g_curThread->ctx;
+        c.r[1] = (c.r[1] - 0x400) & ~15u;
+        Interp_Run(c, g_base, addr);
+    };
     s_engine = std::make_unique<GeckoEngine>(std::move(m));
     s_engine->SetCodes(std::move(codes));
 }

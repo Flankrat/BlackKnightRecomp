@@ -55,13 +55,14 @@ import cvm                                                        # noqa: E402
 import lz                                                         # noqa: E402
 
 
-def write_module(region, begin, img, data, extra, outdir=None):
+def write_module(region, begin, img, data, extra, outdir=None, starts=()):
     """Analyses the linked code img at begin (data: [(addr, bytes)]) and writes the module's
     files: out/<id>/rso_image.bin, rso_functions.json, rso_info.json for the release's one
-    module, or image.bin, functions.json, info.json in outdir for one of several."""
+    module, or image.bin, functions.json, info.json in outdir for one of several. starts:
+    more function starts (e.g. what other modules call: tools/rel_modules.py)."""
     text = Section('text', 1, 0, begin, img)
     datas = [Section('data', i, 0, a, d) for i, (a, d) in enumerate(data, start=2)]
-    an = Analyzer(Image(text, datas), [begin])
+    an = Analyzer(Image(text, datas), [begin] + [s for s in starts if begin <= s < begin + len(img)])
     funcs = an.run()
     jt = {t for f in funcs for ts in f.jumptables.values() for t in ts}
     an.starts |= data_code_pointers(an, jt) - an.starts

@@ -16,4 +16,8 @@ constexpr KnownFile kFilesRSBE01[] = {
 const GameRelease Releases[] = {
     { "RSBE01", "USA", TitleId("RSBE"), "USA", "RVL-001(USA)", "LU", "NTSC", "US", 0x31,
       kFilesRSBE01, std::size(kFilesRSBE01), &Info },
+    // Project M: a modded USA disc, so no file list (each Project M build has its own files;
+    // the program is built from the player's own disc)
+    { "RSBEPM", "Project M", TitleId("RSBE"), "USA", "RVL-001(USA)", "LU", "NTSC", "US", 0x31,
+      nullptr, 0, &Info },
 };

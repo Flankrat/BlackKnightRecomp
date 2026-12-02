@@ -64,6 +64,7 @@ struct GeckoCode
     bool enabled = true;           // false once found unsupported
     std::string problem;           // why it was turned off / what was skipped (reported once)
     bool reported = false;         // a problem found while parsing has been reported
+    std::vector<std::string> seen; // problems reported while running (each once)
 };
 
 // Parses Dolphin game INI files ([Gecko]; only the codes in [Gecko_Enabled] count), plain
@@ -83,6 +84,13 @@ struct GeckoMemory
     std::function<void(uint32_t)> hookOn;     // an insert-assembly code was reached (Gecko_HookKey)
     // writes into the code are compiled in already (game options): skip them without a report
     bool codeCompiledIn = false;
+    // the list is in guest memory already, its first line at this address (a code list built
+    // into a modded disc's main.dol, loaded with it): 46/4E codes use it there when the
+    // engine's list is exactly that list (listLines lines); 0 = copy it (kGeckoListBase)
+    uint32_t listInGuest = 0;
+    size_t listLines = 0;
+    // runs guest code at an address as a call (execute assembly, C0); empty = not supported
+    std::function<void(uint32_t)> execute;
 };
 
 // True for addresses the engine may touch: MEM1 and MEM2, cached or uncached.
@@ -128,6 +136,7 @@ private:
     std::vector<size_t> m_owner;
     bool m_flat = false;      // m_lines is up to date with which codes are enabled
     bool m_inGuest = false;   // the list is in guest memory (46/4E used): lines are read there
+    uint32_t m_listBase = kGeckoListBase;   // where its first line is then
     uint32_t m_ba = 0x80000000, m_po = 0x80000000;
     uint32_t m_gr[16] = {};
     Branch m_b[16];

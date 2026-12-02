@@ -32,6 +32,7 @@ against Dolphin's signature database), or, to rematch, from a totaldb.dsy given 
 --dsy, the BKR_TOTALDB environment variable or out/totaldb.dsy (tools/new_game.py downloads it); the other releases get the USA names of
 the matching functions. Dolphin is not needed.
 """
+import hashlib
 import json
 import os
 import re
@@ -140,16 +141,29 @@ def main():
         # itself is never changed (tools/stage.py)
         staged = stage(r, sys.argv[1:])
         stage_report(r, staged)
-        # functions.json is redone when the staged main.dol differs from the one it was made
-        # from (an analysis from before staging existed was made from the install)
+        # every .rel module of the install no "module"/"modules" entry names, recompiled for
+        # any load address (the game puts them wherever its memory allows):
+        # tools/rel_modules.py, which skips the ones already done. With them there is no
+        # memory dump to take. First, because the main.dol addresses they call are function
+        # starts for the analysis below (relmods/dol_calls.json).
+        run(os.path.join(TOOLS, 'rel_modules.py'), r.game_id)
+        relocatable = os.path.exists(r.out('relmods', 'index.json')) and json.load(open(r.out('relmods', 'index.json')))
+        dol_calls = r.out('relmods', 'dol_calls.json')
+        calls_sha = (hashlib.sha1(open(dol_calls, 'rb').read()).hexdigest()
+                     if os.path.exists(dol_calls) and json.load(open(dol_calls)) else '')
+        # functions.json is redone when the staged main.dol (or those addresses) differs from
+        # the one it was made from (an analysis from before staging existed was made from the
+        # install)
+        want = staged['staged_sha1'] + (f' {calls_sha}' if calls_sha else '')
         stamp_path = r.out('functions.dol.sha1')
         stamp = open(stamp_path).read().strip() if os.path.exists(stamp_path) else staged['base_sha1']
-        if reanalyze or not os.path.exists(r.out('functions.json')) or stamp != staged['staged_sha1']:
+        if reanalyze or not os.path.exists(r.out('functions.json')) or stamp != want:
             # the disc's symbol table names functions; '-' when the game has none
             sel = r.sel() if r.sel() and os.path.exists(r.sel()) else '-'
-            run(os.path.join(TOOLS, 'analyze.py'), r.dol(), sel, r.out('functions.json'))
+            run(os.path.join(TOOLS, 'analyze.py'), r.dol(), sel, r.out('functions.json'),
+                *([dol_calls] if calls_sha else []))
             with open(stamp_path, 'w') as fp:
-                fp.write(staged['staged_sha1'] + '\n')
+                fp.write(want + '\n')
             analyzed.append(r)
         # a run-time linked module (one slot). Listed in the recipe: linked from the install
         # every build (tools/modules.py; stops the build if it doesn't match the recipe's
@@ -165,7 +179,7 @@ def main():
             cur = json.load(open(info)) if os.path.exists(info) else {}
             if cur.get('source') != 'recipe' or f'{cur.get("hash", 0):016x}' != spec['code_hash'].lower():
                 run(os.path.join(TOOLS, 'modules.py'), r.game_id)
-        else:
+        elif not relocatable:
             # the dump: taken by hand into out/<id>/, or saved by the program itself into
             # out/module_dump/<id>/ when it ran such code (Region.dump). The tools also save
             # the release's module entry (out/<id>/module.json), so later builds link the

@@ -215,7 +215,14 @@ void GeckoEngine::Flatten()
     for (uint64_t l : m_lines)
         if (((l >> 56) & 0xF6) == 0x46) ownLines = true;   // 46/47/4E/4F
     m_inGuest = false;
-    if (ownLines && kGeckoListBase + 8 * (m_lines.size() + 1) <= kGeckoListEnd)
+    m_listBase = kGeckoListBase;
+    if (m_mem.listInGuest && m_lines.size() == m_mem.listLines)
+    {
+        // the list is in memory already (loaded with main.dol), where its codes expect it
+        m_inGuest = true;
+        m_listBase = m_mem.listInGuest;
+    }
+    else if (ownLines && kGeckoListBase + 8 * (m_lines.size() + 1) <= kGeckoListEnd)
     {
         m_inGuest = true;
         size_t i = 0;
@@ -233,7 +240,7 @@ void GeckoEngine::Flatten()
 uint64_t GeckoEngine::Line(size_t i)
 {
     if (!m_inGuest) return m_lines[i];
-    uint32_t a = kGeckoListBase + 8 * (uint32_t)i;
+    uint32_t a = m_listBase + 8 * (uint32_t)i;
     return (uint64_t)m_mem.read32(a) << 32 | m_mem.read32(a + 4);
 }
 
@@ -241,7 +248,7 @@ void GeckoEngine::SetLine(size_t i, uint64_t v)
 {
     m_lines[i] = v;
     if (!m_inGuest) return;
-    uint32_t a = kGeckoListBase + 8 * (uint32_t)i;
+    uint32_t a = m_listBase + 8 * (uint32_t)i;
     m_mem.write32(a, (uint32_t)(v >> 32));
     m_mem.write32(a + 4, (uint32_t)v);
 }
@@ -260,8 +267,12 @@ void GeckoEngine::PopIfs(int n)
 
 void GeckoEngine::Report(GeckoCode& c, const std::string& what, std::vector<std::string>& out)
 {
-    if (c.problem == what) return;   // each problem once per code
+    // each problem once per code (a big list, like a disc's own, can have several that come
+    // back every frame: all of them are remembered, up to 64, then nothing more is logged)
+    if (c.problem == what || std::find(c.seen.begin(), c.seen.end(), what) != c.seen.end()) return;
     c.problem = what;
+    if (c.seen.size() >= 64) return;
+    c.seen.push_back(what);
     out.push_back(c.name + ": " + what);
 }
 
@@ -451,7 +462,7 @@ std::vector<std::string> GeckoEngine::RunFrame()
                                     "in 80002000-80003000 where they would be copied");
                         continue;
                     }
-                    dst = kGeckoListBase + 8 * (uint32_t)(i + 1) + (uint32_t)(int32_t)(int16_t)(hi & 0xFFFF);
+                    dst = m_listBase + 8 * (uint32_t)(i + 1) + (uint32_t)(int32_t)(int16_t)(hi & 0xFFFF);
                 }
                 else
                 {
@@ -628,7 +639,18 @@ std::vector<std::string> GeckoEngine::RunFrame()
             uint32_t ptr = (ct & 0x10) ? m_po : m_ba;
             if (op == 0xC0)
             {
-                unsupported("execute assembly every frame (C0) is not supported yet");
+                // execute assembly: its PowerPC (the next lo lines, ending in blr) is run where
+                // the list is in guest memory, as the real handler calls it there (only when
+                // the list is in memory: a list built into the disc's main.dol)
+                size_t n = lo;
+                if (i + 1 + n > m_lines.size()) { unsupported("execute assembly runs past the end of the code"); continue; }
+                if (!m_inGuest || !m_mem.execute)
+                {
+                    unsupported("execute assembly every frame (C0) only runs from a code list built into the disc");
+                    continue;
+                }
+                if (act) m_mem.execute(m_listBase + 8 * (uint32_t)(i + 1));
+                i += 1 + n;
                 continue;
             }
             if (op == 0xC2)

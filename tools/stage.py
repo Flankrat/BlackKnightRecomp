@@ -36,6 +36,7 @@ Files are only rewritten when their content changes.
 """
 import json
 import os
+import struct
 import sys
 
 if __name__ == '__main__' and ('-h' in sys.argv or '--help' in sys.argv):
@@ -280,6 +281,26 @@ def mod_modules(region, mods):
     return out, lines
 
 
+def module_places(region):
+    """The code modules where Gecko code lists expect them (recipe "module_addresses":
+    {module name: its code's address in the game's usual memory layout}), as
+    gecko.ModulePlace for codes that write into or insert assembly into them."""
+    want = CONFIG.get('module_addresses') or {}
+    if not want or not region.data_dir():
+        return []
+    import rel_modules
+    out = []
+    for path in rel_modules.wanted_files(region):
+        name = rel_modules.cname(path)
+        if name not in want:
+            continue
+        with open(os.path.join(region.data_dir(), *path.split('/')), 'rb') as fp:
+            linked = rel_modules.link_canonical(fp.read())[0]
+        begin, _, img = linked.code_range()
+        out.append(gecko.ModulePlace(name, int(want[name], 16), begin, img))
+    return out
+
+
 def stage(region, argv):
     """Writes out/<id>/staging/main.dol (+ staged.json) for one release; returns staged.json's content."""
     base_path = region.base_dol()
@@ -292,12 +313,18 @@ def stage(region, argv):
         if m.for_release(region.game_id):
             files += m.gecko_for(region.game_id)
     codes = [c for f in files for c in gecko.load(f)]
+    # a code list built into the disc's main.dol (Project M and other Gecko-patched discs):
+    # its handler is unhooked and the list goes first, as the disc's own codes
+    embedded = gecko.find_embedded(modded)
+    if embedded:
+        modded = gecko.unhook(modded, embedded['hooks'])
+        codes = embedded['codes'] + codes
     # the game's options: their codes go last, after a full terminator (E0, base address
     # 80000000), so an if-block or base address left open by the codes above can't reach them
     options, option_codes, presets = load_options(region)
     if option_codes:
         codes += [gecko.Code('(end of the code files)', [(0xE0000000, 0x80008000)])] + option_codes
-    res = gecko.classify(codes, Dol(modded)) if codes else gecko.Result()
+    res = gecko.classify(codes, Dol(modded), module_places(region)) if codes else gecko.Result()
     staged = gecko.apply(modded, Dol(modded), res.baked) if res.baked else modded
 
     os.makedirs(region.out('staging'), exist_ok=True)
@@ -316,6 +343,13 @@ def stage(region, argv):
         # code mods: what each did here, and their C++ hooks (tools/recomp.py compiles them in)
         'mods': mod_reports,
         'hooks': [{'mod': m.name, 'file': p} for m in mods if m.for_release(region.game_id) for p in m.hooks],
+        # the disc's own code list (find_embedded): what was undone, and the list (.gct bytes)
+        # for the program's code engine, which runs its data writes and ifs every frame (its
+        # writes into code are compiled in: the engine skips those)
+        'embedded_gecko': ({'gct_addr': f'{embedded["gct_addr"]:08X}', 'lines': len(embedded['codes'][0].lines),
+                            'unhooked': [f'{a:08X}' for a, _, _ in embedded['hooks']]} if embedded else None),
+        'builtin_gct': ((gecko.GCT_MAGIC + b''.join(struct.pack('>II', h, l) for h, l in embedded['codes'][0].lines)
+                         + struct.pack('>II', 0xF0000000, 0)).hex().upper() if embedded else ''),
     }
     # the code modules the mods change: recompiled next to the originals (tools/modules.py,
     # Region.modules())
@@ -338,7 +372,9 @@ def report(region, info):
     for line in info.get('module_report', []):
         print(f'  {line}')
     ins = info.get('inserted', [])
-    end = max((int(c['cave'], 16) + 4 * len(c['words']) for c in ins), default=gecko.CAVE_BASE)
+    # (codes of a list built into main.dol run from where the list is: not in this area)
+    end = max((int(c['cave'], 16) + 4 * len(c['words']) for c in ins if int(c['cave'], 16) < gecko.CAVE_END),
+              default=gecko.CAVE_BASE)
     if end > gecko.CAVE_END:
         # the program writes the codes' words there (runtime/gecko/gecko.cpp): past CAVE_END
         # they would overwrite the OS's globals
@@ -350,8 +386,21 @@ def report(region, info):
         hooked = sum(1 for c in info.get('inserted', []) if c.get('option') is not None)
         print(f'  {len(opts)} game options: {switched} instructions and {hooked} inserted codes compiled both '
               f'ways, {len(info.get("restores", []))} data writes put back when turned off')
+    emb = info.get('embedded_gecko')
+    disc = 'code list built into main.dol'   # gecko.find_embedded's code name
+    if emb:
+        def count(key):
+            return sum(1 for c in info.get(key, []) if c['code'] == disc)
+        print(f'  the disc\'s own code list ({emb["lines"]} lines at {emb["gct_addr"]}, handler unhooked at '
+              f'{", ".join(emb["unhooked"]) or "nowhere"}): {count("baked")} writes baked into main.dol, '
+              f'{count("inserted")} assembly codes compiled into it, {count("module_baked")} writes and '
+              f'{count("module_inserted")} assembly codes compiled into code modules, {count("runtime")} run by '
+              f'the program every frame, {count("unsupported")} not supported')
+        for u in info['unsupported']:
+            if u['code'] == disc:
+                print(f'    not supported: {u["reason"]}')
     for c in info.get('inserted', []):
-        if c.get('option') is not None:
+        if c.get('option') is not None or c['code'] == disc:
             continue                     # counted above
         print(f'  inserted: {c["code"]}: assembly at {c["addr"]} ({len(c["words"])} words), '
               'recompiled into the function there')
@@ -361,12 +410,13 @@ def report(region, info):
     # an option's data writes run in the program while it is on (nothing to do for them)
     option_codes = {ln[1:] for o in opts for ln in o['codes'].splitlines() if ln.startswith('$')}
     for r in info['runtime']:
-        if r['code'] in option_codes:
+        if r['code'] in option_codes or r['code'] == disc:
             continue
         print(f'  note: {r["code"]}: {r["lines"][0]}: {r["reason"]} - not baked in; it runs every frame '
               'when its code file is gecko/<game ID>.ini next to the program (runtime/gecko)')
     for u in info['unsupported']:
-        print(f'  warning: {u["code"]}: {u["reason"]} (not applied)')
+        if u['code'] != disc:
+            print(f'  warning: {u["code"]}: {u["reason"]} (not applied)')
 
 
 def main():
