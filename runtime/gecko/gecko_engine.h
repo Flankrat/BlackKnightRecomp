@@ -63,6 +63,7 @@ struct GeckoCode
     std::vector<uint64_t> lines;   // hi << 32 | lo
     bool enabled = true;           // false once found unsupported
     std::string problem;           // why it was turned off / what was skipped (reported once)
+    bool reported = false;         // a problem found while parsing has been reported
 };
 
 // Parses Dolphin game INI files ([Gecko]; only the codes in [Gecko_Enabled] count), plain

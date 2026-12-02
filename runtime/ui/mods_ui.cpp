@@ -1,4 +1,5 @@
 #include "mods_ui.h"
+#include "gecko_ui.h"
 #include "../install/releases.h"
 #include "ui_image.h"
 #include "../config.h"
@@ -713,15 +714,17 @@ void BrowseTab(SettingsHost host)
 }
 
 // test aids (UI screenshots, scripted install checks): BKR_UI_SHOT_MODS=browse opens the
-// GameBanana tab, BKR_UI_SHOT_MODS_SELECT=<id> selects that mod, BKR_MODS_AUTOINSTALL=<id>
-// installs its newest file once its details are loaded
-void TestAids(bool& openBrowse)
+// GameBanana tab (=gecko the Gecko codes tab), BKR_UI_SHOT_MODS_SELECT=<id> selects that mod,
+// BKR_MODS_AUTOINSTALL=<id> installs its newest file once its details are loaded
+void TestAids(bool& openBrowse, bool& openGecko)
 {
     static const char* view = getenv("BKR_UI_SHOT_MODS");
     static const char* select = getenv("BKR_UI_SHOT_MODS_SELECT");
     static const char* install = getenv("BKR_MODS_AUTOINSTALL");
     static int frames = 0;
-    openBrowse = view && !_stricmp(view, "browse") && frames++ < 2;
+    bool early = frames++ < 2;
+    openBrowse = view && !_stricmp(view, "browse") && early;
+    openGecko = view && !_stricmp(view, "gecko") && early;
     if (select && !s_selected) s_selected = strtoull(select, nullptr, 10);
     static bool installed = false;
     if (install && !installed)
@@ -743,8 +746,8 @@ bool ModsUI_Draw(SettingsHost host, const char*& help)
     s_help.clear();
     if (!s_scanned) Scan();
     bool changed = PollJob();
-    bool openBrowse = false;
-    TestAids(openBrowse);
+    bool openBrowse = false, openGecko = false;
+    TestAids(openBrowse, openGecko);
     // job status / last result
     if (s_job)
     {
@@ -765,7 +768,7 @@ bool ModsUI_Draw(SettingsHost host, const char*& help)
     if (ImGui::BeginTabBar("modsView"))
     {
         static int selected = 0;
-        int pick = SettingsUI_PadTab(selected, 2, false);
+        int pick = SettingsUI_PadTab(selected, 3, false);
         if (SettingsUI_TabItem("Installed", 0, pick))
         {
             selected = 0;
@@ -776,6 +779,12 @@ bool ModsUI_Draw(SettingsHost host, const char*& help)
         {
             selected = 1;
             BrowseTab(host);
+            ImGui::EndTabItem();
+        }
+        if (SettingsUI_TabItem("Gecko codes", 2, pick, openGecko))
+        {
+            selected = 2;
+            GeckoUI_Draw(host, s_release, s_help);
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();

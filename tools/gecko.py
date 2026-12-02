@@ -68,6 +68,7 @@ class Code:
         self.name = name
         self.lines = lines
         self.source = source     # file it came from, for reports
+        self.placeholder = None  # a line with a value still to fill in ("0000XXXX"), if any
 
     def __repr__(self):
         return f'<Code {self.name!r} {len(self.lines)} lines>'
@@ -106,7 +107,7 @@ def parse_text(text, source=''):
             continue
         if has_sections and section == 'gecko_enabled':
             if line.startswith('$'):
-                enabled.append(line[1:].strip())
+                enabled.append(_name_only(line[1:]))
             continue
         if has_sections and section != 'gecko':
             continue           # other INI sections ([OnFrame], [ActionReplay], ...)
@@ -117,11 +118,27 @@ def parse_text(text, source=''):
         hl = _hex_line(line)
         if hl is not None and cur is not None:
             cur.lines.append(hl)
+        elif cur is not None and cur.placeholder is None and _placeholder_line(line):
+            cur.placeholder = line
     if has_sections:
-        # Dolphin uses only the codes named in [Gecko_Enabled]
+        # Dolphin uses only the codes named in [Gecko_Enabled], by the name without the
+        # "[creator]" after it
         names = set(enabled or [])
-        return [c for c in codes if c.name in names]
+        return [c for c in codes if _name_only(c.name) in names]
     return codes
+
+
+def _name_only(s):
+    """'Name [Creator]' -> 'Name' (how Dolphin's [Gecko_Enabled] names a code)."""
+    return s.split('[', 1)[0].strip()
+
+
+def _placeholder_line(text):
+    """Two 8-character words of letters and digits that aren't all hex: a code database line
+    with a value to fill in, e.g. '04B07BD0 0000XXXX'."""
+    parts = text.split()
+    return (len(parts) == 2 and all(len(p) == 8 and p.isalnum() for p in parts)
+            and _hex_line(text) is None)
 
 
 def parse_gct(data, source=''):
@@ -246,6 +263,10 @@ def classify(codes, dol):
     for code in codes:
         if poisoned:
             res.unsupported.append((code.name, f'after an unknown code type in {poisoned!r}'))
+            continue
+        if getattr(code, 'placeholder', None):
+            res.unsupported.append((code.name, f'line {code.placeholder!r} has a value to fill in; edit it in the '
+                                               'code file first'))
             continue
         lines = code.lines
         i = 0

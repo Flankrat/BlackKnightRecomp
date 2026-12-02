@@ -196,6 +196,15 @@ class GeckoTest(unittest.TestCase):
         self.assertFalse(res.baked)
         self.assertEqual([n for n, _ in res.unsupported], ['u', 'later'])
 
+    def test_enabled_names_without_creator_and_values_to_fill_in(self):
+        ini = ('[Gecko]\n$Health [Bob]\n04003104 38600001\n$Pick\n04003108 0000XXXX\n'
+               '[Gecko_Enabled]\n$Health\n$Pick\n')
+        codes = gecko.parse_text(ini)
+        self.assertEqual([c.name for c in codes], ['Health [Bob]', 'Pick'])
+        res = gecko.classify(codes, self.dol)
+        self.assertEqual([a for _, a, _ in res.baked], [0x80003104])
+        self.assertIn('fill in', res.unsupported[0][1])
+
     def test_dolphin_ini_uses_only_enabled_codes(self):
         ini = ('[Gecko]\n$On [me]\n04003104 38600001\n*a note\n$Off\n04003108 38600002\n'
                '[Gecko_Enabled]\n$On [me]\n[OnFrame]\n$x\n')

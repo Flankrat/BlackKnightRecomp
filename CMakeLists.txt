@@ -288,7 +288,8 @@ if(WIN32 OR LINUX)
                                                   RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
 
     # recomparch_gecko_test: runs the Gecko code engine on a made-up memory (tools/gecko_test)
-    add_executable(recomparch_gecko_test tools/gecko_test/main.cpp runtime/gecko/gecko_engine.cpp)
+    add_executable(recomparch_gecko_test tools/gecko_test/main.cpp runtime/gecko/gecko_engine.cpp
+                                         runtime/gecko/gecko_list.cpp)
     target_include_directories(recomparch_gecko_test PRIVATE runtime)
     if(MSVC_FRONTEND)
         target_compile_options(recomparch_gecko_test PRIVATE /EHsc /utf-8 /std:c++latest)

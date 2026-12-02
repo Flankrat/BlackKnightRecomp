@@ -2,6 +2,7 @@
 // made-up memory (MEM1 only, big-endian like the console) and checks the results.
 //   recomparch_gecko_test     prints PASS/FAIL per check; exit code 1 if any failed
 #include "gecko/gecko_engine.h"
+#include "gecko/gecko_list.h"
 
 #include <cstdio>
 #include <string>
@@ -273,6 +274,61 @@ int main()
         auto pr = e.RunFrame();
         CHECK(keys.size() == 2 && keys[0] == 0x3F92964Bu && keys[1] == 0x3F92964Bu);   // C2, F2 (checksum 0)
         CHECK(Has(pr, "checksum") && R32(0x80004A04) == 1);
+    }
+
+    // Dolphin's [Gecko_Enabled] names a code without its "[creator]"; values to fill in turn a code off
+    {
+        auto cs = Gecko_ParseText("[Gecko]\n$Health [Bob]\n04001000 00000001\n$Pick\n04001004 0000XXXX\n"
+                                  "[Gecko_Enabled]\n$Health\n$Pick\n");
+        CHECK(cs.size() == 2 && cs[0].enabled && !cs[1].enabled && cs[1].problem.find("fill in") != std::string::npos);
+        std::fill(s_mem.begin(), s_mem.end(), 0);
+        GeckoEngine e(Mem());
+        e.SetCodes(std::move(cs));
+        auto pr = e.RunFrame();
+        CHECK(R32(0x80001000) == 1 && Has(pr, "fill in"));
+    }
+
+    // the player's code list (gecko_list.cpp): download format, merge, INI round trip
+    {
+        std::string dl = "G8ME01\nPaper Mario The Thousand Year Door\n\n"
+                         "Mario: Max Health [Someone]\n04B07BD0 03E703E7\n02B07BEE 000003E7\n\n"
+                         "Pick a Badge\n04B00000 0000XXXX\nXXXX = badge ID\nmore notes\n\n"
+                         "Insert\nC22A4D58 00000001\n60000000 00000000\n";
+        std::vector<GeckoListCode> got;
+        std::string err;
+        CHECK(GeckoList_ParseDownload(dl, "G8ME01", got, err) && got.size() == 3);
+        CHECK(got[0].name == "Mario: Max Health" && got[0].creator == "Someone" && got[0].lines.size() == 2);
+        CHECK(got[1].NeedsValues() && got[1].notes.size() == 2 && !got[0].NeedsValues());
+        CHECK(got[2].HasAssembly() && !got[0].HasAssembly());
+        CHECK(!GeckoList_ParseDownload("<html>error</html>", "G8ME01", got, err));
+        CHECK(!GeckoList_ParseDownload("G8ME01\nTitle\n\n", "G8ME01", got, err));   // no codes
+        GeckoList_ParseDownload(dl, "G8ME01", got, err);
+
+        // an existing file: another section, one code on, one code the player filled in
+        std::string ini = "[Core]\nCPUThread = True\n[Gecko]\n$Mine\n04001000 00000001\n"
+                          "$Pick a Badge\n04B00000 00000012\n[Gecko_Enabled]\n$Mine\n[OnFrame]\n$x\n";
+        auto list = GeckoList_ParseIni(ini);
+        CHECK(list.size() == 2 && list[0].enabled && !list[1].enabled);
+        int added = 0, updated = 0;
+        GeckoList_Merge(list, got, added, updated);
+        CHECK(added == 2 && updated == 0 && list.size() == 4);            // the filled-in one is kept
+        CHECK(list[1].lines[0] == "04B00000 00000012" && !list[2].enabled);
+        GeckoList_Merge(list, got, added, updated);
+        CHECK(added == 0 && updated == 0);                                // no duplicates
+        list[2].enabled = true;
+        std::string out = GeckoList_WriteIni(ini, list);
+        CHECK(out.find("[Core]\nCPUThread = True\n") == 0 && out.find("[OnFrame]\n$x\n") != std::string::npos);
+        auto back = GeckoList_ParseIni(out);
+        CHECK(back.size() == 4 && back[0].enabled && back[2].enabled && back[2].creator == "Someone" &&
+              back[2].name == "Mario: Max Health");
+        // the engine runs what the list turned on
+        auto run = Gecko_ParseText(out);
+        CHECK(run.size() == 2 && run[1].name == "Mario: Max Health [Someone]");
+        // a database fix replaces the lines of a code with the same name
+        std::vector<GeckoListCode> fixed = { got[0] };
+        fixed[0].lines[1] = "02B07BEE 00000063";
+        GeckoList_Merge(list, fixed, added, updated);
+        CHECK(updated == 1 && list[2].lines[1] == "02B07BEE 00000063" && list[2].enabled);
     }
 
     // problems are reported once, not every frame

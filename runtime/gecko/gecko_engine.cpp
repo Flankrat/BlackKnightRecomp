@@ -47,6 +47,24 @@ bool HexLine(const std::string& line, uint64_t& out)
 }
 
 constexpr uint32_t kDefault = 0x80000000;   // base address and pointer at the start of a frame
+
+// "Name [Creator]" -> "Name": Dolphin's [Gecko_Enabled] names a code without its creator
+std::string NameOnly(const std::string& s)
+{
+    return Trim(s.substr(0, s.find('[')));
+}
+
+// two 8-character words of letters and digits that aren't all hex: a code line with a value
+// still to fill in
+bool PlaceholderLine(const std::string& line)
+{
+    std::istringstream in(line);
+    std::string a, b, extra;
+    if (!(in >> a >> b) || (in >> extra) || a.size() != 8 || b.size() != 8) return false;
+    std::string ab = a + b;
+    return std::all_of(ab.begin(), ab.end(), [](unsigned char c) { return isalnum(c) != 0; }) &&
+           !std::all_of(ab.begin(), ab.end(), [](unsigned char c) { return isxdigit(c) != 0; });
+}
 }   // namespace
 
 std::vector<GeckoCode> Gecko_ParseText(const std::string& text)
@@ -72,7 +90,7 @@ std::vector<GeckoCode> Gecko_ParseText(const std::string& text)
         }
         if (hasSections && section == "gecko_enabled")
         {
-            if (line[0] == '$') enabled.insert(Trim(line.substr(1)));
+            if (line[0] == '$') enabled.insert(NameOnly(line.substr(1)));
             continue;
         }
         if (hasSections && section != "gecko") continue;   // [OnFrame], [ActionReplay], ...
@@ -84,14 +102,23 @@ std::vector<GeckoCode> Gecko_ParseText(const std::string& text)
             continue;
         }
         uint64_t l;
-        if (cur && HexLine(line, l)) cur->lines.push_back(l);
+        if (!cur) continue;
+        if (HexLine(line, l)) cur->lines.push_back(l);
+        else if (PlaceholderLine(line) && cur->enabled)
+        {
+            // e.g. "0000XXXX" from the code database: the player has to fill in a value
+            cur->enabled = false;
+            cur->problem = std::format("line \"{}\" has a value to fill in (letters that aren't hex digits); "
+                                       "edit it in the code file; code turned off", line);
+        }
     }
     if (hasSections)
     {
-        // like Dolphin: only the codes named in [Gecko_Enabled]
+        // like Dolphin: only the codes named in [Gecko_Enabled], by their name without the
+        // "[creator]" after it
         std::vector<GeckoCode> on;
         for (auto& c : codes)
-            if (hasEnabled && enabled.count(c.name)) on.push_back(std::move(c));
+            if (hasEnabled && enabled.count(NameOnly(c.name))) on.push_back(std::move(c));
         return on;
     }
     return codes;
@@ -277,7 +304,17 @@ void GeckoEngine::Write(GeckoCode& c, uint32_t addr, const uint8_t* data, uint32
 std::vector<std::string> GeckoEngine::RunFrame()
 {
     std::vector<std::string> out;
-    if (!m_flat) Flatten();
+    if (!m_flat)
+    {
+        // codes turned off while parsing (values to fill in): reported once
+        for (auto& c : m_codes)
+            if (!c.enabled && !c.problem.empty() && !c.reported)
+            {
+                out.push_back(c.name + ": " + c.problem);
+                c.reported = true;
+            }
+        Flatten();
+    }
     // a real handler starts every pass with the default base address and pointer
     m_ba = m_po = kDefault;
     m_ifs.clear();

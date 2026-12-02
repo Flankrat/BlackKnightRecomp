@@ -196,8 +196,12 @@ Attach that folder to a bug report: it holds nothing from the game itself.
 * The installed files are never changed: the first enabled mod in the load order that has a
   file supplies it. The Mods tab turns mods on and off and orders them; the log lists what
   each mod replaces and any conflicts.
-* **Gecko codes**: `gecko/<game ID>.ini` (a Dolphin game settings file works; the codes under
-  `[Gecko_Enabled]` run), `.txt` or `.gct` next to the exe. Codes run every frame like on a
+* **Gecko codes**: Mods > Gecko codes lists the game's codes with a checkbox each; **Download
+  codes** gets every code the Gecko code database has for the game (codes.rc24.xyz, where
+  Dolphin's "Download Codes" gets them), added turned off. Codes the database marks with
+  values to fill in (e.g. `XXXX`) stay off until edited. The list is
+  `gecko/<game ID>.ini` (a Dolphin game settings file works; the codes under
+  `[Gecko_Enabled]` run); `.txt` or `.gct` files there run too. Codes run every frame like on a
   console; every Gecko code type works except "execute ASM" (C0). Codes that change the
   game's instructions are applied when the game is built
   (`tools/build_generated.py --gecko <game ID>=<file>`): writes into its code are baked in,
