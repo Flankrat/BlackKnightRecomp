@@ -2,8 +2,13 @@
 #include <atomic>
 #include "hw.h"
 #include "../cpu/ppc_context.h"
+#include "../kernel/crash.h"
 #include "../kernel/threads.h"
 #include "../log.h"
+
+#include <format>
+#include <string>
+#include <unordered_map>
 
 enum class Block { CP, PE, VI, PI, MI, DSP, DI, SI, EXI, AI, GXFIFO, HLW, HLW_DI, EFB, UNKNOWN };
 
@@ -91,6 +96,29 @@ static bool Is16(Block b)
     return b == Block::CP || b == Block::PE || b == Block::VI || b == Block::MI || b == Block::DSP;
 }
 
+// A read no device answers: usually the game following a bad pointer (0xCCCCCCCC and the
+// like land here). Logged with the guest functions on the stack the first few times per
+// address, then counted only, so a bad pointer read every frame doesn't flood the log.
+static void UnmappedRead(uint32_t ea, int bits)
+{
+    static std::unordered_map<uint32_t, uint32_t> s_seen;   // CPU thread
+    uint32_t n = ++s_seen[ea];
+    if (n > 3)
+    {
+        if ((n & (n - 1)) == 0)   // 4, 8, 16, ...: still going
+            LOG_WARN("MMIO read{} from unmapped {:08x}: {} times", bits, ea, n);
+        return;
+    }
+    uint32_t fns[8];
+    int k = Crash_GuestCallers(fns, 8);
+    std::string where;
+    for (int i = 0; i < k; i++) where += std::format("{}~fn_{:08X}", i ? " <- " : "", fns[i]);
+    // the interpreter's last instruction (cpu/interpreter.cpp): where it was, if it was running
+    extern volatile uint32_t g_interpPC;
+    LOG_WARN("MMIO read{} from unmapped {:08x} (lr={:08x}; {}; interpreter last at {:08x})", bits, ea,
+             g_curThread ? g_curThread->ctx.lr : 0, where.empty() ? "no recompiled caller" : where, (uint32_t)g_interpPC);
+}
+
 static uint32_t Read32Block(Block b, uint32_t off, uint32_t ea)
 {
     switch (b)
@@ -105,7 +133,7 @@ static uint32_t Read32Block(Block b, uint32_t off, uint32_t ea)
     case Block::EFB: return EFB_Read32(ea);   // served from a snapshot, no GPU sync
     case Block::DSP: return DSP_Read32(off);
     default:
-        LOG_WARN("MMIO read32 from unmapped {:08x}", ea);
+        UnmappedRead(ea, 32);
         return 0;
     }
 }

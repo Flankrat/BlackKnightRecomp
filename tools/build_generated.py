@@ -45,6 +45,7 @@ sys.path.insert(0, TOOLS)
 from recipes import all_games, recipe_dir   # noqa: E402  (every game with a recipe, as CMake builds them)
 if os.environ.get('RECOMP_GAME'):
     import dtk_symbols                           # noqa: E402  (a decompilation's symbols)
+    import symbol_maps                           # noqa: E402  (.map files: recipe, disc, out/<id>/maps)
     # one game: the per-game modules need RECOMP_GAME to load
     from game_addrs import load_inc                  # noqa: E402
     from regions import REFERENCE, REGIONS           # noqa: E402
@@ -115,6 +116,31 @@ def all_addr_names():
     return names
 
 
+def discovered_main(r, dol_bytes):
+    """main.dol addresses the program ran in its interpreter (runtime/cpu/discovered.cpp):
+    recomp_discovered.txt in the install, or recomp_discovered_<id>.txt next to the
+    development program when it ran from a disc image. Lines "<address> <kind> lr=<address>";
+    only addresses inside main.dol's code count (a code list's or a module's code can't be
+    recompiled ahead)."""
+    text = dtk_symbols.dol_text_sections(dol_bytes)
+    found = set()
+    for path in (os.path.join(r.data_dir(), 'recomp_discovered.txt'),
+                 os.path.join(ROOT, 'out', f'recomp_discovered_{r.game_id}.txt')):
+        if not os.path.exists(path):
+            continue
+        for line in open(path, errors='replace'):
+            parts = line.split()
+            if len(parts) < 2 or line.startswith('#'):
+                continue
+            try:
+                a = int(parts[0], 16)
+            except ValueError:
+                continue
+            if not a & 3 and any(s <= a < s + n for s, n in text):
+                found.add(a)
+    return found
+
+
 def modules_up_to_date(r, m):
     """One of the release's "modules" is in out/<id>/modules/<name>/ with the recipe's hash."""
     path = r.out('modules', m['name'], 'info.json')
@@ -154,16 +180,29 @@ def main():
         # tools/dtk_symbols.py), which also name the functions
         dol_bytes = open(r.dol(), 'rb').read()
         syms = dtk_symbols.main_symbols(dol_bytes)
+        # symbol maps (recipe, disc, out/<id>/maps/; tools/symbol_maps.py): where the
+        # decompilation's symbols have no name or no entry
+        for a, v in symbol_maps.main_symbols(r, dtk_symbols.recipe_folder(), dol_bytes).items():
+            if a not in syms or (syms[a][1] is None and v[1]):
+                syms[a] = v
         dol_calls = r.out('relmods', 'dol_calls.json')
         starts = set(json.load(open(dol_calls))) if os.path.exists(dol_calls) else set()
         starts |= set(syms)
+        # and main.dol code the program ran in its interpreter (it notes each one in the
+        # install's recomp_discovered.txt and tells the player to rebuild)
+        found = discovered_main(r, dol_bytes)
+        if found - starts:
+            print(f'{r.game_id}: {len(found - starts)} functions the program ran in its interpreter '
+                  '(recomp_discovered.txt) are recompiled now')
+        starts |= found
         starts_path = r.out('analysis_starts.json')
         if starts:
             with open(starts_path, 'w') as fp:
                 json.dump(sorted(starts), fp)
         calls_sha = hashlib.sha1(json.dumps(sorted(starts)).encode()).hexdigest() if starts else ''
         if syms:
-            calls_sha += ' ' + dtk_symbols.symbols_stamp()
+            # the names too (from any of the sources above)
+            calls_sha += ' ' + hashlib.sha1(json.dumps(sorted((a, n) for a, (_, n) in syms.items())).encode()).hexdigest()
         # functions.json is redone when the staged main.dol (or those addresses) differs from
         # the one it was made from (an analysis from before staging existed was made from the
         # install)
@@ -179,7 +218,7 @@ def main():
                 funcs = json.load(open(r.out('functions.json')))
                 n = dtk_symbols.apply_names(funcs, {a: nm for a, (_, nm) in syms.items() if nm})
                 json.dump(funcs, open(r.out('functions.json'), 'w'))
-                print(f'{r.game_id}: {n} functions named from the decompilation\'s symbols')
+                print(f'{r.game_id}: {n} functions named from symbols (decompilation, symbol maps)')
             with open(stamp_path, 'w') as fp:
                 fp.write(want + '\n')
             analyzed.append(r)

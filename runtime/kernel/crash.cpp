@@ -35,6 +35,7 @@ uint32_t Crash_GuestFunctionForHost(uintptr_t rip)
 }
 
 uintptr_t Crash_FirstHostFunction() { return s_hostToGuest.empty() ? 0 : s_hostToGuest[0].first; }
+uintptr_t Crash_LastHostFunction() { return s_hostToGuest.empty() ? 0 : s_hostToGuest.back().first; }
 
 void Crash_DumpContext(const PPCContext& c)
 {

@@ -359,6 +359,16 @@ the exe (Windows: resource 1, which the launcher and game windows load) or next 
      roots (main.dol and every `.rel` module whose file matches) and its names go into the
      generated code and crash reports (`fn_803FA280_strcpy`). Only addresses and names are
      kept, never code; a file whose sections or hash don't match is skipped;
+   - automatic: symbol maps (`tools/symbol_maps.py`). A `.map` on the disc (`files/**/*.map`;
+     many retail discs shipped the linker's map), in the recipe's symbol folder (licence
+     permitting), or put in `out/<game ID>/maps/` (never committed: e.g. a Dolphin "Save
+     Symbol Map" file or a riptl/wii-symbols list) gives function starts and names the same
+     way. A map for another version of the game is refused (its starts don't land after
+     function ends); `python tools/symbol_maps.py check <map> <main.dol>` tells before a build;
+   - automatic, after playing: code the program had to run in its interpreter is noted in
+     `recomp_discovered.txt` in the install (a notice in the corner of the screen tells the
+     player to rebuild); the next `tools/build_generated.py` recompiles the main.dol
+     addresses in it;
    - `game_addrs.txt`: the SDK functions and the variable the runtime needs, found by
      `tools/sdk_find.py`, which compares the game with every game that has a recipe and is
      analysed here: Dolphin's signature names, functions with the same code (branch targets and

@@ -1,0 +1,23 @@
+#pragma once
+#include <cstdint>
+#include <string>
+
+// Code the game ran that isn't recompiled, so it ran in the (much slower) interpreter.
+// Each address is written once to recomp_discovered.txt in the game's data folder (or next
+// to the program when playing from a disc image), which tools/build_generated.py reads: a
+// main.dol address becomes a function the next build recompiles. The player is told with a
+// notice in the corner of the screen (ui/overlay.cpp), so they know to rebuild.
+enum class DiscoveredKind
+{
+    Main,     // main.dol's code: the next build recompiles it
+    Module,   // a code module that differs from the recompiled one (e.g. a changed file)
+    Loaded,   // code put in memory while playing (a code list's, a module nobody recompiled)
+};
+
+// CPU thread: the interpreter is about to run addr (called from lr) for the first time this
+// session (the caller remembers which it has seen: this takes a lock and may write the file).
+void Discovered_Note(uint32_t addr, uint32_t lr, DiscoveredKind kind);
+// UI thread: the notice to show now (once per new event); false if none.
+bool Discovered_TakeNotice(std::string& text);
+// Distinct addresses that ran in the interpreter this session.
+uint32_t Discovered_Count();

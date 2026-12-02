@@ -2,6 +2,7 @@
 // decrementer, MSR and assorted rarely used instructions.
 #include "ppc_context.h"
 #include "cpu.h"
+#include "discovered.h"
 #include "../log.h"
 #include "../kernel/memory.h"
 #include "../kernel/threads.h"
@@ -196,6 +197,15 @@ static void RelRefresh()
         }
         s_relActive.push_back(a);
     }
+}
+
+// addr is in the code of a module the game linked (one the build recompiled, whose code
+// differs here: the interpreter runs it)
+static bool InLinkedModule(uint32_t addr)
+{
+    for (const RelActive& a : s_relActive)
+        if (addr >= a.lo && addr < a.hi && !a.mod) return true;
+    return false;
 }
 
 bool Cpu_IsRecompiledModuleCode(uint32_t addr)
@@ -438,6 +448,7 @@ extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
         {
             LOG_INFO("interpreting non-recompiled code at {:08x} (lr={:08x})", addr, ctx.lr);
             LogLinkedModules();
+            Discovered_Note(addr, ctx.lr, InLinkedModule(addr) ? DiscoveredKind::Module : DiscoveredKind::Loaded);
         }
         Interp_Run(ctx, base, addr);
         return;

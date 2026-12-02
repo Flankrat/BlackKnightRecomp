@@ -41,6 +41,18 @@ static void ProtectWatch(DWORD prot)
         VirtualProtect(g_base + (v & ~0xFFFu), 0x1000, prot, &old);
     }
 }
+int Crash_GuestCallers(uint32_t* out, int max)
+{
+    void* frames[48];
+    int n = RtlCaptureStackBackTrace(1, 48, frames, nullptr), k = 0;   // 1: not this function
+    // only frames in the recompiled code (runtime code after it isn't a guest function)
+    uintptr_t first = Crash_FirstHostFunction(), last = Crash_LastHostFunction();
+    for (int i = 0; i < n && k < max; i++)
+        if ((uintptr_t)frames[i] >= first && (uintptr_t)frames[i] < last)
+            if (uint32_t g = Crash_GuestFunctionForHost((uintptr_t)frames[i]); g && (k == 0 || out[k - 1] != g)) out[k++] = g;
+    return k;
+}
+
 void Crash_SetWatch(uint32_t addr)
 {
     s_watchAddr = addr;

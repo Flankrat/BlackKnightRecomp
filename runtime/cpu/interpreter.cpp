@@ -4,9 +4,11 @@
 // functions run natively.
 #include "ppc_context.h"
 #include "cpu.h"
+#include "discovered.h"
 #include "../log.h"
 
 #include <cmath>
+#include <unordered_set>
 
 static constexpr uint32_t RETURN_MAGIC = 0xFFFFFFF0u;
 
@@ -36,7 +38,13 @@ static inline void CR0(PPCContext& ctx, uint32_t v) { PPC_CR0(v); }
 static inline bool NativeCall(PPCContext& ctx, uint8_t* base, uint32_t target)
 {
     PPCFunc f = ppc_lookup(target);
-    if (!f) return false;
+    if (!f)
+    {
+        // a call the interpreter runs too: noted once for the next build (discovered.h)
+        static std::unordered_set<uint32_t> seen;
+        if (seen.insert(target).second) Discovered_Note(target, ctx.lr, DiscoveredKind::Loaded);
+        return false;
+    }
     f(ctx, base);
     return true;
 }

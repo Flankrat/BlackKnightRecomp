@@ -137,6 +137,18 @@ void Crash_SetGxThread() { AddSignalStack(); }
 
 void Crash_SetWatch(uint32_t) { LOG_WARN("--watch is not available on Linux"); }
 
+int Crash_GuestCallers(uint32_t* out, int max)
+{
+    void* frames[48];
+    int n = backtrace(frames, 48), k = 0;
+    // only frames in the recompiled code (runtime code after it isn't a guest function)
+    uintptr_t first = Crash_FirstHostFunction(), last = Crash_LastHostFunction();
+    for (int i = 1; i < n && k < max; i++)   // 0: this function
+        if ((uintptr_t)frames[i] >= first && (uintptr_t)frames[i] < last)
+            if (uint32_t g = Crash_GuestFunctionForHost((uintptr_t)frames[i]); g && (k == 0 || out[k - 1] != g)) out[k++] = g;
+    return k;
+}
+
 void Crash_StartProfiler(int, int) { LOG_WARN("--profile is not available on Linux"); }
 
 void Crash_SampleSlowGuest() {}
