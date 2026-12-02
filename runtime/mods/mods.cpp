@@ -147,7 +147,10 @@ bool IsModMetadata(const std::string& rel)
     size_t slash = l.rfind('/');
     std::string name = slash == std::string::npos ? l : l.substr(slash + 1);
     std::string ext = name.find('.') == std::string::npos ? "" : name.substr(name.rfind('.'));
-    return name == "mod.ini" || name == "packed_files.bin" || ext == ".json" || ext == ".md" || ext == ".png" ||
+    // a code mod's parts (code_mods.h) aren't game files either: they go into the build
+    bool code = l.rfind("hooks/", 0) == 0 || l.rfind("gecko/", 0) == 0 || l.rfind("patches/", 0) == 0 ||
+                ext == ".bps" || ext == ".ips" || ext == ".gct" || l == "main.dol" || l == "sys/main.dol";
+    return code || name == "mod.ini" || name == "packed_files.bin" || ext == ".json" || ext == ".md" || ext == ".png" ||
            ext == ".jpg" || ext == ".jpeg" || ext == ".gif" || ext == ".webp" || name.rfind("readme", 0) == 0;
 }
 

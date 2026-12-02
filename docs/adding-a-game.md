@@ -111,6 +111,70 @@ instructions from memory: bake those in at build time); an unknown code type tur
 only that code. Everything skipped is logged once in the program's log. Tests:
 `recomparch_gecko_test`.
 
+## Code mods
+
+A recompiled game never reads its instructions from memory, so a mod that changes the
+game's code only works if the build includes it. `tools/build_generated.py --mod <folder>`
+(repeat it for several mods, in load order; `tools/stage.py` takes the same option) builds
+the mods' code parts into the program. `python tools/code_mods.py <folder>` shows what a mod
+folder has without building anything. The rules for what counts as a code part are in
+`tools/code_mods.py` and `runtime/mods/code_mods.cpp` (the same rules on both sides):
+
+| Part | Where in the mod folder | What the build does |
+|---|---|---|
+| replacement main.dol | `sys/main.dol` or `main.dol` | the first one in load order replaces the release's main.dol |
+| patches | `*.bps` or `main.dol.ips`, top level or `patches/` | applied to main.dol in order (a BPS patch checks the file's CRC32, so it only goes on the release it was made for) |
+| Gecko codes | `gecko/*.gct\|txt\|ini` or a top-level `.gct` | added like `--gecko`; an `.ini` named for another game ID is skipped |
+| C++ hooks | `hooks/*.cpp` | compiled into the program (below) |
+
+An optional `mod.json` can list them itself (`"code": {"dol", "patches", "gecko",
+"hooks"}`, paths relative to the mod folder); then only what it names counts.
+
+**Patched main.dol.** `tools/stage.py` applies the replacement and patches, then recompiles
+the result like any main.dol. The data parts the patches changed are also needed at run
+time (the game reads its data from the DOL loaded into memory), so the build writes the
+changed byte runs into the generated code (`DolPatches` in `ppc_func_mapping.cpp`) and
+`runtime/kernel/boot.cpp` applies them after loading the installed main.dol; the log says
+"main.dol: N changes from the build applied". The install itself is never changed.
+
+**Hooks.** A hook file includes `recomp_hooks.h` (`runtime/cpu/`) and names a function of
+main.dol by its start address or by its name (from the function list or `game_addrs`):
+
+```cpp
+#include "recomp_hooks.h"
+
+// runs before the game's function
+RECOMP_HOOK_BEFORE(0x802A4D58, count_frames)
+{
+    st32(base, 0x80002F00, ld32(base, 0x80002F00) + 1);
+}
+
+// runs after it; ctx.r[3] is what it returned
+RECOMP_HOOK_AFTER(VIGetRetraceCount, after_retrace) { /* ... */ }
+
+// runs instead of it; RECOMP_CALL_ORIGINAL runs the game's own code
+RECOMP_HOOK_REPLACE(0x8029D84C, my_time)
+{
+    RECOMP_CALL_ORIGINAL(my_time);
+}
+```
+
+The generator wraps a hooked function: the befores, then the replacement (or the
+function, or the runtime's override of it), then the afters. The function's own code stays
+available as `<hook name>_original` (`mod_originals.cpp`). Several mods can hook the same
+function before and after; only the first replacement in load order is used, and the build
+says so. Hook files are copied to `generated/<game>/mod_hooks/` (with `#line` so compiler
+errors point at the mod's file).
+
+**Telling the program.** The build records each code mod as `folder=fingerprint` (a SHA-1
+over the mod's code parts) in the generated code. The Mods tab compares that with the mod
+folder: **built in**, **changed, rebuild** (its code parts changed since the build) or
+**needs a rebuild** (not in the build). The asset files of a code mod load like any mod.
+
+Not supported yet: xdelta/vcdiff/UPS patches, IPS patches for other files, and patches or
+hooks for `.rel` modules. Tests: `python -m unittest discover -s tools/tests`
+(`test_patches.py`, `test_code_mods.py`).
+
 ## Adding a game
 
 1. Install the disc: `out/recomparch_install <image> game/<game ID>`.

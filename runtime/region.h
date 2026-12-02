@@ -12,5 +12,7 @@
 bool Region_Select(const std::string& gameId, std::string& error);
 const GameRelease& Region_Current();
 const PPCRegionCode& Region_Code();
+// a release has been selected (Region_Code is valid)
+bool Region_Selected();
 // "/title/00010000/52454e45/data"
 std::string Region_TitleDataDir();

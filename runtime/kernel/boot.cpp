@@ -4,6 +4,8 @@
 #include "../hw/hw.h"
 #include "../ios/disc.h"
 #include "../log.h"
+#include "../region.h"
+#include "../cpu/ppc_context.h"
 
 #include <vector>
 
@@ -129,6 +131,19 @@ static uint32_t LoadDolAndFst(const std::string& dataDir, uint32_t fstTop)
     const uint32_t L = 0x80000000;
     std::vector<uint8_t> dol = LoadHostFile(dataDir + "/sys/main.dol");
     if (dol.size() < 0x100) { LOG_ERROR("main.dol missing"); return 0; }
+    // the program was built from a changed main.dol (code mods, baked Gecko codes): the same
+    // changes, so the game's data matches its code (tools/recomp.py make_dol_patch)
+    const PPCRegionCode& code = Region_Code();
+    if (code.dolSize)
+    {
+        dol.resize(code.dolSize);
+        for (uint32_t i = 0; i < code.dolPatchCount; i++)
+        {
+            const PPCDolPatch& p = code.dolPatches[i];
+            if ((uint64_t)p.offset + p.size <= dol.size()) memcpy(dol.data() + p.offset, p.data, p.size);
+        }
+        LOG_INFO("main.dol: {} changes from the build applied (code mods / Gecko codes)", code.dolPatchCount);
+    }
     for (int i = 0; i < 18; i++)
     {
         uint32_t off = BE32(&dol[i * 4]);

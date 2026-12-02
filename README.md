@@ -187,8 +187,8 @@ Attach that folder to a bug report: it holds nothing from the game itself.
 
 * **GameBanana**: the Mods tab's "Get mods" lists the game's mods with screenshots, installs
   them (zip, 7z or RAR), shows updates and removes them. Mods that change the game's code
-  (a `main.dol`, code patches) can't work with a recompiled game and are refused with an
-  explanation.
+  (a `main.dol`, code patches) aren't installed from there: they need a rebuild (see code
+  mods below).
 * **By hand**: put each mod's folder in `mods/` next to the exe (or `game/mods/`). Its files
   mirror the disc's `files/` folder; an optional `mod.ini` gives its name, author, version
   and description, and `releases = <game IDs>` if it only fits some releases. Storybook Mod
@@ -208,6 +208,15 @@ Attach that folder to a bug report: it holds nothing from the game itself.
   and "insert ASM" codes (C2/F2) are recompiled into the function they hook (one inside an
   if-block runs once the program reaches it with the if true, so keep that file next to the
   program too). The log names every skipped code and why.
+* **Code mods**: mods that change the game's code are built into the program. Put the mod's
+  folder in `mods/` and rebuild with `tools/build_generated.py --mod <folder>` (repeat
+  `--mod` for several, in load order). A code mod can have a replacement `sys/main.dol` (or
+  `main.dol`), `.bps` patches or a `main.dol.ips` for it (top level or `patches/`), Gecko
+  codes (`gecko/*.gct|txt|ini`) and C++ hooks (`hooks/*.cpp`, see
+  [docs/adding-a-game.md](docs/adding-a-game.md#code-mods)); its other files are loaded like
+  any asset mod. The Mods tab marks each one **built in**, **changed, rebuild** (its files
+  changed since the build) or **needs a rebuild** (not built in yet). xdelta patches and
+  patches for `.rel` modules aren't supported yet.
 
 ## Building
 

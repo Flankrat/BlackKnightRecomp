@@ -88,6 +88,20 @@ struct PPCRegionCode
     // functions; the runtime uses the one whose code is in memory (runtime/cpu/cpu.cpp).
     const struct PPCModuleCode* modules;   // nullptr if none (code generated before these existed)
     uint32_t moduleCount;
+    // How the main.dol the code was generated from differs from the installed one (code
+    // mods' patches, a replacement main.dol, baked Gecko codes): runs of bytes the program
+    // writes into main.dol when it loads it, and the size it has then (0: unchanged).
+    const struct PPCDolPatch* dolPatches;
+    uint32_t dolPatchCount;
+    uint32_t dolSize;
+    // The code mods built in, one "folder=fingerprint" line each (tools/code_mods.py), or ""
+    const char* codeMods;
+};
+
+struct PPCDolPatch
+{
+    uint32_t offset, size;           // where in main.dol, how many bytes
+    const uint8_t* data;
 };
 
 struct PPCModuleCode

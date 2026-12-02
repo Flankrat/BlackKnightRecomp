@@ -4,6 +4,7 @@
 #include "ui_image.h"
 #include "../config.h"
 #include "../log.h"
+#include "../mods/code_mods.h"
 #include "../mods/gamebanana.h"
 #include "../mods/mod_install.h"
 #include "../mods/mods.h"
@@ -49,10 +50,14 @@ std::string Utf8(const fs::path& p)
 
 fs::path ModsDir() { return Mods_MainDir(g_config.modsDir); }
 
+std::map<std::string, CodeModInfo> s_code;   // mod folder -> its code parts (code_mods.h)
+
 void Scan()
 {
     s_mods = Mods_Scan(Mods_Roots(g_config.modsDir), g_config.mods, s_release);
     s_records = ModInstall_Records(ModsDir());
+    s_code.clear();
+    for (auto& m : s_mods) s_code[m.folder] = CodeMods_Scan(m.dir);
     s_scanned = true;
 }
 
@@ -388,6 +393,30 @@ bool InstalledTab(SettingsHost host)
             {
                 ImGui::SameLine();
                 ImGui::TextDisabled("(not for this release)");
+            }
+            // a mod that changes the game's code only works in a program built with it
+            auto code = s_code.find(m.folder);
+            if (code != s_code.end() && code->second.HasCode())
+            {
+                const CodeModInfo& ci = code->second;
+                CodeModBuild state = CodeMods_BuildState(m.folder, ci);
+                const ImVec4 green(0.45f, 0.80f, 0.40f, 1), amber(0.95f, 0.75f, 0.30f, 1);
+                ImGui::SameLine();
+                if (state == CodeModBuild::BuiltIn) ImGui::TextColored(green, "[%s mod: built in]", ci.Kind());
+                else if (state == CodeModBuild::Outdated) ImGui::TextColored(amber, "[%s mod: changed, rebuild]", ci.Kind());
+                else ImGui::TextColored(amber, "[%s mod: needs a rebuild]", ci.Kind());
+                std::string tip = "This mod changes the game's code";
+                for (auto& part : ci.parts) tip += "\n  " + part;
+                for (auto& u : ci.unsupported) tip += "\n  " + u + " (patch format not supported yet)";
+                tip += state == CodeModBuild::BuiltIn
+                           ? "\nThis program was built with it, as it is now."
+                           : state == CodeModBuild::Outdated
+                                 ? "\nThis program was built with an older version of its code: build the game again "
+                                   "with it (tools/build_generated.py --mod <folder>, see the README)."
+                                 : "\nIts code is not in this program: build the game with it "
+                                   "(tools/build_generated.py --mod <folder>, see the README). Its replacement files "
+                                   "and Gecko codes still load.";
+                if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) s_help = tip;
             }
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();

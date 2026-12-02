@@ -31,6 +31,10 @@ NS = f'ppc_{GAME}'
 
 MMIO_SAFE_BASES = (1, 2, 13)   # r1 stack, r2/r13 small data: never MMIO
 
+# a code mod's hook (runtime/cpu/recomp_hooks.h): kind, function (address or name), hook name
+HOOK_RE = re.compile(r'RECOMP_HOOK_(BEFORE|AFTER|REPLACE)\s*\(\s*(0[xX][0-9A-Fa-f]+|[A-Za-z_]\w*)\s*,'
+                     r'\s*([A-Za-z_]\w*)\s*\)')
+
 SPR_LR, SPR_CTR, SPR_XER = 8, 9, 1
 GQR0 = 912
 
@@ -896,6 +900,77 @@ class Release:
             if a not in self.starts:
                 sys.exit(f'{region.game_id}: override {n} ({a:08X}) is not a function start')
         self.names = {}   # function start -> the name the generated code calls it by
+        # code mods (tools/stage.py): their C++ hooks, the changes to main.dol the program
+        # applies when it loads it, and which mods (with which content) this build has
+        staged = self.staged_info()
+        self.hooks, self.hook_files = self.load_hooks(staged)
+        self.dol_patch, self.dol_size = self.make_dol_patch()
+        self.code_mods = '\\n'.join(f'{m["name"]}={m["fingerprint"]}'.replace('\\', '\\\\').replace('"', '\\"')
+                                    for m in staged.get('mods', []) if m.get('for_release'))
+
+    def staged_info(self):
+        path = self.region.out('staging', 'staged.json')
+        return json.load(open(path)) if os.path.exists(path) else {}
+
+    def load_hooks(self, staged):
+        """The code mods' C++ hooks of this release: ({function start: (before names, after
+        names, replace name or None)}, [(mod, hook file)]). A hook names its function by
+        address, by a game_addrs name, or by a symbol name of the analysis; one that isn't a
+        function start of main.dol here is left out with a warning."""
+        by_name = {}
+        for f in self.funcs:
+            for key in ('name', 'sig'):
+                if f.get(key):
+                    by_name.setdefault(f[key], f['start'])
+        by_name.update({n: a for n, kind, a in self.addrs if kind == 'func'})
+        main_starts = {s for s, _ in self.main_funcs}
+        hooks, files = {}, []
+        for h in staged.get('hooks', []):
+            files.append((h['mod'], h['file']))
+            text = open(h['file'], encoding='utf-8', errors='replace').read()
+            text = re.sub(r'//[^\n]*|/\*.*?\*/', '', text, flags=re.S)   # not the comments
+            for kind, where, name in HOOK_RE.findall(text):
+                a = int(where, 16) if where.lower().startswith('0x') else by_name.get(where)
+                if a is None or a not in main_starts:
+                    what = f'{a:08X} is not a function start in main.dol' if a is not None else 'is not a known name'
+                    print(f'{self.region.game_id}: warning: mod {h["mod"]}: hook {name} on {where}: {what}; '
+                          'not hooked', file=sys.stderr)
+                    continue
+                e = hooks.setdefault(a, {'BEFORE': [], 'AFTER': [], 'REPLACE': []})
+                e[kind].append(name)
+        out = {}
+        for a, e in hooks.items():
+            if len(e['REPLACE']) > 1:
+                print(f'{self.region.game_id}: warning: {a:08X} is replaced by several hooks '
+                      f'({", ".join(e["REPLACE"])}); the first in load order wins', file=sys.stderr)
+            out[a] = (tuple(e['BEFORE']), tuple(e['AFTER']), e['REPLACE'][0] if e['REPLACE'] else None)
+        return out, files
+
+    def make_dol_patch(self):
+        """How the staged main.dol differs from the installed one (code mods, baked Gecko
+        codes): [(file offset, bytes)] and the staged size, or ([], 0) when they are the same.
+        Runs of changes less than 16 bytes apart are joined."""
+        base = open(self.region.base_dol(), 'rb').read()
+        staged = self.dol.raw
+        if base == staged:
+            return [], 0
+        runs, i, n, step = [], 0, len(staged), 256
+        while i < n:
+            # skip equal blocks quickly
+            if i + step <= len(base) and staged[i:i + step] == base[i:i + step]:
+                i += step
+                continue
+            if i < len(base) and staged[i] == base[i]:
+                i += 1
+                continue
+            last, j = i, i
+            while j < n and j - last < 16:
+                if j >= len(base) or staged[j] != base[j]:
+                    last = j
+                j += 1
+            runs.append((i, staged[i:last + 1]))
+            i = last + 1
+        return runs, n
 
     def load_inserts(self):
         """Gecko C2 codes of this release (tools/stage.py, out/<id>/staging/staged.json
@@ -1107,7 +1182,16 @@ class Generator:
         return '\n'.join(lines) + '\n}\n'
 
     @staticmethod
-    def decl(name, ovr):
+    def decl(name, ovr, hk=None):
+        """The declaration of a function; one the runtime overrides (ovr) or a code mod hooks
+        (hk: before names, after names, replace name) gets its body as <name>_impl and <name>
+        becomes a wrapper: the before hooks, then the replacement / the runtime's override /
+        the recompiled body, then the after hooks."""
+        if hk:
+            before, after, replace = hk
+            body = replace or (f'ovr_{ovr}' if ovr else f'{name}_impl')
+            calls = ''.join(f' {f}(ctx, base);' for f in (*before, body, *after))
+            return f'PPC_GEN_FUNC({name}_impl); inline PPC_GEN_FUNC({name}) {{{calls} }}\n'
         if ovr:
             return f'PPC_GEN_FUNC({name}_impl); PPC_FORCEINLINE PPC_GEN_FUNC({name}) {{ ovr_{ovr}(ctx, base); }}\n'
         return f'PPC_GEN_FUNC({name});\n'
@@ -1132,31 +1216,37 @@ class Generator:
                 files.append(name)
                 chunk, count = [], 0
 
+        originals = {}   # REPLACE hook name -> [(release index, the recompiled body it replaces)]
         for name, g in self.groups:
             members = sorted(g.items())
             bs = [bodies[k][a] for k, a in members]
-            ovrs = {self.rels[k].overrides.get(a) for k, a in members}
-            merged = self.merge(members, bs) if len(ovrs) == 1 else None
+            # what wraps the function in each release: runtime override, code mod hooks
+            wraps = {(self.rels[k].overrides.get(a), self.rels[k].hooks.get(a)) for k, a in members}
+            merged = self.merge(members, bs) if len(wraps) == 1 else None
             if merged is not None:
-                ovr = ovrs.pop()
-                chunk.append(self.func_text(name + ('_impl' if ovr else ''), bs[0].name, *merged) + '\n')
-                decls.append(self.decl(name, ovr))
+                ovr, hk = wraps.pop()
+                chunk.append(self.func_text(name + ('_impl' if ovr or hk else ''), bs[0].name, *merged) + '\n')
+                decls.append(self.decl(name, ovr, hk))
                 for k, a in members:
                     hosts[k][a] = name
                     if ovr:
                         impls[k][a] = name + '_impl'
+                    if hk and hk[2]:
+                        originals.setdefault(hk[2], []).append((self.rels[k].index, name + '_impl'))
                 self.stats['shared' if len(members) > 1 else 'single'] += 1
             else:
                 cases = []
                 for (k, a), b in zip(members, bs):
                     rel = self.rels[k]
                     own = f'{name}_{rel.region.ns}'
-                    ovr = rel.overrides.get(a)
-                    chunk.append(self.func_text(own + ('_impl' if ovr else ''), b.name, b.labels, b.entries) + '\n')
-                    decls.append(self.decl(own, ovr))
+                    ovr, hk = rel.overrides.get(a), rel.hooks.get(a)
+                    chunk.append(self.func_text(own + ('_impl' if ovr or hk else ''), b.name, b.labels, b.entries) + '\n')
+                    decls.append(self.decl(own, ovr, hk))
                     hosts[k][a] = own
                     if ovr:
                         impls[k][a] = own + '_impl'
+                    if hk and hk[2]:
+                        originals.setdefault(hk[2], []).append((rel.index, own + '_impl'))
                     cases.append(f'\tcase {rel.index}: {own}(ctx, base); return;\n')
                 chunk.append(f'PPC_GEN_FUNC({name}) {{\n\tswitch (g_ppcRelease) {{\n' + ''.join(cases)
                              + '\tdefault: return;\n\t}\n}\n\n')
@@ -1172,12 +1262,41 @@ class Generator:
                '#include "ppc_context.h"\n\nextern "C" uint32_t g_cfgFrameRate;\n']
         for n in sorted({n for r in self.rels for n in r.overrides.values()}):
             hdr.append(f'PPC_EXTERN_FUNC(ovr_{n});\n')
+        # code mods' hooks (their own files, compiled in below; runtime/cpu/recomp_hooks.h)
+        hook_names = sorted({n for r in self.rels for hk in r.hooks.values()
+                             for n in (*hk[0], *hk[1], *([hk[2]] if hk[2] else []))})
+        for n in hook_names:
+            hdr.append(f'extern "C" void {n}(PPCContext& ctx, uint8_t* base);\n')
         hdr.append(f'\nnamespace {NS} {{\n')
         hdr += decls
         hdr.append(f'}}   // namespace {NS}\n')
         out('ppc_recomp.h', ''.join(hdr))
 
         srcs = ['ppc_regions.cpp'] + files
+        # a REPLACE hook's <name>_original: the recompiled function it replaces, in the
+        # release being played
+        if originals:
+            o = ['// Generated by tools/recomp.py: the game\'s own functions for the code mods\' '
+                 'RECOMP_CALL_ORIGINAL\n#include "ppc_recomp.h"\n\n']
+            for n, rels in sorted(originals.items()):
+                cases = ''.join(f'\tcase {i}: {NS}::{impl}(ctx, base); return;\n' for i, impl in rels)
+                o.append(f'extern "C" void {n}_original(PPCContext& ctx, uint8_t* base)\n{{\n'
+                         f'\tswitch (g_ppcRelease) {{\n{cases}\tdefault: return;\n\t}}\n}}\n\n')
+            out('mod_originals.cpp', ''.join(o))
+            srcs.append('mod_originals.cpp')
+        # the hook files themselves, copied in (the build doesn't read the mods folder)
+        seen = set()
+        for r in self.rels:
+            for mod, path in r.hook_files:
+                key = (mod, os.path.basename(path))
+                if key in seen:
+                    continue
+                seen.add(key)
+                cname = ''.join(c if c.isalnum() else '_' for c in f'{mod}__{os.path.basename(path)}')
+                rel_path = f'mod_hooks/{cname[:-4] if cname.endswith("_cpp") else cname}.cpp'
+                out(rel_path, f'// Copied from the code mod "{mod}" by tools/recomp.py\n#line 1 "{path}"\n'.replace('\\', '/')
+                    + open(path, encoding='utf-8', errors='replace').read())
+                srcs.append(rel_path)
         for k, rel in enumerate(self.rels):
             srcs.append(f'{rel.region.ns}/ppc_func_mapping.cpp')
             self.write_release(rel, hosts[k], impls[k], out)
@@ -1250,11 +1369,28 @@ class Generator:
                          f'0x{i["hash"]:016X}ull, Module_{mod.cname} }},\n')
             m.append('};\n\n')
         mods_init = f'Modules, {len(rel.mods)}' if rel.mods else 'nullptr, 0'
+        # how the staged main.dol (code mods, baked Gecko codes) differs from the installed
+        # one: the program applies these bytes when it loads main.dol (runtime/kernel/boot.cpp)
+        if rel.dol_patch:
+            m.append('// main.dol changes: the bytes, then (file offset, size, bytes) per run\n'
+                     'static const uint8_t DolPatchData[] = {\n')
+            data = b''.join(d for _, d in rel.dol_patch)
+            for o in range(0, len(data), 32):
+                m.append('\t' + ','.join(f'0x{b:02X}' for b in data[o:o + 32]) + ',\n')
+            m.append('};\nstatic const PPCDolPatch DolPatches[] = {\n')
+            pos = 0
+            for off, d in rel.dol_patch:
+                m.append(f'\t{{ 0x{off:X}u, {len(d)}u, DolPatchData + {pos} }},\n')
+                pos += len(d)
+            m.append('};\n\n')
+        dol_init = (f'DolPatches, {len(rel.dol_patch)}, {rel.dol_size}u' if rel.dol_patch else 'nullptr, 0, 0')
         m.append('// rso: the HOME menu module recompiled at its boot-time link address (tools/rso.py),\n'
                  '// text begin, end and FNV-1a hash; used only once the module in memory matches.\n'
-                 '// Then the modules that take turns at one place.\n'
+                 '// Then the modules that take turns at one place, the main.dol changes, and the\n'
+                 '// code mods built in ("folder=fingerprint" lines).\n'
                  f'extern const PPCRegionCode Code = {{ "{gid}", {rel.index}, FuncMappings, Originals, '
-                 f'{len(rel.addrs)}, AddrNames, Addrs, Deltas, {len(self.deltas)}, {rso_init}, {mods_init} }};\n\n'
+                 f'{len(rel.addrs)}, AddrNames, Addrs, Deltas, {len(self.deltas)}, {rso_init}, {mods_init}, '
+                 f'{dol_init}, "{rel.code_mods}" }};\n\n'
                  f'}}   // namespace {ns}\n')
         out(f'{ns}/ppc_func_mapping.cpp', ''.join(m))
 

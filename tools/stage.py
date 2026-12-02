@@ -9,10 +9,17 @@ nothing here changes it, and the runtime keeps reading the game's files from it.
 recompiler reads the staged copy instead (tools/regions.py Region.dol()), which is the base
 main.dol with the enabled patches applied. tools/build_generated.py runs this first.
 
-Patches, applied in this order (see tools/gecko.py for what happens to each code):
+Code mods (--mod <folder>, repeatable, in load order; tools/code_mods.py says what counts)
+come first: a mod's replacement main.dol (the first one in load order), then the mods' BPS/
+IPS patches (a BPS patch that isn't for this release's main.dol is skipped). Their C++
+hooks are listed for tools/recomp.py. The program applies the staged main.dol's changes when
+it loads main.dol (tools/recomp.py writes them into the generated code).
+
+Gecko codes, in this order (see tools/gecko.py for what happens to each code):
   1. the release's Gecko code files from recipe.json, "gecko": {"<game ID>": [file, ...]}
      (paths relative to the recipe folder)
   2. --gecko <game ID>=<file> arguments (any path; repeatable)
+  3. the code mods' Gecko files
 Only codes that write the game's code (.text) are baked in; inserted assembly (C2) is listed
 in out/<id>/staging/staged.json ("inserted") for tools/recomp.py to recompile into the
 function it hooks; the others are listed there too ("runtime", "unsupported") and printed
@@ -30,7 +37,9 @@ if __name__ == '__main__' and ('-h' in sys.argv or '--help' in sys.argv):
     print(__doc__)                             # before game_config, which needs RECOMP_GAME
     sys.exit(0)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import code_mods                               # noqa: E402
 import gecko                                   # noqa: E402
+import patches                                 # noqa: E402
 from dol import Dol                            # noqa: E402
 from game_config import CONFIG, game_file      # noqa: E402
 from regions import REGIONS                    # noqa: E402
@@ -68,15 +77,66 @@ def _write_if_changed(path, data):
         fp.write(data)
 
 
+def mod_args(argv):
+    """The code mods given with --mod <folder> (repeatable), in load order."""
+    mods = []
+    for i, a in enumerate(argv):
+        if a == '--mod' and i + 1 < len(argv):
+            if not os.path.isdir(argv[i + 1]):
+                sys.exit(f'--mod {argv[i + 1]}: not a folder')
+            mods.append(code_mods.CodeMod(argv[i + 1]))
+    return mods
+
+
+def apply_mods(region, mods, base):
+    """main.dol with the mods' replacement and patches applied, in load order, and a report
+    per mod: {name, fingerprint, applied: [...], skipped: [...]}."""
+    dol, reports = base, []
+    replaced_by = None
+    for m in mods:
+        rep = {'name': m.name, 'fingerprint': m.fingerprint(), 'for_release': m.for_release(region.game_id),
+               'applied': [], 'skipped': []}
+        reports.append(rep)
+        if not m.for_release(region.game_id):
+            rep['skipped'].append(f'made for {", ".join(m.releases)}, not {region.game_id}')
+            continue
+        if m.dol:
+            if replaced_by:
+                rep['skipped'].append(f'its main.dol: {replaced_by} comes first in the load order and replaces it too')
+            else:
+                with open(m.dol, 'rb') as fp:
+                    dol = fp.read()
+                replaced_by = m.name
+                rep['applied'].append('replaces main.dol')
+        for p in m.patches:
+            name = os.path.relpath(p, m.dir).replace(os.sep, '/')
+            with open(p, 'rb') as fp:
+                data = fp.read()
+            try:
+                dol = patches.apply(p, data, dol)
+                rep['applied'].append(f'patch {name}')
+            except patches.PatchError as e:
+                # a mod may bring one patch per release: the others don't fit this main.dol
+                rep['skipped'].append(f'patch {name}: {e}')
+        for p, why in m.unsupported:
+            rep['skipped'].append(f'{os.path.relpath(p, m.dir)}: {why}')
+    return dol, reports
+
+
 def stage(region, argv):
     """Writes out/<id>/staging/main.dol (+ staged.json) for one release; returns staged.json's content."""
     base_path = region.base_dol()
     with open(base_path, 'rb') as fp:
         base = fp.read()
+    mods = mod_args(argv)
+    modded, mod_reports = apply_mods(region, mods, base)
     files = gecko_files(region, argv)
+    for m in mods:
+        if m.for_release(region.game_id):
+            files += m.gecko_for(region.game_id)
     codes = [c for f in files for c in gecko.load(f)]
-    res = gecko.classify(codes, Dol(base_path)) if codes else gecko.Result()
-    staged = gecko.apply(base, Dol(base_path), res.baked) if res.baked else base
+    res = gecko.classify(codes, Dol(modded)) if codes else gecko.Result()
+    staged = gecko.apply(modded, Dol(modded), res.baked) if res.baked else modded
 
     os.makedirs(region.out('staging'), exist_ok=True)
     _write_if_changed(region.out('staging', 'main.dol'), staged)
@@ -86,6 +146,9 @@ def stage(region, argv):
         'staged_sha1': gecko.sha1(staged),
         'gecko_files': files,
         **res.to_json(),
+        # code mods: what each did here, and their C++ hooks (tools/recomp.py compiles them in)
+        'mods': mod_reports,
+        'hooks': [{'mod': m.name, 'file': p} for m in mods if m.for_release(region.game_id) for p in m.hooks],
     }
     _write_if_changed(region.out('staging', 'staged.json'), json.dumps(info, indent=1).encode() + b'\n')
     return info
@@ -96,6 +159,12 @@ def report(region, info):
     n = len(info['baked'])
     patched = 'unchanged copy of the install' if info['staged_sha1'] == info['base_sha1'] else f'{n} baked writes'
     print(f'{region.game_id}: staged main.dol ({patched})')
+    for m in info.get('mods', []):
+        print(f'  mod {m["name"]}: ' + ('; '.join(m['applied']) or 'no main.dol changes'))
+        for s in m['skipped']:
+            print(f'    skipped: {s}')
+    for hk in info.get('hooks', []):
+        print(f'  mod {hk["mod"]}: C++ hooks {os.path.basename(hk["file"])}')
     for c in info.get('inserted', []):
         print(f'  inserted: {c["code"]}: assembly at {c["addr"]} ({len(c["words"])} words), '
               'recompiled into the function there')

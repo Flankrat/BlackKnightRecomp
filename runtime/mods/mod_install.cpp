@@ -623,8 +623,10 @@ InstallResult ModInstall_Archive(const fs::path& archive, const InstallSource& s
     }
     if (!code.empty())
     {
-        res.message = std::format("{} changes the game's code ({}). The PC version runs recompiled code and cannot "
-                                  "load code patches, so it was not installed.",
+        res.message = std::format("{} changes the game's code ({}). The PC version runs recompiled code, so such a "
+                                  "mod has to be built into the program: put its folder in the mods folder and build "
+                                  "the game with it (tools/build_generated.py --mod <folder>, see the README). It was "
+                                  "not installed from here.",
                                   label, FileName(code[0]));
         LOG_WARN("mods: {} not installed: code patch {}", label, code[0]);
         return res;

@@ -5,7 +5,12 @@
 #include "gecko_engine.h"
 #include "../kernel/memory.h"
 #include "../log.h"
+#include "../mods/code_mods.h"
+#include "../mods/mods.h"
 #include "../platform/platform.h"
+
+#include <algorithm>
+#include <cctype>
 
 #include <atomic>
 #include <filesystem>
@@ -92,6 +97,29 @@ void Gecko_Init(const std::string& gameId, const std::string& dataDir)
                                                               : Gecko_ParseText(std::string(d.begin(), d.end()));
         LOG_INFO("Gecko: {} enabled code(s) in {}", c.size(), p.string());
         for (auto& x : c) codes.push_back(std::move(x));
+    }
+    // the Gecko codes of the enabled mods (their gecko/ files; code_mods.h), in load order.
+    // The parts that change the game's code are in the program only when it was built with
+    // the mod; the rest (writes to data, ifs, ...) runs here every frame.
+    for (const ModInfo& m : Mods_Loaded())
+    {
+        if (!m.enabled || !m.forRelease) continue;
+        for (const std::string& part : CodeMods_Scan(m.dir).parts)
+        {
+            if (part.rfind("Gecko codes ", 0) != 0) continue;
+            std::string rel = part.substr(12);
+            std::filesystem::path p = m.dir / std::filesystem::path(std::u8string(rel.begin(), rel.end()));
+            std::string stem = p.stem().string();
+            if (stem.size() == 6 && _stricmp(stem.c_str(), gameId.c_str()) != 0 &&
+                std::all_of(stem.begin(), stem.end(), [](unsigned char ch) { return isalnum(ch) != 0; }))
+                continue;   // a Dolphin <game ID>.ini for another release
+            std::vector<uint8_t> d = ReadFile(p);
+            std::vector<GeckoCode> c = Gecko_ParseGct(d, m.title);
+            if (c.empty()) c = Gecko_ParseText(std::string(d.begin(), d.end()));
+            for (auto& x : c) x.name = m.title + ": " + x.name;
+            LOG_INFO("Gecko: {} enabled code(s) from the mod {} ({})", c.size(), m.title, rel);
+            for (auto& x : c) codes.push_back(std::move(x));
+        }
     }
     if (codes.empty()) return;
     ReadTextSections(std::filesystem::path(dataDir) / "sys" / "main.dol");

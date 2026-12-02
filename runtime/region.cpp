@@ -89,6 +89,7 @@ bool Region_Select(const std::string& gameId, std::string& error)
 
 const GameRelease& Region_Current() { return *s_release; }
 const PPCRegionCode& Region_Code() { return *s_code; }
+bool Region_Selected() { return s_code != nullptr; }
 
 std::string Region_TitleDataDir()
 {

@@ -1,0 +1,35 @@
+#pragma once
+// Which parts of a mod change the game's code, and whether the running program was built
+// with the mod as it is now. The rules are tools/code_mods.py's (the build's): a
+// replacement main.dol (main.dol, sys/main.dol), BPS/IPS patches (*.bps, main.dol.ips, at
+// the top or in patches/), Gecko codes (gecko/*, *.gct at the top), C++ hooks (hooks/*.cpp),
+// or what mod.json's "code" names. The fingerprint is the build's too: SHA-1 over each code
+// part's path inside the mod ('/'-separated, sorted) and content.
+#include <filesystem>
+#include <string>
+#include <vector>
+
+struct CodeModInfo
+{
+    std::vector<std::string> parts;     // e.g. "patch main.dol.bps", "C++ hooks hooks/a.cpp"
+    std::vector<std::string> unsupported;   // patch files the build can't use yet
+    bool assets = false;                // also has replacement game files
+    std::string fingerprint;            // hex SHA-1, empty without code parts
+    bool HasCode() const { return !parts.empty(); }
+    // "asset", "code" or "hybrid"
+    const char* Kind() const { return parts.empty() ? "asset" : assets ? "hybrid" : "code"; }
+};
+
+CodeModInfo CodeMods_Scan(const std::filesystem::path& modDir);
+
+enum class CodeModBuild
+{
+    NotNeeded,   // no code parts
+    BuiltIn,     // the program was built with this mod as it is now
+    Outdated,    // built with it, but its code parts changed since
+    Missing,     // not built in
+};
+
+// Looks the mod folder up in the running release's "folder=fingerprint" list (the build
+// writes it, runtime/cpu/ppc_context.h PPCRegionCode::codeMods).
+CodeModBuild CodeMods_BuildState(const std::string& folder, const CodeModInfo& info);
