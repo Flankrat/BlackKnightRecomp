@@ -2,7 +2,9 @@
 // folders, without the game or the network:
 //  * the disc overlay on a small synthetic disc: load order, case-insensitive paths, disabled
 //    mods, mods for another release, files the disc does not have, larger and smaller
-//    replacements (FST offsets and sizes, partial reads) and the unmodded disc;
+//    replacements (FST offsets and sizes, partial reads) and the unmodded disc; patches for
+//    disc files (onto the installed file or a replacing mod's, damaged ones left out, the
+//    patch cache);
 //  * installing archives (zip and 7z written here, RAR from data/): mod folders, files/ layouts, texture packs,
 //    variants, code mods and Dolphin-only archives (refused), unsafe paths, updates, removal;
 //  * hostile input: injected or edited install records (gamebanana.json, the old .ini), device names, other formats,
@@ -29,6 +31,7 @@
 #include <archive_entry.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -37,6 +40,7 @@
 #include <map>
 #include <string>
 #include <clocale>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -223,6 +227,43 @@ static void OverlayTests()
     CHECK(Read(0x10280, 64) == std::string(64, 'D'));
     CHECK(Disc_ReadFileByPath("dir/b.bin", whole) && whole == std::string(200, 'B'));
 
+    // --- patches: Patcher patches dir/c.one (IPS, next to where the file goes) and a.bin
+    // (under patches/, applied to Alpha's replacement since Alpha comes first); its d.bin
+    // patch is damaged, so d.bin stays the installed one
+    {
+        Mods_SetCacheDir(tmp / "cache");
+        std::string ips = std::string("PATCH") + std::string("\0\0\0\0\2", 5) + "zz" + "EOF";
+        WriteFile(mods / "Patcher" / "dir" / "c.one.ips", ips);
+        WriteFile(mods / "Patcher" / "patches" / "a.bin.ips", ips);
+        WriteFile(mods / "Patcher" / "d.bin.ups", "UPS1 not really a patch at all");
+        std::vector<ModInfo> pl = Mods_Scan({ mods }, { { "Alpha", true }, { "Patcher", true } }, "RENE8P");
+        for (auto& m : pl) m.enabled = m.folder == "Alpha" || m.folder == "Patcher";
+        s_log.clear();
+        CHECK(Disc_Open(data.string(), "", pl));
+        CHECK(FstFile(Disc_Fst(), "c.one", off, size) && size == 50);
+        CHECK(Read(off, 4) == "zzCC");                                        // the installed file, patched
+        CHECK(FstFile(Disc_Fst(), "a.bin", off, size) && size == 300);
+        CHECK(Read(off, 4) == "zzaa");                                        // Alpha's file, patched
+        CHECK(FstFile(Disc_Fst(), "d.bin", off, size) && Read(off, 2) == "DD");
+        CHECK(Logged("Patcher") && Logged("d.bin.ups not applied"));
+        bool patcherUnknown = false;                                         // patches aren't unknown files
+        for (auto& l : s_log) patcherUnknown |= l.find("Patcher") != std::string::npos && l.find("not game files") != std::string::npos;
+        CHECK(!patcherUnknown);
+        // a second start uses the cached result; a changed patch makes a new one and the
+        // old one is removed from the cache
+        s_log.clear();
+        CHECK(Disc_Open(data.string(), "", pl));
+        CHECK(Logged("(cached)"));
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        WriteFile(mods / "Patcher" / "dir" / "c.one.ips", std::string("PATCH") + std::string("\0\0\0\0\1", 5) + "q" + "EOF");
+        CHECK(Disc_Open(data.string(), "", pl));
+        CHECK(FstFile(Disc_Fst(), "c.one", off, size) && Read(off, 2) == "qC");
+        size_t cached = 0;
+        for (auto& e : fs::directory_iterator(tmp / "cache", ec)) cached += e.is_regular_file(ec);
+        CHECK(cached == 2);                                                    // c.one and a.bin
+        fs::remove_all(mods / "Patcher", ec);
+    }
+
     // --- no mods folder at all
     CHECK(Mods_Scan({ tmp / "missing" }, settings, "RENE8P").empty());
 
@@ -352,11 +393,27 @@ static void InstallTests()
     r = ModInstall_Archive(arc / "tex2.zip", src(5, "Small Pack"), t);
     CHECK(r.ok && r.textureFolders.size() == 1 && r.textureFolders[0] == "RENE8P/Small Pack");
 
-    // code mods are refused, Dolphin-only archives too
-    WriteArchive(arc / "code.zip", false, { { "Knights/sys/main.dol", "DOL" }, { "Knights/a.bin", "A" } });
+    // code mods are installed with a note that they need a build; patches for game files
+    // go with the mod's files; patches for the whole disc image are refused; Dolphin-only
+    // archives too
+    WriteArchive(arc / "code.zip", false, { { "Knights/sys/main.dol", "DOL" }, { "Knights/a.bin", "A" },
+                                            { "Knights/hooks/speed.cpp", "// hook" } });
     r = ModInstall_Archive(arc / "code.zip", src(6, "Knights"), t);
     printf("  -> %s\n", r.message.c_str());
-    CHECK(!r.ok && r.message.find("code") != std::string::npos && !fs::exists(t.modsDir / "Knights"));
+    CHECK(r.ok && fs::exists(t.modsDir / "Knights" / "sys" / "main.dol") && fs::exists(t.modsDir / "Knights" / "hooks" / "speed.cpp"));
+    CHECK(std::any_of(r.notes.begin(), r.notes.end(), [](const std::string& n) { return n.find("changes the game's code") != std::string::npos; }));
+    WriteArchive(arc / "dolpatch.zip", false, { { "Speedup v2/main.dol.xdelta", "x" } });
+    r = ModInstall_Archive(arc / "dolpatch.zip", src(15, "Speedup"), t);
+    CHECK(r.ok && fs::exists(t.modsDir / "Speedup v2" / "main.dol.xdelta"));
+    WriteArchive(arc / "filepatch.zip", false, { { "Recolor/files/dir/c.one.bps", "p" }, { "Recolor/patches/d.bin.ups", "q" } });
+    r = ModInstall_Archive(arc / "filepatch.zip", src(16, "Recolor"), t);
+    printf("  -> %s\n", r.message.c_str());
+    CHECK(r.ok && fs::exists(t.modsDir / "Recolor" / "files" / "dir" / "c.one.bps") &&
+          fs::exists(t.modsDir / "Recolor" / "patches" / "d.bin.ups") && r.notes.empty());
+    WriteArchive(arc / "iso.zip", false, { { "Hack/Hack v1.0 (USA).xdelta", "x" }, { "Hack/readme.txt", "patch your ISO" } });
+    r = ModInstall_Archive(arc / "iso.zip", src(17, "Hack"), t);
+    printf("  -> %s\n", r.message.c_str());
+    CHECK(!r.ok && r.message.find("whole disc image") != std::string::npos && !fs::exists(t.modsDir / "Hack"));
     WriteArchive(arc / "gecko.zip", false, { { "GameSettings/RENE8P.ini", "[Gecko]\n$Moon jump\n" } });
     r = ModInstall_Archive(arc / "gecko.zip", src(7, "Codes"), t);
     printf("  -> %s\n", r.message.c_str());
@@ -409,10 +466,10 @@ static void InstallTests()
             if (x.modId == id) return &x;
         return nullptr;
     };
-    CHECK(recs.size() == 10);   // 1 2 3 4 5 10 11 12 13 14 (1 only once)
+    CHECK(recs.size() == 13);   // 1 2 3 4 5 6 10 11 12 13 14 15 16 (1 only once)
     CHECK(rec(1) && rec(1)->fileId == 11 && rec(1)->fileAdded == 2000 && rec(1)->mods.size() == 1);
     CHECK(rec(4) && rec(4)->textures.size() == 1 && rec(4)->mods.empty());
-    CHECK(!rec(6) && !rec(7) && !rec(8) && !rec(9));
+    CHECK(rec(6) && !rec(7) && !rec(8) && !rec(9) && !rec(17));
 
     // what the game makes of it
     std::vector<ModInfo> list = Mods_Scan({ t.modsDir }, {}, "RENE8P");
@@ -433,7 +490,7 @@ static void InstallTests()
     CHECK(ModInstall_RemoveFolder(t, "Cool Skin", msg) && !fs::exists(t.modsDir / "Cool Skin"));
     CHECK(!ModInstall_RemoveFolder(t, "", msg) && !ModInstall_RemoveFolder(t, "..", msg) && fs::exists(t.modsDir));
     recs = ModInstall_Records(t.modsDir);
-    CHECK(recs.size() == 8 && !rec(1) && !rec(4));
+    CHECK(recs.size() == 11 && !rec(1) && !rec(4));
     CHECK(fs::exists(t.modsDir / "Hand Made" / "a.bin"));   // untouched
     CHECK(!fs::exists(t.modsDir / ".staging"));
 

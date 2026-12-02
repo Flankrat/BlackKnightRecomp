@@ -4,6 +4,7 @@
 // release and with it the game (Region_Select). Nothing is selected before that.
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <utility>
 
@@ -26,11 +27,18 @@ struct GameInfo
     // (cores/x360, cores/xbox): its path next to this exe without the extension,
     // e.g. "cores/x360/FreeRidersRecomp". Empty for the games this exe runs itself.
     const char* program;
+    // its console: the recipe's folder (recipes/<console>/<game>): "gc", "wii", "x360", "xbox"
+    const char* console;
 };
 
 // A game this exe doesn't run itself: the launcher installs it and starts its program
 // (runtime/external.cpp)
 inline bool Game_IsExternal(const GameInfo* g) { return g && g->program && *g->program; }
+
+// Which console a game is from. The settings, launcher and Mods tab show only what applies
+// to the chosen game; together with AppInfo::kHas* (app_info.h) what no game of the build
+// uses is left out of the build.
+inline bool Game_Is(const GameInfo* g, const char* console) { return g && g->console && !strcmp(g->console, console); }
 
 extern const GameInfo* const kGames[];   // every game in this exe
 extern const size_t kGameCount;

@@ -55,6 +55,37 @@ class CodeModTest(unittest.TestCase):
         self.assertEqual(sorted(os.path.basename(p) for p in m.gecko_for('G8MP01')), ['all.txt', 'codes.gct'])
         self.assertEqual([os.path.basename(p) for p in m.hooks], ['a.cpp'])   # only hooks/ itself
 
+    def test_patch_kinds(self):
+        k = code_mods.patch_kind
+        self.assertEqual([k('main.dol.xdelta'), k('patches/main.dol.ups'), k('sys/main.dol.bps')], ['dol'] * 3)
+        self.assertEqual([k('MyMod.bps'), k('patches/v2.ups')], ['dol', 'dol'])      # unnamed: by checksum
+        self.assertEqual([k('rel/aaa.rel.bps'), k('files/rel/gor.rel.xdelta'), k('patches/x.rso.ips')], ['module'] * 3)
+        self.assertEqual([k('files/a.bin.ips'), k('dir/c.one.vcdiff'), k('patches/b.tpl.bps')], ['asset'] * 3)
+        self.assertEqual([k('Hack v1.0.xdelta'), k('fix.ips'), k('sub/x.bps'), k('game.ppf')], [None] * 4)
+
+    def test_modules_and_file_patches(self):
+        m = self.mod('r', {'rel/aaa.rel.xdelta': 'p', 'files/rel/gor.rel': 'r', 'files/a.bin.ips': 'i',
+                           'iso.xdelta': 'x'})
+        self.assertEqual(m.kind(), 'hybrid')            # the .ips for a.bin is applied by the program
+        self.assertEqual(sorted((t, w) for t, w, _ in m.module_parts()),
+                         [('rel/aaa.rel', '.xdelta'), ('rel/gor.rel', 'file')])
+        self.assertEqual([os.path.basename(p) for p, _ in m.unsupported], ['iso.xdelta'])
+        fp = m.fingerprint()
+        write(m.dir, 'rel/aaa.rel.xdelta', 'q')         # a module patch is a code part
+        self.assertNotEqual(code_mods.CodeMod(m.dir).fingerprint(), fp)
+
+    def test_modded_file_like_the_program(self):
+        os.environ.setdefault('RECOMP_GAME', 'thousandyeardoor')
+        import stage
+        orig = b'ABCDEFGH'
+        ips = b'PATCH' + b'\x00\x00\x00\x00\x01Z' + b'EOF'
+        a = self.mod('a', {'files/rel/x.rel': b'REPLACED', 'patches/rel/x.rel.ips': ips})
+        b = self.mod('b', {'rel/X.REL.ips': b'PATCH' + b'\x00\x00\x01\x00\x01Y' + b'EOF'})
+        data, notes = stage.modded_file([a, b], 'G8ME01', 'rel/x.rel', orig)
+        self.assertEqual(data, b'ZYPLACED')            # a's file, then a's and b's patches in order
+        self.assertEqual(len(notes), 3)
+        self.assertEqual(stage.modded_file([], 'G8ME01', 'rel/x.rel', orig), (orig, []))
+
     def test_manifest_names_the_parts(self):
         m = self.mod('j', {'mod.json': '{"title": "J", "releases": ["g8me01"], '
                                        '"code": {"patches": ["p/x.bps"], "hooks": ["src/h.cpp"]}}',

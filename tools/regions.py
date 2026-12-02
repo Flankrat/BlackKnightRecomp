@@ -77,11 +77,23 @@ class Region:
                 return json.load(fp)
         return None
 
+    def recipe_modules(self):
+        """The recipe's "modules" entries only (see modules())."""
+        return self._modules
+
     def modules(self):
         """The modules this release links one at a time at the same place (recipe "modules":
         entries like "module"'s, each with a "name"), recompiled each on its own
-        (tools/modules.py writes them to out/<id>/modules/<name>/); [] if none."""
-        return self._modules
+        (tools/modules.py writes them to out/<id>/modules/<name>/); [] if none. Then the
+        modules code mods change (tools/stage.py, staged.json "mod_modules": "<name>~<mod>",
+        linked at the same place as the one they change), so the original and the modded
+        one both run recompiled."""
+        staged = self.out('staging', 'staged.json')
+        extra = []
+        if os.path.exists(staged):
+            with open(staged, encoding='utf-8') as fp:
+                extra = json.load(fp).get('mod_modules', [])
+        return self._modules + extra
 
     def dump(self, name):
         """A memory dump (mem1_dump.bin / mem2_dump.bin) of this release: out/<id>/ (taken by

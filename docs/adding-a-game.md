@@ -123,12 +123,32 @@ folder has without building anything. The rules for what counts as a code part a
 | Part | Where in the mod folder | What the build does |
 |---|---|---|
 | replacement main.dol | `sys/main.dol` or `main.dol` | the first one in load order replaces the release's main.dol |
-| patches | `*.bps` or `main.dol.ips`, top level or `patches/` | applied to main.dol in order (a BPS patch checks the file's CRC32, so it only goes on the release it was made for) |
+| patches for main.dol | `main.dol.<bps\|ups\|ips\|xdelta\|vcdiff>`, or an unnamed `.bps`/`.ups`, top level or `patches/` | applied to main.dol in order (BPS and UPS check the file's CRC32, so an unnamed one only goes on the release it was made for) |
+| code modules | a `.rel`/`.rso` file, or a patch named after one (`rel/aaa.rel.xdelta`) | the modded module is linked like the original and recompiled next to it (below) |
 | Gecko codes | `gecko/*.gct\|txt\|ini` or a top-level `.gct` | added like `--gecko`; an `.ini` named for another game ID is skipped |
 | C++ hooks | `hooks/*.cpp` | compiled into the program (below) |
 
-An optional `mod.json` can list them itself (`"code": {"dol", "patches", "gecko",
-"hooks"}`, paths relative to the mod folder); then only what it names counts.
+A patch named after any other game file (`files/a.bin.ips`, `patches/b.tpl.bps`) isn't a
+code part: the program applies it itself when it loads the file (`runtime/mods/mods.cpp`), no
+build needed. An unnamed IPS or xdelta patch says nothing about its file and isn't used; a
+`.ppf` is for disc images. The formats are read by `runtime/mods/patch_apply.cpp` (xdelta
+with the xdelta3 library, every secondary compressor) and by `tools/patches.py` (BPS, UPS,
+IPS, xdelta without or with LZMA secondary compression; the others through
+`out/recomparch_patch`, the program's own code).
+
+An optional `mod.json` can list them itself (`"code": {"dol", "patches", "gecko", "hooks",
+"modules"}`, paths relative to the mod folder); then only what it names counts.
+
+**Modded code modules.** For each module of the recipe (`"module"`, `"modules"`) whose file
+a code mod replaces or patches (or the archive holding it, for `x.cvm:name`), `tools/stage.py`
+makes the file as the program will load it (`modded_file`: the first replacement in load
+order, then every mod's patches), links it at the same place and adds it to
+`out/<game ID>/staging/staged.json` as `"<name>~<mod>"`. `Region.modules()` lists those after
+the recipe's, so `tools/modules.py` and `tools/recomp.py` treat it like any module that takes
+turns at one place: the program hashes the code in memory and runs the original's or the
+modded one's recompiled code, whichever is loaded (also for a release's single `"module"`:
+the modded one is tried when the code there isn't the original). A modded module whose code
+is the same as the original's (only its data changed) needs nothing recompiled.
 
 **Patched main.dol.** `tools/stage.py` applies the replacement and patches, then recompiles
 the result like any main.dol. The data parts the patches changed are also needed at run
@@ -157,6 +177,10 @@ RECOMP_HOOK_REPLACE(0x8029D84C, my_time)
 {
     RECOMP_CALL_ORIGINAL(my_time);
 }
+
+// a function of a code module: <module name>:<address or name>; it hooks the module's
+// modded versions (<name>~<mod>) too, which sit at the same place
+RECOMP_HOOK_BEFORE(dmo:0x805BC758, dmo_prolog) { /* ... */ }
 ```
 
 The generator wraps a hooked function: the befores, then the replacement (or the
@@ -171,9 +195,32 @@ over the mod's code parts) in the generated code. The Mods tab compares that wit
 folder: **built in**, **changed, rebuild** (its code parts changed since the build) or
 **needs a rebuild** (not in the build). The asset files of a code mod load like any mod.
 
-Not supported yet: xdelta/vcdiff/UPS patches, IPS patches for other files, and patches or
-hooks for `.rel` modules. Tests: `python -m unittest discover -s tools/tests`
-(`test_patches.py`, `test_code_mods.py`).
+The GameBanana installer (`runtime/mods/mod_install.cpp`) installs code mods with a note
+that they need a build; it refuses only patches for a whole disc image (named after no game
+file and not main.dol; for BPS/UPS: made for something larger than 64 MiB). Tests:
+`python -m unittest discover -s tools/tests` (`test_patches.py`, `test_code_mods.py`),
+`recomparch_patch_test` (the C++ patch code) and `recomparch_mods_test` (patches in the disc
+overlay, the installer).
+
+## The program's icon
+
+`tools/build_generated.py` makes the game's own picture into `generated/<game>/icon/`
+(`tools/game_icon.py`; not committed, it is the game's), and a one-game build puts it into
+the exe (Windows: resource 1, which the launcher and game windows load) or next to it as
+`<program>.png` (Linux: the windows load it). The Xbox cores do the same at configure time
+(`cmake/game_icon.cmake`). Where the picture comes from:
+
+- GameCube: `opening.bnr`'s 96x32 banner.
+- Wii: the Wii Menu icon's pictures (`opening.bnr` → `meta/icon.bin` → `arc/timg/*.tpl`): the
+  one named `logo` for the release's region, else the most colourful. When that is wrong
+  (Black Knight keeps its logo in one texture with the Japanese subtitle), the recipe names
+  the pieces: `"icon": [{"texture": "x.tpl", "band": 0, "regions": "EP"}, ...]`, stacked top
+  to bottom (`band`: the n-th picture of a texture holding several above each other;
+  `regions`: the game ID 4th characters it is for). `python tools/game_icon.py game/<ID>
+  --list` lists the pictures.
+- Xbox 360: the title picture in `default.xex` (the title's XDBF resource, decrypted with the
+  public retail key by `tools/aes.py`; LZX-compressed executables aren't read).
+- Xbox: `default.xbe`'s `$$XTIMAGE` (an XPR0 texture, DXT1/3/5 or ARGB).
 
 ## Adding a game
 

@@ -1,0 +1,178 @@
+// recomparch_patch_test: checks runtime/mods/patch_apply.cpp (BPS, UPS, IPS, xdelta) on
+// made-up data. The BPS and IPS cases are the same as tools/tests/test_patches.py's.
+#include "mods/patch_apply.h"
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+static int s_failed = 0;
+#define CHECK(c)                                                    \
+    do                                                              \
+    {                                                               \
+        if (c) printf("PASS %s\n", #c);                             \
+        else { printf("FAIL %s (line %d)\n", #c, __LINE__); s_failed++; } \
+    } while (0)
+
+using Bytes = std::vector<uint8_t>;
+
+static Bytes B(const std::string& s) { return Bytes(s.begin(), s.end()); }
+
+// a BPS/UPS number (the inverse of the reader)
+static void Enc(Bytes& p, uint64_t n)
+{
+    for (;;)
+    {
+        uint8_t x = n & 0x7F;
+        n >>= 7;
+        if (!n)
+        {
+            p.push_back(0x80 | x);
+            return;
+        }
+        p.push_back(x);
+        n--;
+    }
+}
+
+static void Le32(Bytes& p, uint32_t v)
+{
+    for (int i = 0; i < 4; i++) p.push_back((uint8_t)(v >> (8 * i)));
+}
+
+// The three CRC32s that end a BPS/UPS patch
+static void Footer(Bytes& p, const Bytes& src, const Bytes& dst)
+{
+    Le32(p, Patch_Crc32(src.data(), src.size()));
+    Le32(p, Patch_Crc32(dst.data(), dst.size()));
+    Le32(p, Patch_Crc32(p.data(), p.size()));
+}
+
+struct Action { int action; uint32_t length; Bytes data; int64_t rel; };
+
+static Bytes Bps(const Bytes& src, const Bytes& dst, const std::vector<Action>& acts, const std::string& meta = "")
+{
+    Bytes p = B("BPS1");
+    Enc(p, src.size());
+    Enc(p, dst.size());
+    Enc(p, meta.size());
+    p.insert(p.end(), meta.begin(), meta.end());
+    for (auto& a : acts)
+    {
+        Enc(p, ((uint64_t)(a.length - 1) << 2) | a.action);
+        if (a.action == 1) p.insert(p.end(), a.data.begin(), a.data.end());
+        if (a.action >= 2) Enc(p, ((uint64_t)(a.rel < 0 ? -a.rel : a.rel) << 1) | (a.rel < 0));
+    }
+    Footer(p, src, dst);
+    return p;
+}
+
+// A UPS patch from source to target: XOR runs separated by unchanged bytes
+static Bytes Ups(const Bytes& src, const Bytes& dst)
+{
+    Bytes p = B("UPS1");
+    Enc(p, src.size());
+    Enc(p, dst.size());
+    size_t i = 0, last = 0;
+    auto at = [](const Bytes& b, size_t k) -> uint8_t { return k < b.size() ? b[k] : 0; };
+    while (i < dst.size())
+    {
+        if (at(src, i) == dst[i])
+        {
+            i++;
+            continue;
+        }
+        Enc(p, i - last);
+        while (i < dst.size() && at(src, i) != dst[i]) p.push_back(at(src, i) ^ dst[i++]);
+        p.push_back(0);   // the end of the run: one unchanged byte
+        last = ++i;
+    }
+    Footer(p, src, dst);
+    return p;
+}
+
+static bool Apply(PatchFormat f, const Bytes& patch, const Bytes& src, Bytes& out, std::string& err)
+{
+    err.clear();
+    return Patch_Apply(f, patch, src, out, err);
+}
+
+int main()
+{
+    const Bytes src = B("ABCDEFGHIJ"), dst = B("ABCxyzABCABCABC");
+    Bytes out;
+    std::string err;
+
+    // BPS: every action (SourceRead, TargetRead, SourceCopy, overlapping TargetCopy)
+    Bytes bps = Bps(src, dst, { { 0, 3, {}, 0 }, { 1, 3, B("xyz"), 0 }, { 2, 3, {}, 0 }, { 3, 6, {}, 6 } }, "note");
+    CHECK(Apply(PatchFormat::Bps, bps, src, out, err) && out == dst);
+    CHECK(!Apply(PatchFormat::Bps, bps, B("ABCDEFGHIX"), out, err) && err.find("another file") != std::string::npos);
+    Bytes damaged = bps;
+    damaged[10] ^= 1;
+    CHECK(!Apply(PatchFormat::Bps, damaged, src, out, err));
+    Bytes jij = Bps(src, B("JIJ"), { { 2, 1, {}, 9 }, { 2, 1, {}, -2 }, { 2, 1, {}, 0 } });
+    CHECK(Apply(PatchFormat::Bps, jij, src, out, err) && out == B("JIJ"));
+
+    // IPS: a record, a run past the end, the truncation extension, a cut-off patch
+    Bytes ips = B("PATCH");
+    for (uint8_t c : { 0, 0, 1, 0, 2 }) ips.push_back(c);
+    ips.push_back('x'); ips.push_back('y');
+    for (uint8_t c : { 0, 0, 8, 0, 0, 0, 4 }) ips.push_back(c);
+    ips.push_back('Z');
+    for (char c : std::string("EOF")) ips.push_back((uint8_t)c);
+    CHECK(Apply(PatchFormat::Ips, ips, src, out, err) && out == B("AxyDEFGHZZZZ"));
+    Bytes cut = B("PATCHEOF");
+    for (uint8_t c : { 0, 0, 4 }) cut.push_back(c);
+    CHECK(Apply(PatchFormat::Ips, cut, src, out, err) && out == B("ABCD"));
+    CHECK(!Apply(PatchFormat::Ips, B("PATCH\x00\x00"), src, out, err));
+
+    // UPS: growing and shrinking files, and the checks
+    Bytes ups = Ups(src, dst);
+    CHECK(Apply(PatchFormat::Ups, ups, src, out, err) && out == dst);
+    Bytes shorter = B("ABQDE");
+    CHECK(Apply(PatchFormat::Ups, Ups(src, shorter), src, out, err) && out == shorter);
+    CHECK(!Apply(PatchFormat::Ups, ups, B("ABCDEFGHIX"), out, err) && err.find("another file") != std::string::npos);
+
+    // xdelta (VCDIFF): made by xdelta3 itself with each secondary compressor, applied back;
+    // a bigger file so the compressors have something to do
+    Bytes big, bigDst;
+    for (int i = 0; i < 200000; i++) big.push_back((uint8_t)((i * 7) ^ (i >> 5)));
+    bigDst = big;
+    for (int i = 1000; i < 1100; i++) bigDst[i] = 0xEE;
+    // new data the source doesn't have: letters from a small alphabet in no repeating order,
+    // so the patch carries ~20 KB of data the secondary compressors (Huffman, LZMA) shrink
+    Bytes text;
+    uint32_t lcg = 12345;
+    for (int i = 0; i < 20000; i++)
+    {
+        lcg = lcg * 1103515245u + 12345u;
+        text.push_back("etaoinshrdlu \n"[(lcg >> 16) % 14]);
+    }
+    bigDst.insert(bigDst.begin() + 50000, text.begin(), text.end());
+    bigDst.resize(bigDst.size() - 777);
+    size_t plain = 0;
+    for (const char* sec : { "none", "djw", "fgk", "lzma" })
+    {
+        Bytes vcd;
+        bool made = Patch_MakeVcdiff(big, bigDst, sec, vcd, err);
+        printf("  %s: %zu-byte patch\n", sec, vcd.size());
+        CHECK(made && vcd.size() > 20000 / 2);
+        // with a secondary compressor the patch is smaller than without: it was really used
+        if (plain) CHECK(vcd.size() < plain * 9 / 10);
+        else plain = vcd.size();
+        CHECK(Apply(PatchFormat::Vcdiff, vcd, big, out, err) && out == bigDst);
+        // another source: the per-window checksum catches it
+        Bytes other = big;
+        other[60000] ^= 0xFF;
+        CHECK(!Apply(PatchFormat::Vcdiff, vcd, other, out, err));
+    }
+    CHECK(!Apply(PatchFormat::Vcdiff, B("not a patch"), src, out, err));
+
+    // names
+    CHECK(Patch_FormatOf("rel/AAA.REL.BPS") == PatchFormat::Bps && Patch_FormatOf("x.xdelta") == PatchFormat::Vcdiff);
+    CHECK(Patch_FormatOf("game.ppf") == PatchFormat::None && Patch_TargetName("rel/aaa.rel.ups") == "rel/aaa.rel");
+    CHECK(Patch_TargetName("main.dol") == "");
+
+    printf(s_failed ? "%d FAILED\n" : "ALL PASSED (0 failed)\n", s_failed);
+    return s_failed ? 1 : 0;
+}

@@ -91,7 +91,13 @@ def write_module(region, begin, img, data, extra, outdir=None):
 
 def read_module(region, spec):
     """The module file's bytes: a path in the install, or "archive.cvm:name"; unpacked if
-    the entry says it is compressed."""
+    the entry says it is compressed. A module a code mod changes (tools/stage.py) comes
+    unpacked: "raw" (the bytes) or "path" (out/<id>/staging/modules/<name>.bin)."""
+    if spec.get('raw') is not None:
+        return spec['raw']
+    if spec.get('path'):
+        with open(spec['path'], 'rb') as fp:
+            return fp.read()
     path, _, inner = spec['file'].partition(':')
     full = os.path.join(region.data_dir(), *path.split('/'))
     data = cvm.read(full, inner) if inner else open(full, 'rb').read()

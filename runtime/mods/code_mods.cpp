@@ -1,6 +1,7 @@
 // Code parts of a mod and whether the program was built with them (see code_mods.h; the
 // same rules as tools/code_mods.py, which the build uses).
 #include "code_mods.h"
+#include "patch_apply.h"
 #include "../cpu/ppc_context.h"
 #include "../platform/sha1.h"
 #include "../region.h"
@@ -44,6 +45,38 @@ bool In(const std::string& s, std::initializer_list<const char*> list)
         if (s == x) return true;
     return false;
 }
+
+bool EndsWith(const std::string& s, const char* e)
+{
+    size_t n = strlen(e);
+    return s.size() >= n && s.compare(s.size() - n, n, e) == 0;
+}
+
+// What a patch in a mod is for (tools/code_mods.py's patch_kind, the same rules): main.dol
+// (named main.dol.<ext>, or an unnamed .bps/.ups at the top or in patches/), a module
+// (named after a .rel/.rso), another file (applied when the game loads it), or nothing
+enum class PatchFor { None, Dol, Module, Asset };
+PatchFor PatchKind(const std::string& rel)
+{
+    std::string low = Lower(rel);
+    PatchFormat f = Patch_FormatOf(low);
+    if (f == PatchFormat::None) return PatchFor::None;
+    std::string target = Patch_TargetName(low);
+    for (const char* prefix : { "files/", "patches/" })
+        if (target.rfind(prefix, 0) == 0) target = target.substr(strlen(prefix));
+    std::string last = target.substr(target.rfind('/') == std::string::npos ? 0 : target.rfind('/') + 1);
+    if (last == "main.dol") return PatchFor::Dol;
+    if (EndsWith(last, ".rel") || EndsWith(last, ".rso")) return PatchFor::Module;
+    size_t dot = last.rfind('.');
+    std::string ext = dot == std::string::npos ? "" : last.substr(dot + 1);
+    bool alnum = !ext.empty() && ext.size() <= 5 &&
+                 std::all_of(ext.begin(), ext.end(), [](unsigned char c) { return std::isalnum(c); });
+    bool digits = std::all_of(ext.begin(), ext.end(), [](unsigned char c) { return std::isdigit(c); });
+    if (alnum && !digits) return PatchFor::Asset;
+    std::string folder = low.rfind('/') == std::string::npos ? "" : low.substr(0, low.rfind('/'));
+    if ((f == PatchFormat::Bps || f == PatchFormat::Ups) && (folder.empty() || folder == "patches")) return PatchFor::Dol;
+    return PatchFor::None;
+}
 }   // namespace
 
 CodeModInfo CodeMods_Scan(const fs::path& modDir)
@@ -68,12 +101,13 @@ CodeModInfo CodeMods_Scan(const fs::path& modDir)
                 manifest = true;
                 const auto& c = m["code"];
                 if (c.contains("dol") && c["dol"].is_string()) add(c["dol"].get<std::string>(), "replaces main.dol:");
-                for (const char* key : { "patches", "gecko", "hooks" })
+                for (const char* key : { "patches", "gecko", "hooks", "modules" })
                     if (c.contains(key) && c[key].is_array())
                         for (auto& v : c[key])
                             if (v.is_string())
                                 add(v.get<std::string>(), !strcmp(key, "patches") ? "patch" :
-                                                         !strcmp(key, "gecko") ? "Gecko codes" : "C++ hooks");
+                                                         !strcmp(key, "gecko") ? "Gecko codes" :
+                                                         !strcmp(key, "modules") ? "module" : "C++ hooks");
             }
         }
         catch (...) {}   // a broken mod.json: the folder's layout decides
@@ -96,11 +130,18 @@ CodeModInfo CodeMods_Scan(const fs::path& modDir)
             continue;
         }
         if (low == "main.dol" && (dir.empty() || dir == "sys")) add(rel, "replaces main.dol:");
-        else if (In(ext, { ".bps", ".ips", ".xdelta", ".vcdiff", ".ups", ".ppf" }) && (dir.empty() || dir == "patches"))
+        else if (Patch_FormatOf(low) != PatchFormat::None || ext == ".ppf")
         {
-            if (ext == ".bps" || low == "main.dol.ips") add(rel, "patch");
-            else info.unsupported.push_back(rel);
+            switch (PatchKind(rel))
+            {
+            case PatchFor::Dol: add(rel, "patch"); break;
+            case PatchFor::Module: add(rel, "module patch"); break;
+            case PatchFor::Asset: info.assets = true; break;   // applied when the game loads the file
+            default: info.unsupported.push_back(rel); break;
+            }
         }
+        else if (ext == ".rel" || ext == ".rso")
+            add(rel, "replaces module:");   // the game loads it like any file; the build recompiles it
         else if ((dir == "gecko" && In(ext, { ".gct", ".txt", ".ini" })) || (dir.empty() && ext == ".gct"))
             add(rel, "Gecko codes");
         else if (dir == "hooks" && ext == ".cpp")

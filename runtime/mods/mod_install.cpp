@@ -1,5 +1,6 @@
 #include "mod_install.h"
 #include "mods.h"
+#include "patch_apply.h"
 #include "../log.h"
 #include "../platform/platform.h"
 
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <format>
 #include <fstream>
@@ -275,6 +277,25 @@ std::string Ext(const std::string& name)
     size_t dot = name.rfind('.');
     size_t slash = name.rfind('/');
     return dot == std::string::npos || (slash != std::string::npos && dot < slash) ? "" : Lower(name.substr(dot));
+}
+
+// A BPS or UPS patch made for a file smaller than 64 MiB: a main.dol (applied by its
+// checksum at build time), not a whole disc image. Other formats don't say.
+bool PatchedFileIsSmall(const fs::path& patch)
+{
+    std::ifstream f(patch, std::ios::binary);
+    uint8_t head[16] = {};
+    f.read((char*)head, sizeof(head));
+    if (memcmp(head, "BPS1", 4) != 0 && memcmp(head, "UPS1", 4) != 0) return false;
+    uint64_t size = 0, shift = 1;   // the source size: the same number format as the patch's
+    for (int i = 4; i < 16; i++)
+    {
+        size += (uint64_t)(head[i] & 0x7F) * shift;
+        if (head[i] & 0x80) return size < (64ull << 20);
+        shift <<= 7;
+        size += shift;
+    }
+    return false;
 }
 
 std::string FileName(const std::string& rel)
@@ -575,13 +596,52 @@ InstallResult ModInstall_Archive(const fs::path& archive, const InstallSource& s
     // what the archive holds
     std::map<std::string, int> roots;            // game-file mirror root -> files
     std::map<std::string, std::string> texRoots; // texture pack folder -> game ID folder name ("" if none)
-    std::vector<std::string> code, cheats, dolphin, riivolution;
+    std::vector<std::string> code, buildParts, cheats, dolphin, riivolution;
+    // where a code part's mod folder starts: above sys/, patches/ or hooks/, else its folder
+    auto codeRoot = [](const std::vector<std::string>& parts) {
+        for (size_t k = 0; k + 1 < parts.size(); k++)
+        {
+            std::string p = Lower(parts[k]);
+            if (p == "sys" || p == "patches" || p == "hooks") return Join(parts, 0, k);
+        }
+        return Join(parts, 0, parts.size() - 1);
+    };
     for (auto& rel : files)
     {
         std::vector<std::string> parts = Split(rel);
         std::string name = Lower(parts.back()), ext = Ext(rel);
-        if (ext == ".dol" || ext == ".elf" || ext == ".xdelta" || ext == ".bps" || ext == ".ips" || ext == ".ppf" ||
-            ext == ".vcdiff")
+        // a patch (runtime/mods/patch_apply.h) named after a disc file: it goes with the
+        // mod's game files (applied when the game loads); one named after main.dol needs a
+        // build; one for nothing the game has is for the whole disc image
+        std::string target = Patch_TargetName(rel);
+        if (!target.empty())
+        {
+            std::vector<std::string> tp = Split(target);
+            bool forFile = false;
+            for (size_t k = 0; k < tp.size() && !forFile; k++)
+                if (disc.count(Lower(Join(tp, k, tp.size()))))
+                {
+                    size_t r = k > 0 && Lower(tp[k - 1]) == "patches" ? k - 1 : k;   // <mod>/patches/<file>.bps
+                    roots[Join(tp, 0, r)]++;
+                    forFile = true;
+                }
+            if (forFile) continue;
+            if (Lower(tp.back()) == "main.dol" || PatchedFileIsSmall(staging / FromUtf8(rel)))
+            {
+                buildParts.push_back(rel);
+                roots[codeRoot(parts)]++;
+            }
+            else
+                code.push_back(rel);
+            continue;
+        }
+        if (name == "main.dol" || (ext == ".cpp" && parts.size() > 1 && Lower(parts[parts.size() - 2]) == "hooks"))
+        {
+            buildParts.push_back(rel);
+            roots[codeRoot(parts)]++;
+            continue;
+        }
+        if (ext == ".dol" || ext == ".elf" || ext == ".ppf")
         {
             code.push_back(rel);
             continue;
@@ -623,14 +683,18 @@ InstallResult ModInstall_Archive(const fs::path& archive, const InstallSource& s
     }
     if (!code.empty())
     {
-        res.message = std::format("{} changes the game's code ({}). The PC version runs recompiled code, so such a "
-                                  "mod has to be built into the program: put its folder in the mods folder and build "
-                                  "the game with it (tools/build_generated.py --mod <folder>, see the README). It was "
-                                  "not installed from here.",
+        res.message = std::format("{} is a patch for the whole disc image or a program file ({}), which the PC version "
+                                  "can't use as a mod: it needs patches for the game's files (or its main.dol). It "
+                                  "was not installed.",
                                   label, FileName(code[0]));
-        LOG_WARN("mods: {} not installed: code patch {}", label, code[0]);
+        LOG_WARN("mods: {} not installed: {}", label, code[0]);
         return res;
     }
+    if (!buildParts.empty())
+        res.notes.push_back(std::format("This mod changes the game's code ({}): it takes effect once the game is built "
+                                        "with it (tools/build_generated.py --mod <its folder>, see the README); the Mods "
+                                        "tab shows when it is built in.",
+                                        FileName(buildParts[0])));
     if (!riivolution.empty())
     {
         res.message = std::format("{} is a Riivolution patch, which the PC version does not support; it was not installed.", label);

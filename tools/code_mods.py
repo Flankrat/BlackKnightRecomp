@@ -7,18 +7,23 @@ the game is built with them.
 
 A mod folder (mods/<name>/) can hold, besides replacement game files:
   main.dol (or sys/main.dol)        a whole replacement main.dol
-  *.bps                             patches; a BPS patch says (by CRC32) which file it is
-                                    for, so it is applied to the release's main.dol it fits
-  main.dol.ips                      an IPS patch for main.dol (IPS has no check, so the name
-                                    says what it is for)
-  *.xdelta / *.vcdiff / other .ips  found and reported: not supported yet
+  main.dol.<bps|ups|ips|xdelta|vcdiff>, or an unnamed *.bps / *.ups (top level or patches/)
+                                    patches for main.dol; BPS and UPS say (by CRC32) which
+                                    file they are for, so an unnamed one is applied to the
+                                    release's main.dol it fits
+  *.rel / *.rso, or a patch named after one (rel/aaa.rel.xdelta)
+                                    code modules the game links at run time: the build
+                                    recompiles the modded module next to the original
+  <file>.<bps|ups|ips|xdelta|vcdiff> for another game file: not a code part (the program
+                                    applies it when it loads the file)
   gecko/*.gct|.txt|.ini, *.gct      Gecko codes (an .ini named for a game ID only counts for
                                     that release); like --gecko on the build
   hooks/*.cpp                       C++ hooks (RECOMP_HOOK_BEFORE / _AFTER / _REPLACE, see
                                     runtime/cpu/recomp_hooks.h), compiled into the program
+Unnamed IPS/xdelta patches and .ppf (disc images) are reported as not used (patch_kind).
 An optional mod.json can name them instead (paths relative to the mod folder):
   {"title": ..., "author": ..., "version": ..., "description": ..., "releases": [game IDs],
-   "code": {"dol": "main.dol", "patches": [...], "gecko": [...], "hooks": [...]}}
+   "code": {"dol": "main.dol", "patches": [...], "gecko": [...], "hooks": [...], "modules": [...]}}
 When mod.json has "code", only what it names counts. runtime/mods/mods.cpp sorts mods the
 same way for the Mods tab ([Asset], [Code], [Hybrid]).
 
@@ -30,9 +35,39 @@ import json
 import os
 import sys
 
-PATCH_EXTS = ('.bps', '.ips', '.xdelta', '.vcdiff', '.ups', '.ppf')
+PATCH_EXTS = ('.bps', '.ups', '.ips', '.xdelta', '.xdelta3', '.vcdiff')
 GECKO_EXTS = ('.gct', '.txt', '.ini')
+MODULE_EXTS = ('.rel', '.rso')   # code the game links at run time (docs/adding-a-game.md)
 DOC_EXTS = ('.txt', '.md', '.pdf', '.png', '.jpg', '.jpeg', '.url')   # at the mod's top level: about the mod
+
+
+def patch_kind(rel):
+    """What a patch file in a mod is for, by its path inside the mod ('/'-separated):
+    'dol' (main.dol: named main.dol.<ext>, or an unnamed .bps/.ups at the top or in patches/,
+    applied by its checksum), 'module' (named after a .rel/.rso), 'asset' (named after any
+    other file: the program applies it when the game loads the file), or None (not used:
+    an unnamed IPS/xdelta says nothing about its file, .ppf is for disc images).
+    runtime/mods/code_mods.cpp has the same rules."""
+    low = rel.lower()
+    ext = os.path.splitext(low)[1]
+    if ext not in PATCH_EXTS:
+        return None
+    target = low[:-len(ext)]
+    for prefix in ('files/', 'patches/'):
+        if target.startswith(prefix):
+            target = target[len(prefix):]
+    last = target.rsplit('/', 1)[-1]
+    if last == 'main.dol':
+        return 'dol'
+    if last.endswith(MODULE_EXTS):
+        return 'module'
+    stem_ext = last.rsplit('.', 1)[1] if '.' in last else ''
+    if 1 <= len(stem_ext) <= 5 and stem_ext.isalnum() and not stem_ext.isdigit():
+        return 'asset'
+    folder = rel.rsplit('/', 1)[0].lower() if '/' in rel else ''
+    if ext in ('.bps', '.ups') and folder in ('', 'patches'):
+        return 'dol'
+    return None
 
 
 class CodeMod:
@@ -43,6 +78,7 @@ class CodeMod:
         self.releases = []        # game IDs it is for (empty: every release)
         self.dol = None           # replacement main.dol
         self.patches = []         # patch files for main.dol
+        self.modules = []         # .rel/.rso replacements and patches: (path in the mod, file)
         self.gecko = []           # Gecko code files: (path, game ID it is for or None)
         self.hooks = []           # C++ hook files
         self.unsupported = []     # (path, why)
@@ -68,7 +104,8 @@ class CodeMod:
             for p in code.get('gecko', []):
                 self._gecko(self._path(p))
             self.hooks += [self._path(p) for p in code.get('hooks', [])]
-            for p in [self.dol] + self.patches + [g for g, _ in self.gecko] + self.hooks:
+            self.modules += [(p, self._path(p)) for p in code.get('modules', [])]
+            for p in [self.dol] + self.patches + [g for g, _ in self.gecko] + self.hooks + [f for _, f in self.modules]:
                 if p and not os.path.exists(p):
                     sys.exit(f'{self.name}: mod.json names {os.path.relpath(p, self.dir)}, which is not there')
         for root, dirs, files in os.walk(self.dir):
@@ -84,10 +121,22 @@ class CodeMod:
                     if path not in self._named() and not about:
                         self.asset_files += 1
                     continue
+                rel = f if rel_root == '.' else f'{rel_root}/{f}'
                 if low == 'main.dol' and rel_root in ('.', 'sys'):
                     self.dol = path
-                elif ext in PATCH_EXTS and rel_root in ('.', 'patches'):
-                    self._patch(path)
+                elif ext in PATCH_EXTS or ext == '.ppf':
+                    kind = patch_kind(rel)
+                    if kind == 'dol':
+                        self.patches.append(path)
+                    elif kind == 'module':
+                        self.modules.append((rel, path))
+                    elif kind == 'asset':
+                        self.asset_files += 1      # the program applies it when the game loads the file
+                    else:
+                        self.unsupported.append((path, 'a patch for a disc image (.ppf)' if ext == '.ppf' else
+                                                 'name it after the file it patches (e.g. main.dol.xdelta)'))
+                elif ext in MODULE_EXTS:
+                    self.modules.append((rel, path))   # also loaded by the game like any file
                 elif rel_root == 'gecko' and ext in GECKO_EXTS or (rel_root == '.' and ext == '.gct'):
                     self._gecko(path)
                 elif rel_root == 'hooks' and ext == '.cpp':
@@ -99,16 +148,28 @@ class CodeMod:
         return os.path.join(self.dir, *p.split('/'))
 
     def _named(self):
-        return {self.dol, *self.patches, *[g for g, _ in self.gecko], *self.hooks}
+        return {self.dol, *self.patches, *[g for g, _ in self.gecko], *self.hooks, *[f for _, f in self.modules]}
 
     def _patch(self, path):
-        low = os.path.basename(path).lower()
-        if low.endswith('.bps') or low == 'main.dol.ips':
-            self.patches.append(path)
-        elif low.endswith('.ips'):
-            self.unsupported.append((path, 'an IPS patch has no check of what it is for: name it main.dol.ips'))
+        """A patch mod.json names: one for main.dol, or a .rel/.rso's."""
+        rel = os.path.relpath(path, self.dir).replace('\\', '/')
+        if patch_kind(rel) == 'module':
+            self.modules.append((rel, path))
         else:
-            self.unsupported.append((path, f'{os.path.splitext(low)[1]} patches are not supported yet (BPS and IPS are)'))
+            self.patches.append(path)
+
+    def module_parts(self):
+        """The .rel/.rso parts as (disc path relative to files/, 'file' or the patch's
+        extension, file): rel/aaa.rel.bps -> ('rel/aaa.rel', '.bps', <path>)."""
+        out = []
+        for rel, path in self.modules:
+            ext = os.path.splitext(rel.lower())[1]
+            target, what = (rel[:-len(ext)], ext) if ext in PATCH_EXTS else (rel, 'file')
+            for prefix in ('files/', 'patches/'):
+                if target.lower().startswith(prefix):
+                    target = target[len(prefix):]
+            out.append((target, what, path))
+        return out
 
     def _gecko(self, path):
         stem = os.path.splitext(os.path.basename(path))[0].upper()
@@ -117,7 +178,7 @@ class CodeMod:
 
     # ------------------------------------------------------------ what it is
     def has_code(self):
-        return bool(self.dol or self.patches or self.gecko or self.hooks)
+        return bool(self.dol or self.patches or self.gecko or self.hooks or self.modules)
 
     def kind(self):
         """'asset', 'code' or 'hybrid' (the Mods tab's badges)."""
@@ -160,6 +221,9 @@ def main(argv):
             print(f'  Gecko codes: {os.path.relpath(p, m.dir)}' + (f' ({gid} only)' if gid else ''))
         for p in m.hooks:
             print(f'  C++ hooks: {os.path.relpath(p, m.dir)}')
+        for target, what, p in m.module_parts():
+            print(f'  module {target}: ' + ('replaced' if what == 'file' else f'patched ({what})')
+                  + f' by {os.path.relpath(p, m.dir)}')
         for p, why in m.unsupported:
             print(f'  not used: {os.path.relpath(p, m.dir)}: {why}')
         if m.has_code():

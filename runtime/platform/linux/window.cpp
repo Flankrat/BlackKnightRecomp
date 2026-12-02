@@ -48,6 +48,7 @@ static void CreateOnMain(void* userdata)
         LOG_ERROR("SDL_CreateWindow failed ({})", SDL_GetError());
         return;
     }
+    Sdl_SetAppIcon(s_window);
     SDL_HideCursor();   // the game draws its own Wii Remote pointer
     UpdateSize();
     s_focused = (SDL_GetWindowFlags(s_window) & SDL_WINDOW_INPUT_FOCUS) != 0;

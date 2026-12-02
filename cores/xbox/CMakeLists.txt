@@ -53,6 +53,12 @@ add_executable(recomparch_xbox_check selftest/main.c)
 target_link_libraries(recomparch_xbox_check PRIVATE xbox_kernel)
 
 include(game.cmake)
+# the programs' icons from their games (RecompArch's cmake/game_icon.cmake); the resource
+# compiler for them on Windows (not allowed inside the function)
+include("${RECOMPARCH_ROOT}/cmake/game_icon.cmake")
+if(WIN32)
+    enable_language(RC)
+endif()
 
 # the recipes of this core
 file(GLOB recipes CONFIGURE_DEPENDS "${RECOMPARCH_ROOT}/recipes/*/*/recipe.json")

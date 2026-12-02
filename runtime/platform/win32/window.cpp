@@ -113,7 +113,9 @@ static void WindowThread(WindowParams* p)
     wc.lpfnWndProc = WndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
-    wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+    // the game's own icon (resource 1, made from its banner at build time), else the stock one
+    wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
+    if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
     wc.lpszClassName = AppInfo::kNameW;
     RegisterClassW(&wc);
     RECT r{ 0, 0, p->width, p->height };

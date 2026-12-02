@@ -4,6 +4,7 @@
 #include "settings_ui.h"
 #include "ui_image.h"
 #include "ui_shot.h"
+#include "ui_console.h"
 #include "../log.h"
 #include "../platform/platform.h"
 #include "../platform/ui.h"
@@ -123,11 +124,15 @@ void Overlay_Render(float w, float h)
         }
         ImGui::EndChild();
         if (ImGui::Button("Close")) open = false;
-        ImGui::SameLine();
-        if (ImGui::Button("Wii HOME Menu"))
+        // the HOME Menu is the Wii's: GameCube games have none
+        if (UiWii())
         {
-            s_homePress = true;   // the game opens it on the next controller read
-            open = false;
+            ImGui::SameLine();
+            if (ImGui::Button("Wii HOME Menu"))
+            {
+                s_homePress = true;   // the game opens it on the next controller read
+                open = false;
+            }
         }
         ImGui::SameLine();
         if (ImGui::Button("Restart game")) App_Restart();

@@ -1,0 +1,184 @@
+"""Tests for tools/game_icon.py (the program's icon from the game's banner) on made-up data:
+texture decoding, U8 archives, TPL files, picking and stacking pictures, the .ico file.
+
+  python -m unittest discover -s tools/tests      (from the repo root)
+"""
+import os
+import shutil
+import struct
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import game_icon as gi   # noqa: E402
+
+RED, CLEAR = 0xFC00, 0x0000   # RGB5A3: opaque red, fully transparent
+
+
+def rgb5a3_texture(w, h, pixel):
+    """RGB5A3 data in 4x4 tiles for pixel(x, y) -> 16-bit value."""
+    out = b''
+    for by in range(0, h, 4):
+        for bx in range(0, w, 4):
+            for y in range(by, by + 4):
+                for x in range(bx, bx + 4):
+                    out += struct.pack('>H', pixel(x, y))
+    return out
+
+
+def tpl(w, h, pixel):
+    """A TPL file with one RGB5A3 image."""
+    data = rgb5a3_texture(w, h, pixel)
+    head = b'\x00\x20\xAF\x30' + struct.pack('>II', 1, 0x0C)
+    table = struct.pack('>II', 0x14, 0)
+    image = struct.pack('>HHII', h, w, 5, 0x40) + bytes(0x40 - 0x14 - 12)
+    return head + table + image + data
+
+
+def u8(files):
+    """A U8 archive of {path: bytes} with one level of folders."""
+    nodes, names, blobs = [], b'\0', b''
+    tree = {}
+    for path, data in files.items():
+        folder, _, name = path.rpartition('/')
+        tree.setdefault(folder, []).append((name, data))
+    entries = [('dir', '', None, None)]
+    for folder, items in tree.items():
+        if folder:
+            entries.append(('dir', folder, len(entries), len(entries) + 1 + len(items)))
+        for name, data in items:
+            entries.append(('file', name, data, None))
+    count = len(entries)
+    name_offsets = []
+    for kind, name, _, _ in entries:
+        name_offsets.append(len(names) - 1 if not name else len(names))
+        if name:
+            names += name.encode() + b'\0'
+    data_start = 0x20 + 12 * count + len(names)
+    data_start = (data_start + 31) & ~31
+    for (kind, name, a, b), noff in zip(entries, name_offsets):
+        if kind == 'dir':
+            nodes.append(struct.pack('>III', 0x01000000 | (noff if name else 0), 0, count if not name else b))
+        else:
+            nodes.append(struct.pack('>III', noff, data_start + len(blobs), len(a)))
+            blobs += a
+    header = b'\x55\xAA\x38\x2D' + struct.pack('>III', 0x20, 12 * count + len(names), data_start) + bytes(16)
+    body = header + b''.join(nodes) + names
+    return body + bytes(data_start - len(body)) + blobs
+
+
+class IconTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)   # this test's own temporary folder
+
+    def install(self, bnr, game_id=b'TESTE1'):
+        for rel, data in (('files/opening.bnr', bnr), ('sys/boot.bin', game_id + bytes(0x43A))):
+            p = os.path.join(self.dir, *rel.split('/'))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, 'wb') as fp:
+                fp.write(data)
+        return self.dir
+
+    def test_rgb5a3_and_tiles(self):
+        rows = gi.decode_texture(5, 8, 4, rgb5a3_texture(8, 4, lambda x, y: RED if x == 5 else CLEAR))
+        self.assertEqual(rows[2][5], (255, 0, 0, 255))
+        self.assertEqual(rows[2][4][3], 0)
+        self.assertEqual(gi._rgb5a3(0x7F00)[3], 255)       # ARGB3444 with the top alpha (7)
+        self.assertEqual(gi._rgb5a3(0x0F00)[:1], (255,))    # alpha 0, red 15
+
+    def test_gamecube_banner(self):
+        bnr = b'BNR1' + bytes(0x1C) + rgb5a3_texture(96, 32, lambda x, y: RED if 10 <= x < 20 else CLEAR)
+        w, h, rows = gi.crop(*gi.game_picture(self.install(bnr + bytes(0x1960 - len(bnr)))))
+        self.assertEqual((w, h), (10, 32))
+
+    def wii_banner(self, icon_files):
+        icon_bin = b'IMD5' + bytes(0x1C) + u8(icon_files)
+        return bytes(0x40) + b'IMET' + bytes(0x600 - 0x44) + u8({'meta/icon.bin': icon_bin})
+
+    def test_wii_icon_prefers_the_logo(self):
+        bg = tpl(16, 8, lambda x, y: 0x8000 | (x * 2 << 10) | (y * 4 << 5))   # many colours
+        logo = tpl(8, 4, lambda x, y: RED)
+        path = self.install(self.wii_banner({'arc/timg/bg.tpl': bg, 'arc/timg/my_logo.tpl': logo,
+                                             'arc/timg/my_logo_sdw.tpl': logo}))
+        w, h, rows = gi.game_picture(path)
+        self.assertEqual((w, h), (8, 4))
+
+    def test_recipe_parts_and_bands(self):
+        # two pictures above each other with a transparent row between: band 0 and band 1
+        atlas = tpl(8, 8, lambda x, y: RED if y < 3 or (y >= 4 and x < 4) else CLEAR)
+        path = self.install(self.wii_banner({'arc/timg/atlas.tpl': atlas}))
+        w, h, rows = gi.recipe_picture(path, [{'texture': 'atlas.tpl', 'band': 1},
+                                              {'texture': 'atlas.tpl', 'band': 0, 'regions': 'J'}])
+        self.assertEqual((w, h), (4, 4))                  # band 0 is for Japan only
+        w, h, _ = gi.recipe_picture(path, [{'texture': 'atlas.tpl', 'band': 0}, {'texture': 'atlas.tpl', 'band': 1}])
+        self.assertEqual((w, h), (8, 3 + 2 + 4))          # stacked with a 2-pixel gap
+        with self.assertRaises(gi.IconError):
+            gi.recipe_picture(path, [{'texture': 'atlas.tpl', 'band': 5}])
+
+    def test_icon_file(self):
+        bnr = b'BNR1' + bytes(0x1C) + rgb5a3_texture(96, 32, lambda x, y: RED)
+        out = os.path.join(self.dir, 'out')
+        gi.write_icon(self.install(bnr), out)
+        with open(os.path.join(out, 'icon.ico'), 'rb') as fp:
+            data = fp.read()
+        _, kind, count = struct.unpack_from('<HHH', data)
+        self.assertEqual((kind, count), (1, len(gi.SIZES)))
+        size, _, _, _, _, bpp, length, offset = struct.unpack_from('<BBBBHHII', data, 6)
+        self.assertEqual((size, bpp), (0, 32))            # 256 is written as 0
+        self.assertEqual(data[offset:offset + 8], b'\x89PNG\r\n\x1a\n')
+        # 3:1 picture centred in the square: transparent above and below
+        rows = gi.square(96, 32, gi.decode_texture(5, 96, 32, rgb5a3_texture(96, 32, lambda x, y: RED)), 48)
+        self.assertEqual(rows[0][24][3], 0)
+        self.assertEqual(rows[24][24], (255, 0, 0, 255))
+
+
+class XboxPictureTest(unittest.TestCase):
+    def test_aes(self):
+        import aes
+        self.assertTrue(aes.selftest())                  # FIPS-197 C.1
+        # CBC: the second block XORs with the first ciphertext block, so it decrypts alone
+        key, iv = bytes(range(16)), bytes(16)
+        c = bytes.fromhex('69c4e0d86a7b0430d8cdb78070b4c55a') * 2
+        both = aes.decrypt_cbc(key, iv, c)
+        self.assertEqual(aes.decrypt_cbc(key, c[:16], c[16:]), both[16:])
+
+    def test_png_round_trip(self):
+        rows = [[(x * 40, y * 60, 7, 200 + x) for x in range(5)] for y in range(3)]
+        self.assertEqual(gi.png_rows(gi.png(rows)), (5, 3, rows))
+
+    def test_xdbf_title_picture(self):
+        pic, other = b'TITLE-PNG', b'ACHIEVEMENT'
+        entries = struct.pack('>HQII', 2, 0x1234, 0, len(other)) + struct.pack('>HQII', 2, 0x8000, len(other), len(pic))
+        head = b'XDBF' + struct.pack('>IIIII', 0x10000, 2, 2, 0, 0)
+        self.assertEqual(gi.xdbf_image(head + entries + other + pic), pic)
+
+    def test_xbe_dxt1_title_picture(self):
+        # a 4x4 DXT1 texture of one block: colour 0 red, all pixels index 0
+        block = struct.pack('<HHI', 0xF800, 0x0000, 0)
+        fmt = (0x0C << 8) | (2 << 20) | (2 << 24)   # DXT1, 4 x 4
+        xpr = b'XPR0' + struct.pack('<II', 0x40 + len(block), 0x40) + struct.pack('<5I', 0, 0, 0, fmt, 0)
+        xpr += bytes(0x40 - len(xpr)) + block
+        base, sec_hdr, name_at, raw_at = 0x10000, 0x200, 0x300, 0x400
+        d = bytearray(raw_at) + xpr
+        d[0:4] = b'XBEH'
+        struct.pack_into('<I', d, 0x104, base)
+        struct.pack_into('<II', d, 0x11C, 1, base + sec_hdr)
+        struct.pack_into('<6I', d, sec_hdr, 0, 0, 0, raw_at, len(xpr), base + name_at)
+        d[name_at:name_at + 10] = b'$$XTIMAGE\0'
+        path = os.path.join(tempfile.mkdtemp(), 'default.xbe')
+        with open(path, 'wb') as fp:
+            fp.write(d)
+        try:
+            w, h, rows = gi.xbe_picture(path)
+        finally:
+            shutil.rmtree(os.path.dirname(path))   # this test's own temporary folder
+        self.assertEqual((w, h), (4, 4))
+        self.assertEqual(rows[3][3], (255, 0, 0, 255))
+
+
+if __name__ == '__main__':
+    unittest.main()

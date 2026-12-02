@@ -10,10 +10,12 @@ recompiler reads the staged copy instead (tools/regions.py Region.dol()), which 
 main.dol with the enabled patches applied. tools/build_generated.py runs this first.
 
 Code mods (--mod <folder>, repeatable, in load order; tools/code_mods.py says what counts)
-come first: a mod's replacement main.dol (the first one in load order), then the mods' BPS/
-IPS patches (a BPS patch that isn't for this release's main.dol is skipped). Their C++
-hooks are listed for tools/recomp.py. The program applies the staged main.dol's changes when
-it loads main.dol (tools/recomp.py writes them into the generated code).
+come first: a mod's replacement main.dol (the first one in load order), then the mods'
+patches for it (tools/patches.py; a BPS/UPS patch that isn't for this release's main.dol is
+skipped). Their C++ hooks are listed for tools/recomp.py. The program applies the staged
+main.dol's changes when it loads main.dol (tools/recomp.py writes them into the generated
+code). The code modules the mods replace or patch are linked and listed as "mod_modules"
+(recompiled next to the originals: mod_modules(), Region.modules()).
 
 Gecko codes, in this order (see tools/gecko.py for what happens to each code):
   1. the release's Gecko code files from recipe.json, "gecko": {"<game ID>": [file, ...]}
@@ -123,6 +125,108 @@ def apply_mods(region, mods, base):
     return dol, reports
 
 
+def _mod_file(m, disc_path):
+    """A mod's replacement for a disc file (relative to files/) and its patches for it:
+    (replacement path or None, [patch paths]). Looked up the way the program does
+    (runtime/mods/mods.cpp): case-insensitive, at the top or under files/; patches named
+    <file>.<ext> there or under patches/."""
+    want = disc_path.lower()
+    repl, found = None, []
+    for root, _, names in os.walk(m.dir):
+        rel_root = os.path.relpath(root, m.dir).replace(os.sep, '/')
+        for n in sorted(names):
+            rel = n if rel_root == '.' else f'{rel_root}/{n}'
+            low = rel.lower()
+            for prefix in ('files/', ''):
+                if low.startswith(prefix) and low[len(prefix):] == want:
+                    repl = repl or os.path.join(root, n)
+            target = patches.target_name(low)
+            if target is not None:
+                for prefix in ('files/', 'patches/', 'files/patches/', ''):
+                    if target.startswith(prefix) and target[len(prefix):] == want:
+                        found.append(os.path.join(root, n))
+                        break
+    return repl, sorted(found)
+
+
+def modded_file(mods, game_id, disc_path, original):
+    """A disc file as the enabled mods make it at run time: the first replacement in load
+    order, then every mod's patches for it in load order. (bytes, [what happened])."""
+    data, notes, replaced = original, [], False
+    for m in mods:
+        if not m.for_release(game_id):
+            continue
+        repl, plist = _mod_file(m, disc_path)
+        if repl and not replaced:
+            with open(repl, 'rb') as fp:
+                data = fp.read()
+            replaced = True
+            notes.append(f'{m.name} replaces it')
+        for p in plist:
+            with open(p, 'rb') as fp:
+                patch = fp.read()
+            try:
+                data = patches.apply(p, patch, data)
+                notes.append(f'{m.name}: {os.path.basename(p)}')
+            except patches.PatchError as e:
+                notes.append(f'{m.name}: {os.path.basename(p)} not applied: {e}')
+    return data, notes
+
+
+def mod_modules(region, mods):
+    """The code modules the mods change (tools/modules.py): for each recipe module entry
+    whose file a mod replaces or patches (or the archive holding it, "x.cvm:name"), an entry
+    for the modded module, linked at the same place, written to out/<id>/staging/modules/.
+    The program tells the original and the modded one apart by the code in memory, so both
+    stay recompiled. Returns ([entries], [report lines])."""
+    import cvm
+    import lz
+    from rso import fnv1a64
+    import modules as modules_tool
+    specs = list(region.recipe_modules())
+    if region.module():
+        specs.append(dict(region.module(), name=region.module().get('name', 'module')))
+    out, lines = [], []
+    for spec in specs:
+        path, _, inner = spec['file'].partition(':')
+        if not path.lower().startswith('files/'):
+            continue
+        disc_path = path[len('files/'):]
+        full = os.path.join(region.data_dir(), *path.split('/'))
+        if not os.path.exists(full):
+            continue
+        with open(full, 'rb') as fp:
+            original = fp.read()
+        data, notes = modded_file(mods, region.game_id, disc_path, original)
+        if data == original:
+            continue
+        try:
+            raw = cvm.read_bytes(data, inner) if inner else data
+            if spec.get('compression') == 'lz10':
+                raw = lz.decompress(raw)
+            linked = modules_tool.link_spec(region, dict(spec, path=None, raw=raw))
+        except Exception as e:   # noqa: BLE001  (a mod's file that isn't a module we can link)
+            lines.append(f'module {spec["name"]} ({"; ".join(notes)}): cannot link the modded file: {e}')
+            continue
+        _, _, img = linked.code_range()
+        if f'{fnv1a64(img):016x}' == spec['code_hash'].lower():
+            # only its data changed: the recompiled original runs it (data is read from memory)
+            lines.append(f'module {spec["name"]}: modded ({"; ".join(notes)}), same code: nothing to recompile')
+            continue
+        who = '+'.join(m.name for m in mods if m.for_release(region.game_id) and any(n.startswith(m.name) for n in notes))
+        slug = ''.join(c if c.isalnum() else '_' for c in who)[:40] or 'mod'
+        name = f'{spec["name"]}~{slug}'
+        dest = region.out('staging', 'modules', name + '.bin')
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        _write_if_changed(dest, raw)
+        entry = {k: v for k, v in spec.items() if k in ('base', 'bss', 'stubs')}
+        entry.update({'name': name, 'file': spec['file'], 'path': dest, 'variant_of': spec['name'],
+                      'code_hash': f'{fnv1a64(img):016x}'})
+        out.append(entry)
+        lines.append(f'module {spec["name"]}: modded ({"; ".join(notes)}), recompiled as {name}')
+    return out, lines
+
+
 def stage(region, argv):
     """Writes out/<id>/staging/main.dol (+ staged.json) for one release; returns staged.json's content."""
     base_path = region.base_dol()
@@ -150,6 +254,9 @@ def stage(region, argv):
         'mods': mod_reports,
         'hooks': [{'mod': m.name, 'file': p} for m in mods if m.for_release(region.game_id) for p in m.hooks],
     }
+    # the code modules the mods change: recompiled next to the originals (tools/modules.py,
+    # Region.modules())
+    info['mod_modules'], info['module_report'] = mod_modules(region, mods)
     _write_if_changed(region.out('staging', 'staged.json'), json.dumps(info, indent=1).encode() + b'\n')
     return info
 
@@ -165,6 +272,8 @@ def report(region, info):
             print(f'    skipped: {s}')
     for hk in info.get('hooks', []):
         print(f'  mod {hk["mod"]}: C++ hooks {os.path.basename(hk["file"])}')
+    for line in info.get('module_report', []):
+        print(f'  {line}')
     for c in info.get('inserted', []):
         print(f'  inserted: {c["code"]}: assembly at {c["addr"]} ({len(c["words"])} words), '
               'recompiled into the function there')

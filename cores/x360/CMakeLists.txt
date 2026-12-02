@@ -57,6 +57,12 @@ target_link_libraries(recomparch_x360_check PRIVATE rex::sdk)
 rexglue_configure_target(recomparch_x360_check)
 
 include(game.cmake)
+# the programs' icons from their games (RecompArch's cmake/game_icon.cmake); the resource
+# compiler for them on Windows (not allowed inside the function)
+include("${RECOMPARCH_ROOT}/cmake/game_icon.cmake")
+if(WIN32)
+    enable_language(RC)
+endif()
 
 file(GLOB recipes CONFIGURE_DEPENDS "${RECOMPARCH_ROOT}/recipes/*/*/recipe.json")
 set(found_games "")

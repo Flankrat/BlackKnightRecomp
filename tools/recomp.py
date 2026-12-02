@@ -31,9 +31,10 @@ NS = f'ppc_{GAME}'
 
 MMIO_SAFE_BASES = (1, 2, 13)   # r1 stack, r2/r13 small data: never MMIO
 
-# a code mod's hook (runtime/cpu/recomp_hooks.h): kind, function (address or name), hook name
-HOOK_RE = re.compile(r'RECOMP_HOOK_(BEFORE|AFTER|REPLACE)\s*\(\s*(0[xX][0-9A-Fa-f]+|[A-Za-z_]\w*)\s*,'
-                     r'\s*([A-Za-z_]\w*)\s*\)')
+# a code mod's hook (runtime/cpu/recomp_hooks.h): kind, module ("" for main.dol), function
+# (address or name), hook name. A module's function is named <module>:<address or name>.
+HOOK_RE = re.compile(r'RECOMP_HOOK_(BEFORE|AFTER|REPLACE)\s*\(\s*(?:([A-Za-z_][\w.]*)\s*:\s*)?'
+                     r'(0[xX][0-9A-Fa-f]+|[A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s*\)')
 
 SPR_LR, SPR_CTR, SPR_XER = 8, 9, 1
 GQR0 = 912
@@ -923,28 +924,57 @@ class Release:
                 if f.get(key):
                     by_name.setdefault(f[key], f['start'])
         by_name.update({n: a for n, kind, a in self.addrs if kind == 'func'})
-        main_starts = {s for s, _ in self.main_funcs}
+        # main.dol's functions, and the release's one run-time module's (which sit beside them)
+        main_starts = {s for s, _ in self.main_funcs} | {f['start'] for f in self.rso_funcs}
         hooks, files = {}, []
         for h in staged.get('hooks', []):
             files.append((h['mod'], h['file']))
             text = open(h['file'], encoding='utf-8', errors='replace').read()
             text = re.sub(r'//[^\n]*|/\*.*?\*/', '', text, flags=re.S)   # not the comments
-            for kind, where, name in HOOK_RE.findall(text):
-                a = int(where, 16) if where.lower().startswith('0x') else by_name.get(where)
-                if a is None or a not in main_starts:
-                    what = f'{a:08X} is not a function start in main.dol' if a is not None else 'is not a known name'
-                    print(f'{self.region.game_id}: warning: mod {h["mod"]}: hook {name} on {where}: {what}; '
-                          'not hooked', file=sys.stderr)
+            for kind, module, where, name in HOOK_RE.findall(text):
+                keys, what = self._hook_keys(module, where, by_name, main_starts)
+                if not keys:
+                    print(f'{self.region.game_id}: warning: mod {h["mod"]}: hook {name} on '
+                          f'{module + ":" if module else ""}{where}: {what}; not hooked', file=sys.stderr)
                     continue
-                e = hooks.setdefault(a, {'BEFORE': [], 'AFTER': [], 'REPLACE': []})
-                e[kind].append(name)
+                for key in keys:
+                    e = hooks.setdefault(key, {'BEFORE': [], 'AFTER': [], 'REPLACE': []})
+                    e[kind].append(name)
         out = {}
         for a, e in hooks.items():
             if len(e['REPLACE']) > 1:
-                print(f'{self.region.game_id}: warning: {a:08X} is replaced by several hooks '
+                where = f'{self.mods[a[0]].name}:{a[1]:08X}' if isinstance(a, tuple) else f'{a:08X}'
+                print(f'{self.region.game_id}: warning: {where} is replaced by several hooks '
                       f'({", ".join(e["REPLACE"])}); the first in load order wins', file=sys.stderr)
             out[a] = (tuple(e['BEFORE']), tuple(e['AFTER']), e['REPLACE'][0] if e['REPLACE'] else None)
         return out, files
+
+    def _hook_keys(self, module, where, by_name, main_starts):
+        """The functions a hook names: [key] (a start in main.dol or the release's module,
+        or (module index, start) in a module that takes turns; a module hooks its modded
+        versions too, which sit at the same place), and why none when it is []."""
+        if not module:
+            a = int(where, 16) if where.lower().startswith('0x') else by_name.get(where)
+            if a is None:
+                return [], 'is not a known name'
+            if a not in main_starts:
+                return [], f'{a:08X} is not a function start in main.dol'
+            # a function of the release's module: its modded versions (module~<mod>) too
+            return [a] + [(m.idx, a) for m in self.mods if m.name.startswith('module~') and a in m.starts], ''
+        units = [m for m in self.mods if m.name == module or m.name.startswith(module + '~')]
+        if not units:
+            return [], f'this release has no module {module}'
+        keys = []
+        for m in units:
+            names = {}
+            for f in m.funcs:
+                for key in ('name', 'sig'):
+                    if f.get(key):
+                        names.setdefault(f[key], f['start'])
+            a = int(where, 16) if where.lower().startswith('0x') else names.get(where)
+            if a is not None and a in m.starts:
+                keys.append((m.idx, a))
+        return keys, f'not a function start in module {module}'
 
     def make_dol_patch(self):
         """How the staged main.dol differs from the installed one (code mods, baked Gecko
@@ -1319,7 +1349,11 @@ class Generator:
         out('sources.cmake', ''.join(src))
 
         # files of an earlier layout or of releases no longer here
+        # (icon/: the program's icon, tools/game_icon.py writes it, build_generated.py runs it)
+        keep = os.path.normcase(os.path.abspath(os.path.join(outdir, 'icon')))
         for d, _, fs in os.walk(outdir, topdown=False):
+            if os.path.normcase(os.path.abspath(d)).startswith(keep):
+                continue
             for f in fs:
                 p = os.path.join(d, f)
                 if os.path.normcase(os.path.abspath(p)) not in written:

@@ -51,6 +51,12 @@ std::vector<ModSetting> Mods_Settings(const std::vector<ModInfo>& mods);
 // strings. Only enabled mods for this release take part; the first in order wins. Logs
 // what every mod replaces, files two mods both replace, and mod files the disc does not
 // have.
+// A mod can also patch a disc file instead of replacing it: <file>.bps, .ups, .ips or
+// .xdelta/.vcdiff (runtime/mods/patch_apply.h) next to where the file would go, or under
+// patches/. Every enabled mod's patches for a file are applied in load order to the file
+// the game would otherwise get (a replacing mod's, else the installed one from
+// discFilesDir); the result is written to the patch cache (Mods_SetCacheDir) and read from
+// there. A patch that doesn't fit is logged and left out.
 struct ModOverride
 {
     std::filesystem::path host;
@@ -58,7 +64,12 @@ struct ModOverride
     size_t mod = 0;     // index into mods
 };
 std::map<std::string, ModOverride> Mods_BuildOverlay(const std::vector<ModInfo>& mods,
-                                                     const std::vector<std::string>& discFiles);
+                                                     const std::vector<std::string>& discFiles,
+                                                     const std::filesystem::path& discFilesDir = {});
+// Where patched files are kept (default: the system temp folder's recomparch_mod_cache).
+// A patched file is named by a hash of its inputs, so a change to the file or a patch
+// makes a new one.
+void Mods_SetCacheDir(const std::filesystem::path& dir);
 
 // p as an absolute path with Windows' long-path prefix (\\?\), so files deep inside mod
 // folders and archives open even past 260 characters

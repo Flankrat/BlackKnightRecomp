@@ -8,6 +8,7 @@
 #include "../input/wiimote_real.h"
 #include "../input/motion.h"
 #include "mods_ui.h"
+#include "ui_console.h"
 #include "../version.h"
 #include "../platform/input.h"
 
@@ -18,6 +19,7 @@
 #include <format>
 #include <span>
 #include <string>
+#include <vector>
 
 extern bool g_asyncShaders;
 void Renderer_ResetSamplers();
@@ -97,8 +99,9 @@ bool Combo(SettingsHost host, const char* label, T& value, const T* values, cons
 }
 
 // a game of another core (Xbox 360, Xbox) is chosen: it is its own program (external.h),
-// which takes only some settings from here; the rest are in its own settings (F4 in game)
-bool ExternalGame() { return Game_IsExternal(Game_Current()); }
+// which takes only some settings from here; the rest are in its own settings (F4 in game).
+// Never in a build without such games (ui_console.h).
+bool ExternalGame() { return UiExternal(); }
 
 void VideoTab(SettingsHost host)
 {
@@ -107,7 +110,8 @@ void VideoTab(SettingsHost host)
     Check(host, "Fullscreen", c.fullscreen, false, "Borderless fullscreen. F11 or Alt+Enter also toggle it.");
     Check(host, "VSync", c.vsync, false, "Wait for the monitor's refresh. The game paces itself, so this is only needed against tearing.");
     if (!ExternalGame())   // Xbox 360 games are 16:9 already
-        Check(host, "Widescreen (16:9)", c.widescreen, true, "16:9 like the Wii's widescreen setting. Off: 4:3.");
+        Check(host, "Widescreen (16:9)", c.widescreen, true,
+              UiWii() ? "16:9 like the Wii's widescreen setting. Off: 4:3." : "16:9 widescreen. Off: 4:3 like the original.");
     static const int sizes[][2] = { { 1280, 720 }, { 1600, 900 }, { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 } };
     int sizeIdx = 0;
     const int sizeIds[] = { 0, 1, 2, 3, 4 };
@@ -221,22 +225,39 @@ void InputTab(SettingsHost host)
         return;
     }
     bool ps = Pad_PlayStation(0);   // PlayStation button names for a DualSense / DualShock
-    // what each PC controller is to the game (Gamepad_Type): one device each
-    static const int types[] = { 0, 1, 2, 3, 4 };
-    const char* autoName = (g_gameAddrs && GameAddr(GA::PADRead)) ? "Auto (GameCube controller)" : "Auto (Wii Remote + Nunchuk)";
-    const char* typeNames[] = { autoName, "GameCube controller", "Wii Remote + Nunchuk (emulated)", "Real Wii Remote", "None" };
+    // what each PC controller is to the game (Gamepad_Type): one device each. Only the kinds
+    // the chosen game can use: GameCube controllers for GameCube games and Wii games that
+    // read one (PADRead), Wii Remotes for Wii games
+    bool readsPad = g_gameAddrs ? GameAddr(GA::PADRead) != 0 : true;
+    bool gcPad = UiGameCube() || (UiWii() && readsPad);
+    bool wiiRemote = UiWii();
+    int types[5], n = 0;
+    const char* typeNames[5];
+    auto offer = [&](int id, const char* name) { types[n] = id; typeNames[n++] = name; };
+    // Auto: what the game reads (a Wii game that reads a GameCube controller gets one)
+    bool autoGc = UiGameCube() || (g_gameAddrs && GameAddr(GA::PADRead));
+    offer(0, autoGc ? "Auto (GameCube controller)" : "Auto (Wii Remote + Nunchuk)");
+    if (gcPad) offer(1, "GameCube controller");
+    if (wiiRemote)
+    {
+        offer(2, "Wii Remote + Nunchuk (emulated)");
+        offer(3, "Real Wii Remote");
+    }
+    offer(4, "None");
+    std::string help = "What this controller is to the game.";
+    if (gcPad) help += " GameCube: the game's GameCube controller controls.";
+    if (wiiRemote)
+        help += " Wii Remote (emulated): a Wii Remote with Nunchuk made from this controller, motion from the sticks. "
+                "Real Wii Remote: an actual remote, paired in the system's Bluetooth settings or through a DolphinBar.";
+    help += " None: the game doesn't see this player.";
     bool anyReal = false;
     for (int i = 0; i < 4; i++)
     {
         ImGui::PushID(100 + i);
         std::string label = std::format("Player {} controller", i + 1);
-        if (Combo(host, label.c_str(), c.controllerType[i], types, typeNames, 5, false,
-                  "What this controller is to the game. GameCube: the game's GameCube controller controls "
-                  "(only in games that support one). Wii Remote (emulated): a Wii Remote with Nunchuk made from "
-                  "this controller, motion from the sticks. Real Wii Remote: an actual remote, paired in the "
-                  "system's Bluetooth settings or through a DolphinBar. None: the game doesn't see this player."))
+        if (Combo(host, label.c_str(), c.controllerType[i], types, typeNames, n, false, help.c_str()))
             Changed(host, false);
-        anyReal |= c.controllerType[i] == 3;
+        anyReal |= wiiRemote && c.controllerType[i] == 3;
         ImGui::PopID();
     }
     if (anyReal)
@@ -364,7 +385,9 @@ void SystemTab(SettingsHost host)
     ImGui::SeparatorText("System");
     const int langs[] = { 1, 2, 3, 4, 5, 6, 0 };
     const char* langNames[] = { "English", "German", "French", "Spanish", "Italian", "Dutch", "Japanese" };
-    if (Combo(host, "Language", c.language, langs, langNames, 7, true, "Language of the game's text and menus (the Wii system language)."))
+    if (Combo(host, "Language", c.language, langs, langNames, 7, true,
+              UiWii() && !UiGameCube() ? "Language of the game's text and menus (the Wii system language)."
+                                       : "Language of the game's text and menus (the console's language setting)."))
         Changed(host, true);
     Check(host, "Pause when the window is in the background", c.pauseOnFocusLoss, false,
           "Freeze the game while another window has focus.");
@@ -430,17 +453,22 @@ void SettingsUI_Draw(SettingsHost host)
 {
     s_help = nullptr;
     // an original Xbox game's program takes no settings from here yet
-    if (ExternalGame() && strcmp(Game_Current()->core, "core_xbox") == 0)
+    if (UiXbox())
     {
-        ImGui::TextDisabled("%s's program has no settings here yet.", Game_Current()->title);
+        ImGui::TextDisabled("%s's program has no settings here yet.", UiGame()->title);
         return;
     }
     if (ImGui::BeginTabBar("settings"))
     {
         struct Tab { const char* name; void (*draw)(SettingsHost); };
-        static const Tab allTabs[] = { { "Video", VideoTab }, { "Input", InputTab }, { "Audio", AudioTab }, { "System", SystemTab } };
-        // another core's game: only what its program takes from here (Video, Input)
-        std::span<const Tab> tabs(allTabs, ExternalGame() ? 2 : std::size(allTabs));
+        // another core's game: only what its program takes from here (Video, Input). Audio
+        // has only the Wii Remote speaker: Wii games
+        std::vector<Tab> tabs = { { "Video", VideoTab }, { "Input", InputTab } };
+        if (!ExternalGame())
+        {
+            if (UiWii()) tabs.push_back({ "Audio", AudioTab });
+            tabs.push_back({ "System", SystemTab });
+        }
         // test aid: BKR_UI_SHOT_SUBTAB=<tab name> opens that tab first (UI screenshots)
         static const char* shotTab = getenv("BKR_UI_SHOT_SUBTAB");
         static int shotFrames = 0;

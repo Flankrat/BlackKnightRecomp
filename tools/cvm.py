@@ -6,6 +6,7 @@
 Used by tools/modules.py for game code that sits inside a .cvm (Zero Gravity: _MAIN.REL in
 Image2.cvm). Reads only; game files never leave the build folders.
 """
+import io
 import struct
 import sys
 
@@ -46,15 +47,28 @@ def _walk(fp, base, lba, size, path, out):
             out[full] = (base + ext_lba * SECTOR, ext_size)
 
 
+def _files(fp):
+    base, pvd = _volume(fp)
+    fp.seek(pvd)
+    root = fp.read(SECTOR)[156:156 + 34]   # root directory record inside the PVD
+    out = {}
+    _walk(fp, base, struct.unpack_from('<I', root, 2)[0], struct.unpack_from('<I', root, 10)[0], '', out)
+    return out
+
+
 def files(path):
     """{name: (offset in the .cvm, size)} for every file in the archive."""
     with open(path, 'rb') as fp:
-        base, pvd = _volume(fp)
-        fp.seek(pvd)
-        root = fp.read(SECTOR)[156:156 + 34]   # root directory record inside the PVD
-        out = {}
-        _walk(fp, base, struct.unpack_from('<I', root, 2)[0], struct.unpack_from('<I', root, 10)[0], '', out)
-        return out
+        return _files(fp)
+
+
+def read_bytes(data, name):
+    """One file of an archive held in memory (a mod's modded .cvm, tools/stage.py)."""
+    fp = io.BytesIO(data)
+    for n, (off, size) in _files(fp).items():
+        if n.lower() == name.lower():
+            return data[off:off + size]
+    raise FileNotFoundError(f'{name} is not in the archive')
 
 
 def read(path, name):

@@ -224,6 +224,8 @@ int main(int argc, char** argv)
         CrashReport_SetGame(Region_Current(), dataDir);
     }
     Mods_SetLoaded(Mods_Scan(Mods_Roots(g_config.modsDir), g_config.mods, gameId));
+    // files the mods patch (rather than replace) are made once and kept here
+    Mods_SetCacheDir(Platform_UserDir() / "mod_cache" / gameId);
     Gecko_Init(gameId, dataDir);   // gecko/<game ID>.ini/.txt/.gct next to the exe, if any
     { extern void SettingsUI_SetRelease(const std::string&, const std::string&); SettingsUI_SetRelease(gameId, dataDir); }
     s_dataDir = dataDir;

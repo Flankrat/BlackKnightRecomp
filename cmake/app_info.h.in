@@ -8,4 +8,10 @@ constexpr const char* kName = "@APP_NAME@";          // exe, log file, data fold
 constexpr const char* kTitle = "@APP_TITLE@";        // launcher window title
 constexpr const wchar_t* kNameW = L"@APP_NAME@";     // the same, for Win32 calls
 constexpr const wchar_t* kTitleW = L"@APP_TITLE@";
+// the consoles of the games built in: what only matters for one console (Gecko codes and
+// Wii Remotes for GameCube/Wii games, Xbox programs) is left out of a build without them
+constexpr bool kHasGameCube = @APP_HAS_gc@;
+constexpr bool kHasWii = @APP_HAS_wii@;
+constexpr bool kHasXbox360 = @APP_HAS_x360@;
+constexpr bool kHasXbox = @APP_HAS_xbox@;
 }   // namespace AppInfo

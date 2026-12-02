@@ -1,0 +1,33 @@
+#pragma once
+// Binary patches a mod brings for a game file (tools/patches.py is the build's twin):
+//   .bps   byuu's BPS: checksummed (source, target, patch CRC32), so it refuses another file
+//   .ups   byuu's UPS: XOR blocks, checksummed like BPS
+//   .ips   IPS: records and runs, no checks (applied to the file it is named after)
+//   .xdelta / .vcdiff   VCDIFF (RFC 3284) as xdelta3 writes it, with its secondary
+//          compressors (DJW, FGK, LZMA); decoded by the xdelta3 library
+// A patch for a disc file is named after it: <file>.<ext> (rel/aaa.rel.bps patches
+// files/rel/aaa.rel), runtime/mods/mods.cpp applies those when it builds the overlay.
+#include <cstdint>
+#include <string>
+#include <vector>
+
+enum class PatchFormat { None, Bps, Ups, Ips, Vcdiff };
+
+// The format by the file name's extension (case-insensitive); None if it isn't a patch
+// this program reads. Ppf (disc images) and others are None.
+PatchFormat Patch_FormatOf(const std::string& fileName);
+// The name with the patch extension taken off ("rel/aaa.rel.bps" -> "rel/aaa.rel"), or ""
+// if it isn't a patch name.
+std::string Patch_TargetName(const std::string& fileName);
+
+// Applies a patch to source. On failure returns false with a short reason in error (made
+// for another file, damaged, unsupported VCDIFF feature, ...).
+bool Patch_Apply(PatchFormat format, const std::vector<uint8_t>& patch, const std::vector<uint8_t>& source,
+                 std::vector<uint8_t>& out, std::string& error);
+
+// Makes a VCDIFF patch with xdelta3 (tests and tools/patches.py's test vectors):
+// secondary is "none", "djw", "fgk" or "lzma".
+bool Patch_MakeVcdiff(const std::vector<uint8_t>& source, const std::vector<uint8_t>& target,
+                      const std::string& secondary, std::vector<uint8_t>& out, std::string& error);
+
+uint32_t Patch_Crc32(const uint8_t* data, size_t size);

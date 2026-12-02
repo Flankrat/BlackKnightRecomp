@@ -6,6 +6,7 @@
 #include "game.h"
 #include "ui_image.h"
 #include "ui_shot.h"
+#include "ui_console.h"
 #include "../config.h"
 #include "../external.h"
 #include "../install/verify.h"
@@ -205,11 +206,11 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     if (!st.releaseError.empty()) ImGui::TextColored(red, "%s", st.releaseError.c_str());
     ImGui::TextDisabled("%s", st.data.string().c_str());
     const GameInfo* cur = Game_Current();
-    bool external = st.status == DataStatus::Ok && Game_IsExternal(cur);
+    bool external = st.status == DataStatus::Ok && UiExternal();
     if (external)
     {
-        ImGui::TextDisabled(strcmp(cur->core, "core_x360") == 0 ? "Runs in its own program (%s), started with the settings from here."
-                                                                : "Runs in its own program (%s).",
+        ImGui::TextDisabled(UiXbox360() ? "Runs in its own program (%s), started with the settings from here."
+                                        : "Runs in its own program (%s).",
                             cur->program);
     }
     else if (st.status == DataStatus::Ok)
@@ -270,18 +271,28 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     }
     else if (!st.verifyResult.empty())
         ImGui::TextWrapped("%s", st.verifyResult.c_str());
-    ImGui::TextDisabled("Install reads your own disc image (ISO, RVZ, WIA, WBFS; Xbox games: ISO or the game folder's");
-    ImGui::TextDisabled("default.xex / default.xbe); it is not needed afterwards.");
+    // the disc image formats of the consoles this build has games for (WBFS is Wii only)
+    std::string formats = AppInfo::kHasWii ? "ISO, RVZ, WIA, WBFS" : AppInfo::kHasGameCube ? "ISO, RVZ, WIA" : "ISO";
+    if constexpr (AppInfo::kHasXbox360 || AppInfo::kHasXbox)
+        ImGui::TextDisabled("Install reads your own disc image (%s; Xbox games: ISO or the game folder's default.%s); "
+                            "it is not needed afterwards.",
+                            formats.c_str(), AppInfo::kHasXbox360 && AppInfo::kHasXbox ? "xex / default.xbe"
+                                             : AppInfo::kHasXbox360               ? "xex"
+                                                                                  : "xbe");
+    else
+        ImGui::TextDisabled("Install reads your own disc image (%s); it is not needed afterwards.", formats.c_str());
     if (!external) ImGui::TextDisabled("The checks look at the installed files only; mods are loaded on top of them.");
 
     ImGui::Spacing();
     ImGui::SeparatorText("Controls");
-    if (external && strcmp(cur->core, "core_x360") == 0)
+    if (external && UiXbox360())
         ImGui::TextDisabled("In game: F4 opens the game's own settings (controls, more graphics options).");
     else if (external)
         ImGui::TextDisabled("Controllers work like an Xbox controller.");
-    else
+    else if (UiWii())
         ImGui::TextDisabled("In game: View (Back) or F1 opens the settings. View + Start is the Wii HOME button.");
+    else
+        ImGui::TextDisabled("In game: View (Back) or F1 opens the settings.");
 }
 }   // namespace
 
@@ -384,7 +395,10 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         if (ImGui::BeginTabBar("launcherTabs"))
         {
             static int selected = 0;
-            int pick = SettingsUI_PadTab(selected, 3, true);
+            // mods: GameCube and Wii games only (another core's program has no mods yet)
+            bool mods = UiGcWii() && !UiExternal();
+            if (!mods && selected == 2) selected = 0;
+            int pick = SettingsUI_PadTab(selected, mods ? 3 : 2, true);
             if (SettingsUI_TabItem("Play", 0, pick))
             {
                 selected = 0;
@@ -397,13 +411,10 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
                 SettingsUI_Draw(SettingsHost::Launcher);
                 ImGui::EndTabItem();
             }
-            if (SettingsUI_TabItem("Mods", 2, pick, frames < 2 && shotTab && !strcmp(shotTab, "mods")))
+            if (mods && SettingsUI_TabItem("Mods", 2, pick, frames < 2 && shotTab && !strcmp(shotTab, "mods")))
             {
                 selected = 2;
-                if (Game_IsExternal(Game_Current()))
-                    ImGui::TextDisabled("Mods aren't supported for %s yet.", Game_Current()->title);
-                else
-                    SettingsUI_DrawMods(SettingsHost::Launcher);
+                SettingsUI_DrawMods(SettingsHost::Launcher);
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();

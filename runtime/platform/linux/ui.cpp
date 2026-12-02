@@ -114,6 +114,7 @@ void* UiWindow_Create(const char* title, int w, int h)
     }
     s_launcher = SDL_CreateWindow(title, w, h, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!s_launcher) LOG_WARN("launcher: SDL_CreateWindow failed ({})", SDL_GetError());
+    else Sdl_SetAppIcon(s_launcher);
     return s_launcher;
 }
 

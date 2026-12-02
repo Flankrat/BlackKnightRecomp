@@ -113,7 +113,9 @@ void* UiWindow_Create(const char* title, int w, int h)
     wc.lpfnWndProc = LauncherProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
-    wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+    // the game's own icon (resource 1, made from its banner at build time), else the stock one
+    wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
+    if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
     wc.lpszClassName = kLauncherClass;
     RegisterClassW(&wc);
     RECT wa;

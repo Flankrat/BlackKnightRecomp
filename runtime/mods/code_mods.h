@@ -1,10 +1,13 @@
 #pragma once
 // Which parts of a mod change the game's code, and whether the running program was built
 // with the mod as it is now. The rules are tools/code_mods.py's (the build's): a
-// replacement main.dol (main.dol, sys/main.dol), BPS/IPS patches (*.bps, main.dol.ips, at
-// the top or in patches/), Gecko codes (gecko/*, *.gct at the top), C++ hooks (hooks/*.cpp),
-// or what mod.json's "code" names. The fingerprint is the build's too: SHA-1 over each code
-// part's path inside the mod ('/'-separated, sorted) and content.
+// replacement main.dol (main.dol, sys/main.dol), patches for it (main.dol.<bps|ups|ips|
+// xdelta|vcdiff>, or an unnamed .bps/.ups at the top or in patches/), code modules the game
+// links at run time (.rel/.rso replacements, or patches named after one), Gecko codes
+// (gecko/*, *.gct at the top), C++ hooks (hooks/*.cpp), or what mod.json's "code" names.
+// Patches named after other game files aren't code: the program applies them itself
+// (mods.h). The fingerprint is the build's too: SHA-1 over each code part's path inside
+// the mod ('/'-separated, sorted) and content.
 #include <filesystem>
 #include <string>
 #include <vector>

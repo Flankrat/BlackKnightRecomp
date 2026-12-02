@@ -88,6 +88,36 @@ target_include_directories(bkr_archive INTERFACE ${BKR_DEPS_INSTALL}/include)
 target_compile_definitions(bkr_archive INTERFACE LIBARCHIVE_STATIC)
 target_link_libraries(bkr_archive INTERFACE ${BKR_ARCHIVE_LIB} ${BKR_LZMA_LIB} ${BKR_ZLIB_LIB})
 
+# xdelta3 (https://github.com/jmacd/xdelta, Apache-2.0) reads xdelta/VCDIFF patches a mod
+# brings (runtime/mods/patch_apply.cpp). Only its one-file library is built (xdelta3.c with
+# XD3_MAIN=0), with all three secondary compressors xdelta3 can write: DJW, FGK and LZMA
+# (the liblzma built above). A 64-bit window size type, so its usize_t is 64 bits everywhere.
+enable_language(C)
+include(CheckTypeSize)
+check_type_size("unsigned long" BKR_SIZEOF_ULONG LANGUAGE C)
+FetchContent_Declare(xdelta
+    URL https://github.com/jmacd/xdelta/archive/refs/tags/v3.2.2.tar.gz
+    URL_HASH SHA256=995319ccb7fe721a523fb3142376f5813093685b1cc302d07018ca97d2584af2
+    DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+    SOURCE_SUBDIR no_cmake)   # sources only (no CMakeLists there): its own builds tools we don't need
+FetchContent_MakeAvailable(xdelta)
+add_library(bkr_xdelta STATIC ${xdelta_SOURCE_DIR}/xdelta3/xdelta3.c)
+add_dependencies(bkr_xdelta bkr_lzma)
+target_include_directories(bkr_xdelta PRIVATE ${xdelta_SOURCE_DIR}/xdelta3 ${BKR_DEPS_INSTALL}/include)
+target_compile_definitions(bkr_xdelta PRIVATE
+    XD3_MAIN=0 XD3_DEBUG=0 REGRESSION_TEST=0 SECONDARY_DJW=1 SECONDARY_FGK=1 SECONDARY_LZMA=1 LZMA_API_STATIC
+    XD3_USE_LARGESIZET=1 SIZEOF_SIZE_T=8 SIZEOF_UNSIGNED_INT=4 SIZEOF_UNSIGNED_LONG=${BKR_SIZEOF_ULONG}
+    SIZEOF_UNSIGNED_LONG_LONG=8)
+if(WIN32)
+    target_compile_definitions(bkr_xdelta PRIVATE XD3_WIN32=1 XD3_POSIX=0 XD3_STDIO=0 EXTERNAL_COMPRESSION=0
+                                                  SHELL_TESTS=0 _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
+else()
+    set_target_properties(bkr_xdelta PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_link_libraries(bkr_xdelta PUBLIC m)
+endif()
+set_target_properties(bkr_xdelta PROPERTIES C_STANDARD 99)
+target_link_libraries(bkr_xdelta PUBLIC ${BKR_LZMA_LIB})
+
 # nlohmann/json (https://github.com/nlohmann/json, MIT) reads GameBanana's API answers
 # (the mod browser); a single header
 include(FetchContent)

@@ -40,9 +40,11 @@ function(recomparch_xbox_game dir)
     target_link_libraries(${app_name} PRIVATE xboxrecomp d3d11 dxgi dxguid xinput winmm dbghelp)
     if(MSVC)
         target_link_options(${app_name} PRIVATE /LARGEADDRESSAWARE)
-        target_compile_options(${app_name} PRIVATE /bigobj)
+        target_compile_options(${app_name} PRIVATE $<$<COMPILE_LANGUAGE:C>:/bigobj>)   # not for the icon's .rc
     endif()
     # next to RecompArch's launcher (out/cores/xbox/), where it starts the program from;
     # $<0:> keeps a multi-config generator from adding Release/ or Debug/
     set_target_properties(${app_name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${RECOMP_XBOX_OUT_DIR}$<0:>")
+    # the program's icon: the title picture in the game's own default.xbe
+    recomparch_game_icon(${app_name} "${RECOMPARCH_ROOT}/game/${release}" "${CMAKE_BINARY_DIR}/icons/${game}")
 endfunction()

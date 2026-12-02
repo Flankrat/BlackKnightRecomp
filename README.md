@@ -135,11 +135,19 @@ Sonic Free Riders is Kinect-only on the Xbox 360; gamepad controls for it are in
 
 ## Launcher and settings
 
-The launcher opens on every start with three tabs: **Play** (game data status, install and
-file checks), **Settings** and **Mods**. Each start checks that every installed file is
+The launcher opens on every start with the tabs **Play** (game data status, install and
+file checks), **Settings** and, for GameCube and Wii games, **Mods**. Each start checks that every installed file is
 there with the right size; "Check all game files" compares the hash of every file
 (`recomparch_install --verify <folder>` does the same from the command line). It asks for a
 disc image only when nothing is installed or the files are damaged.
+
+The launcher, settings and in-game overlay show only what applies to the chosen game's
+console: Wii Remotes, the HOME Menu and the speaker setting for Wii games, GameCube
+controllers for GameCube games (and Wii games that read one), mods and Gecko codes for both,
+the Xbox programs' own settings for Xbox games. A game's own program is built without the
+parts of consoles it isn't (they are left out of the build, not only hidden). Every game's
+program has the game's own picture as its icon (the disc banner, the Wii Menu icon or the
+Xbox title picture; made at build time from your installed game by `tools/game_icon.py`).
 
 The settings show only what applies to the chosen game and controller. Changes save to
 `config.ini` next to the exe at once; most apply immediately, and the rest (frame rate,
@@ -187,8 +195,9 @@ Attach that folder to a bug report: it holds nothing from the game itself.
 
 * **GameBanana**: the Mods tab's "Get mods" lists the game's mods with screenshots, installs
   them (zip, 7z or RAR), shows updates and removes them. Mods that change the game's code
-  (a `main.dol`, code patches) aren't installed from there: they need a rebuild (see code
-  mods below).
+  are installed too, with a note that they take effect once the game is built with them
+  (see code mods below). A patch for a whole disc image (an `.xdelta` made for the ISO) isn't
+  a mod the PC version can use and is refused.
 * **By hand**: put each mod's folder in `mods/` next to the exe (or `game/mods/`). Its files
   mirror the disc's `files/` folder; an optional `mod.ini` gives its name, author, version
   and description, and `releases = <game IDs>` if it only fits some releases. Storybook Mod
@@ -196,6 +205,12 @@ Attach that folder to a bug report: it holds nothing from the game itself.
 * The installed files are never changed: the first enabled mod in the load order that has a
   file supplies it. The Mods tab turns mods on and off and orders them; the log lists what
   each mod replaces and any conflicts.
+* **Patches** instead of whole files: a `.bps`, `.ups`, `.ips` or `.xdelta`/`.vcdiff` named
+  after the file it changes (`rel/aaa.rel.bps` next to where `rel/aaa.rel` would go, or under
+  the mod's `patches/`) is applied when the game loads, onto the installed file or another
+  mod's replacement; every enabled mod's patches for a file apply in load order. BPS and UPS
+  check that they fit the file; one that doesn't is left out and logged. The patched file is
+  kept in `mod_cache/` next to the program until the file or the patch changes.
 * **Gecko codes**: Mods > Gecko codes lists the game's codes with a checkbox each; **Download
   codes** gets every code the Gecko code database has for the game (codes.rc24.xyz, where
   Dolphin's "Download Codes" gets them), added turned off. Codes the database marks with
@@ -211,12 +226,16 @@ Attach that folder to a bug report: it holds nothing from the game itself.
 * **Code mods**: mods that change the game's code are built into the program. Put the mod's
   folder in `mods/` and rebuild with `tools/build_generated.py --mod <folder>` (repeat
   `--mod` for several, in load order). A code mod can have a replacement `sys/main.dol` (or
-  `main.dol`), `.bps` patches or a `main.dol.ips` for it (top level or `patches/`), Gecko
-  codes (`gecko/*.gct|txt|ini`) and C++ hooks (`hooks/*.cpp`, see
-  [docs/adding-a-game.md](docs/adding-a-game.md#code-mods)); its other files are loaded like
-  any asset mod. The Mods tab marks each one **built in**, **changed, rebuild** (its files
-  changed since the build) or **needs a rebuild** (not built in yet). xdelta patches and
-  patches for `.rel` modules aren't supported yet.
+  `main.dol`), patches for it (`main.dol.bps|ups|ips|xdelta`, or an unnamed `.bps`/`.ups`
+  matched by its checksum, at the top or in `patches/`), replacements or patches for the
+  code modules the game loads (`.rel`/`.rso` files, e.g. `rel/aaa.rel.xdelta`: the build
+  recompiles the modded module next to the original, and the program uses whichever is
+  loaded), Gecko codes (`gecko/*.gct|txt|ini`) and C++ hooks (`hooks/*.cpp`, for main.dol's
+  functions or a module's, see [docs/adding-a-game.md](docs/adding-a-game.md#code-mods)); its
+  other files are loaded like any asset mod. The Mods tab marks each one **built in**,
+  **changed, rebuild** (its files changed since the build) or **needs a rebuild** (not built
+  in yet). Until it is built in, a modded module still works, but runs in the interpreter
+  (slower).
 
 ## Building
 

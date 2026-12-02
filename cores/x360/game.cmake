@@ -58,4 +58,7 @@ function(recomparch_x360_game dir)
     configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/templates/main.cpp.in" "${proj}/src/main.cpp" @ONLY)
     configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/templates/hooks.cpp.in" "${proj}/src/${app_name}_hooks.cpp" @ONLY)
     add_subdirectory("${proj}" "${CMAKE_BINARY_DIR}/games-build/${game}")
+    # the program's icon: the title picture in the game's own default.xex
+    get_filename_component(install "${xex}" DIRECTORY)
+    recomparch_game_icon(${app_name} "${install}" "${CMAKE_BINARY_DIR}/games/${game}/icon")
 endfunction()

@@ -177,7 +177,7 @@ bool Disc_Open(const std::string& dataDir, const std::string& isoPath, const std
     // the game sees and its reads always match the mod's file.
     std::vector<std::string> paths;
     for (auto& f : files) paths.push_back(f.rel);
-    std::map<std::string, ModOverride> overlay = Mods_BuildOverlay(mods, paths);
+    std::map<std::string, ModOverride> overlay = Mods_BuildOverlay(mods, paths, std::filesystem::path(dataDir + "/files"));
     uint64_t end = 0;
     for (auto& x : s_extents) end = std::max(end, x.offset + x.size);
     for (auto& f : files) end = std::max(end, f.offset + f.size);

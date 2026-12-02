@@ -146,8 +146,10 @@ void Cpu_SetFunction(uint32_t guest, PPCFunc f)
 
 extern "C" PPCFunc ppc_lookup(uint32_t addr)
 {
-    if (addr >= s_rsoBegin && addr < s_rsoEnd && !(addr & 3))
-        return RsoVerified() ? s_rsoTable[(addr - s_rsoBegin) / 4] : nullptr;
+    // the release's module; when the code there isn't it, a code mod's version of it may be
+    // (tools/stage.py lists modded modules with the ones that take turns, below)
+    if (addr >= s_rsoBegin && addr < s_rsoEnd && !(addr & 3) && RsoVerified())
+        return s_rsoTable[(addr - s_rsoBegin) / 4];
     if (addr >= s_modsLo && addr < s_modsHi && !(addr & 3))
         return SwapModuleLookup(addr);
     if (addr < CODE_BEGIN || addr >= CODE_END || (addr & 3))

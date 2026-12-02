@@ -20,7 +20,10 @@ modules that take turns at one place (tools/modules.py, those not linked yet),
 the override scan of runtime/ (PPC_OVERRIDE), then code generation of all of them in one
 run into generated/ (tools/recomp.py: the functions the releases share are generated once;
 files are only rewritten when their content changes). With every release here it also
-refreshes recipes/<console>/<game>/game_addrs.inc (tools/game_addrs.py). The exe contains the code of the
+refreshes recipes/<console>/<game>/game_addrs.inc (tools/game_addrs.py). Last, the program's icon from the
+game's own banner goes to generated/<game>/icon/ (tools/game_icon.py; the recipe's "icon" picks the pictures
+when the automatic choice is wrong). Code mods (--mod <folder>, tools/stage.py) are built in too: their
+main.dol changes, C++ hooks and modded code modules. The exe contains the code of the
 releases generated here; --require-all stops unless that is all of them (releases).
 
 SDK function names only matter for tools/xref.py, reports and tools/sdk_find.py (which
@@ -43,7 +46,7 @@ if os.environ.get('RECOMP_GAME'):
     # one game: the per-game modules need RECOMP_GAME to load
     from game_addrs import load_inc                  # noqa: E402
     from regions import REFERENCE, REGIONS           # noqa: E402
-    from game_config import game_file                # noqa: E402
+    from game_config import CONFIG, game_file        # noqa: E402
     from stage import stage, report as stage_report  # noqa: E402
 
 
@@ -203,6 +206,18 @@ def main():
     # all releases in one run: the code of the functions they share is generated once
     run(os.path.join(TOOLS, 'recomp.py'), *(r.game_id for r in present))
     print('releases in this build: ' + ', '.join(f'{r.game_id} ({r.name})' for r in present))
+
+    # the program's icon from the game itself (tools/game_icon.py): the first release's
+    # banner, into generated/<game>/icon/ (not committed: it is the game's picture; CMake
+    # puts it into the exe). A game without one keeps the default icon.
+    import game_icon
+    out = os.path.join(ROOT, 'generated', os.environ['RECOMP_GAME'], 'icon')
+    src = REFERENCE if REFERENCE in present else present[0]
+    try:
+        w, h = game_icon.write_icon(src.data_dir(), out, CONFIG.get('icon'))
+        print(f'icon: from {src.game_id}\'s {w}x{h} picture ({_short(out)})')
+    except (game_icon.IconError, KeyError, ValueError, OSError) as e:
+        print(f'icon: none ({e})')
 
 
 if __name__ == '__main__':

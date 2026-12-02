@@ -84,9 +84,17 @@ set(REG_GAMES "")
 set(REG_RELEASES "")
 set(GAME_NAMES "")
 set(EXTERNAL_GAMES "")
+# the consoles of the games in this exe (recipes/<console>/<game>): parts of the program that
+# only matter for one console are left out of a build without its games (app_info.h)
+foreach(c gc wii x360 xbox)
+    set(APP_HAS_${c} false)
+endforeach()
 foreach(json ${GAME_JSONS})
     get_filename_component(dir ${json} DIRECTORY)
     get_filename_component(id ${dir} NAME)
+    get_filename_component(console_dir ${dir} DIRECTORY)
+    get_filename_component(game_console ${console_dir} NAME)
+    set(APP_HAS_${game_console} true)
     file(READ ${json} j)
     string(JSON title GET "${j}" title)
     string(JSON relnames GET "${j}" release_names)
@@ -99,7 +107,7 @@ foreach(json ${GAME_JSONS})
         string(JSON console GET "${j}" console)
         string(JSON app_name GET "${j}" app_name)
         string(APPEND REG "namespace game_${id}\n{\n")
-        string(APPEND REG "extern const GameInfo Info = { \"${id}\", \"${title}\", \"${relnames}\", 0, \"\", nullptr, 0, nullptr, \"${core}\", \"cores/${console}/${app_name}\" };\n")
+        string(APPEND REG "extern const GameInfo Info = { \"${id}\", \"${title}\", \"${relnames}\", 0, \"\", nullptr, 0, nullptr, \"${core}\", \"cores/${console}/${app_name}\", \"${game_console}\" };\n")
         string(APPEND REG "const GameRelease Releases[] = {\n")
         math(EXPR last "${nrel} - 1")
         foreach(k RANGE ${last})
@@ -138,7 +146,7 @@ foreach(json ${GAME_JSONS})
         string(APPEND REG " };\n")
         set(actions_ptr "InputActions")
     endif()
-    string(APPEND REG "extern const GameInfo Info = { \"${id}\", \"${title}\", \"${relnames}\", ${gb}, \"${motion}\", ModRegions, std::size(ModRegions), ${actions_ptr}, \"${core}\", \"\" };\n")
+    string(APPEND REG "extern const GameInfo Info = { \"${id}\", \"${title}\", \"${relnames}\", ${gb}, \"${motion}\", ModRegions, std::size(ModRegions), ${actions_ptr}, \"${core}\", \"\", \"${game_console}\" };\n")
     string(APPEND REG "#include \"${dir}/releases.inc\"\n}   // namespace game_${id}\n\n")
     string(APPEND REG_GAMES "    &game_${id}::Info,\n")
     math(EXPR last "${nrel} - 1")
@@ -312,6 +320,28 @@ if(WIN32 OR LINUX)
                                                 RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
                                                 RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
 
+    # recomparch_patch: applies the patches mods bring (BPS, UPS, IPS, xdelta) with the
+    # program's own code; tools/patches.py runs it for xdelta patches (tools/recomparch_patch)
+    # recomparch_patch_test: checks that code on made-up data (tools/patch_test)
+    foreach(t recomparch_patch recomparch_patch_test)
+        if(t STREQUAL "recomparch_patch")
+            add_executable(${t} tools/recomparch_patch/main.cpp runtime/mods/patch_apply.cpp)
+        else()
+            add_executable(${t} tools/patch_test/main.cpp runtime/mods/patch_apply.cpp)
+        endif()
+        target_include_directories(${t} PRIVATE runtime)
+        target_link_libraries(${t} PRIVATE bkr_xdelta)
+        if(MSVC_FRONTEND)
+            target_compile_options(${t} PRIVATE /EHsc /utf-8 /std:c++latest)
+            target_compile_definitions(${t} PRIVATE _CRT_SECURE_NO_WARNINGS)
+        else()
+            target_link_options(${t} PRIVATE -static-libstdc++ -static-libgcc)
+        endif()
+        set_target_properties(${t} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
+                                   RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
+                                   RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
+    endforeach()
+
     # recomparch_mods_test: checks the mod overlay of the disc layer on a synthetic disc (tools/mods_test)
     if(WIN32)
         set(BKR_PLATFORM_DIR runtime/platform/win32)
@@ -321,8 +351,9 @@ if(WIN32 OR LINUX)
     add_executable(recomparch_mods_test tools/mods_test/main.cpp runtime/ios/disc.cpp runtime/mods/mods.cpp
                                  runtime/install/releases.cpp ${GAME_REGISTRY}
                                  runtime/mods/mod_install.cpp runtime/mods/gamebanana.cpp runtime/net/http.cpp
+                                 runtime/mods/patch_apply.cpp
                                  ${BKR_PLATFORM_DIR}/http.cpp ${BKR_PLATFORM_DIR}/image_decode.cpp)
-    target_link_libraries(recomparch_mods_test PRIVATE bkr_archive bkr_json)
+    target_link_libraries(recomparch_mods_test PRIVATE bkr_archive bkr_json bkr_xdelta)
     target_include_directories(recomparch_mods_test PRIVATE runtime)
     target_compile_definitions(recomparch_mods_test PRIVATE BKR_MODS_TEST_DATA="${CMAKE_SOURCE_DIR}/tools/mods_test/data")
     if(WIN32)
@@ -543,9 +574,9 @@ target_sources(RecompArch PRIVATE ${BKR_VERSION_CPP})
 add_dependencies(RecompArch bkr_version)
 if(WIN32)
     # hid + setupapi: real Wii Remotes (runtime/platform/win32/hid.cpp); SDL3: non-XInput controllers
-    target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json winhttp windowscodecs bcrypt d3d11 dxgi d3dcompiler xinput SDL3::SDL3-static winmm ole32 uuid shell32 xaudio2 dbghelp hid setupapi)
+    target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json bkr_xdelta winhttp windowscodecs bcrypt d3d11 dxgi d3dcompiler xinput SDL3::SDL3-static winmm ole32 uuid shell32 xaudio2 dbghelp hid setupapi)
 else()
-    target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json SDL3::SDL3 dxvk vkd3d_shader pthread dl)
+    target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json bkr_xdelta SDL3::SDL3 dxvk vkd3d_shader pthread dl)
 endif()
 # the scripts in tools/ and the shader cache expect the game in out/
 set_target_properties(RecompArch PROPERTIES OUTPUT_NAME ${APP_NAME}
@@ -570,16 +601,41 @@ add_custom_command(TARGET RecompArch POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/libarchive/src/bkr_libarchive/COPYING ${RECOMP_OUT_DIR}/licenses/libarchive-COPYING.txt
     COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/zlib/src/bkr_zlib/LICENSE ${RECOMP_OUT_DIR}/licenses/zlib-LICENSE.txt
     COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/xz/src/bkr_lzma/COPYING.0BSD ${RECOMP_OUT_DIR}/licenses/liblzma-COPYING.0BSD.txt
+    COMMAND ${CMAKE_COMMAND} -E copy ${xdelta_SOURCE_DIR}/xdelta3/LICENSE ${RECOMP_OUT_DIR}/licenses/xdelta3-LICENSE.txt
     VERBATIM)
 if(WIN32)
     target_compile_definitions(RecompArch PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 endif()
+# the program's icon: a one-game build gets the game's own picture (tools/game_icon.py,
+# written to generated/<game>/icon/ by tools/build_generated.py from the installed game; not
+# in the repository). Windows: in the exe (resource 1, which the windows load); Linux: next
+# to the program as <name>.png (the windows load it, a .desktop file can name it).
+if(GAME_COUNT EQUAL 1 AND GENERATED_GAMES)
+    set(BKR_ICON_DIR ${CMAKE_SOURCE_DIR}/generated/${GENERATED_GAMES}/icon)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${BKR_ICON_DIR})
+    if(WIN32 AND EXISTS ${BKR_ICON_DIR}/icon.ico)
+        enable_language(RC)
+        file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/game/app_icon.rc CONTENT "1 ICON \"${BKR_ICON_DIR}/icon.ico\"\n")
+        target_sources(RecompArch PRIVATE ${CMAKE_BINARY_DIR}/game/app_icon.rc)
+        # rebuilt when the icon changes (the resource compiler's dependencies don't name it)
+        set_source_files_properties(${CMAKE_BINARY_DIR}/game/app_icon.rc PROPERTIES OBJECT_DEPENDS ${BKR_ICON_DIR}/icon.ico)
+        message(STATUS "Program icon: the game's own (${BKR_ICON_DIR}/icon.ico)")
+    elseif(LINUX AND EXISTS ${BKR_ICON_DIR}/icon.png)
+        add_custom_command(TARGET RecompArch POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${BKR_ICON_DIR}/icon.png ${RECOMP_OUT_DIR}/${APP_NAME}.png
+            VERBATIM)
+        message(STATUS "Program icon: the game's own (${BKR_ICON_DIR}/icon.png)")
+    endif()
+endif()
 if(MSVC_FRONTEND)
-    target_compile_options(RecompArch PRIVATE /EHsc /std:c++latest /utf-8 $<$<CONFIG:RelWithDebInfo>:/Ob2>)
+    # C++ only: the icon's resource file (above) goes to the resource compiler
+    target_compile_options(RecompArch PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/EHsc> $<$<COMPILE_LANGUAGE:CXX>:/std:c++latest>
+                           $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:RelWithDebInfo>>:/Ob2>)
     if(CLANG)
-        target_compile_options(RecompArch PRIVATE -Wno-unused-function -Wno-unused-variable)
+        target_compile_options(RecompArch PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wno-unused-function>
+                               $<$<COMPILE_LANGUAGE:CXX>:-Wno-unused-variable>)
     else()
-        target_compile_options(RecompArch PRIVATE /wd4611)
+        target_compile_options(RecompArch PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/wd4611>)
     endif()
     target_link_options(RecompArch PRIVATE /STACK:268435456 /SUBSYSTEM:CONSOLE)
 endif()

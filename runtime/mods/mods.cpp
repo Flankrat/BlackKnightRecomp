@@ -3,9 +3,12 @@
 #include "../install/releases.h"
 #include "../log.h"
 #include "../platform/platform.h"
+#include "patch_apply.h"
 
 #include <algorithm>
+#include <format>
 #include <fstream>
+#include <iterator>
 #include <set>
 
 namespace fs = std::filesystem;
@@ -14,6 +17,7 @@ namespace
 {
 std::vector<ModInfo> s_loaded;
 std::string s_dirOverride;
+fs::path s_cacheDir;   // patched files (Mods_SetCacheDir)
 
 std::string Lower(std::string s)
 {
@@ -149,12 +153,101 @@ bool IsModMetadata(const std::string& rel)
     std::string ext = name.find('.') == std::string::npos ? "" : name.substr(name.rfind('.'));
     // a code mod's parts (code_mods.h) aren't game files either: they go into the build
     bool code = l.rfind("hooks/", 0) == 0 || l.rfind("gecko/", 0) == 0 || l.rfind("patches/", 0) == 0 ||
-                ext == ".bps" || ext == ".ips" || ext == ".gct" || l == "main.dol" || l == "sys/main.dol";
+                Patch_FormatOf(name) != PatchFormat::None || ext == ".gct" || l == "main.dol" || l == "sys/main.dol";
     return code || name == "mod.ini" || name == "packed_files.bin" || ext == ".json" || ext == ".md" || ext == ".png" ||
            ext == ".jpg" || ext == ".jpeg" || ext == ".gif" || ext == ".webp" || name.rfind("readme", 0) == 0;
 }
 
+bool ReadAll(const fs::path& p, std::vector<uint8_t>& out)
+{
+    std::ifstream f(Mods_LongPath(p), std::ios::binary);
+    if (!f) return false;
+    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return true;
+}
+
+// FNV-1a 64 over a file's path, size and modification time: what a patched file was made
+// from, so the cache never hands out a result of older inputs
+uint64_t InputsHash(uint64_t h, const fs::path& p)
+{
+    std::error_code ec;
+    std::string s = Utf8(p) + "|" + std::to_string(fs::file_size(p, ec)) + "|" +
+                    std::to_string(fs::last_write_time(p, ec).time_since_epoch().count()) + ";";
+    for (unsigned char c : s) h = (h ^ c) * 0x100000001B3ull;
+    return h;
+}
+
+struct FilePatch
+{
+    size_t mod;
+    fs::path host;
+    std::string rel;   // as named in the mod
+};
+
+// Applies the patches for one disc file to the file the game would otherwise read (base)
+// and writes the result to the cache; false (and the overlay keeps base) if none applied.
+bool PatchFile(const std::vector<ModInfo>& mods, const std::string& discPath, const fs::path& base,
+               const std::vector<FilePatch>& patches, ModOverride& out)
+{
+    uint64_t key = InputsHash(0xCBF29CE484222325ull, base);
+    for (auto& p : patches) key = InputsHash(key, p.host);
+    fs::path dir = s_cacheDir.empty() ? fs::temp_directory_path() / "recomparch_mod_cache" : s_cacheDir;
+    std::string leaf = discPath.substr(discPath.rfind('/') + 1);
+    fs::path cached = dir / std::format("{:016x}_{}", key, leaf);
+    std::error_code ec;
+    if (fs::exists(cached, ec))   // made before from the same inputs
+    {
+        out = { cached, fs::file_size(cached, ec), patches.front().mod };
+        LOG_INFO("mods: {} patched by {} patch(es) (cached)", discPath, patches.size());
+        return true;
+    }
+    std::vector<uint8_t> data, patch, next;
+    if (!ReadAll(base, data))
+    {
+        LOG_WARN("mods: cannot read {} to patch it", Utf8(base));
+        return false;
+    }
+    int applied = 0;
+    for (auto& p : patches)
+    {
+        std::string err;
+        if (!ReadAll(p.host, patch) || !Patch_Apply(Patch_FormatOf(p.rel), patch, data, next, err))
+        {
+            LOG_WARN("mods: {}: {} not applied: {}", mods[p.mod].title, p.rel, err.empty() ? "cannot read it" : err);
+            continue;
+        }
+        data.swap(next);
+        applied++;
+        LOG_INFO("mods: {} patches {} ({})", mods[p.mod].title, discPath, p.rel);
+    }
+    if (!applied || data.size() > 0xFFFFFFFFull) return false;
+    fs::create_directories(dir, ec);
+    // written under another name first, so a run stopped halfway never leaves a file the
+    // next run would take as finished
+    fs::path part = cached;
+    part += ".part";
+    {
+        std::ofstream f(Mods_LongPath(part), std::ios::binary);
+        f.write((const char*)data.data(), (std::streamsize)data.size());
+        if (!f)
+        {
+            LOG_WARN("mods: cannot write the patched {} to {}", discPath, Utf8(dir));
+            return false;
+        }
+    }
+    fs::rename(Mods_LongPath(part), Mods_LongPath(cached), ec);
+    if (ec)
+    {
+        LOG_WARN("mods: cannot write the patched {} to {}", discPath, Utf8(dir));
+        return false;
+    }
+    out = { cached, data.size(), patches.front().mod };
+    return true;
+}
+
 }   // namespace
+
+void Mods_SetCacheDir(const fs::path& dir) { s_cacheDir = dir; }
 
 void Mods_SetDirOverride(const std::string& dir) { s_dirOverride = dir; }
 
@@ -231,7 +324,8 @@ std::vector<ModSetting> Mods_Settings(const std::vector<ModInfo>& mods)
 }
 
 std::map<std::string, ModOverride> Mods_BuildOverlay(const std::vector<ModInfo>& mods,
-                                                     const std::vector<std::string>& discFiles)
+                                                     const std::vector<std::string>& discFiles,
+                                                     const fs::path& discFilesDir)
 {
     // disc paths by lower case (Windows file names and the mods' are case-insensitive)
     std::map<std::string, std::string> disc;
@@ -239,6 +333,7 @@ std::map<std::string, ModOverride> Mods_BuildOverlay(const std::vector<ModInfo>&
 
     std::map<std::string, ModOverride> result;
     std::map<std::string, std::vector<size_t>> claimed;   // disc path -> mods that have it
+    std::map<std::string, std::vector<FilePatch>> patches;   // disc path -> patches for it, load order
     for (size_t i = 0; i < mods.size(); i++)
     {
         const ModInfo& m = mods[i];
@@ -248,14 +343,29 @@ std::map<std::string, ModOverride> Mods_BuildOverlay(const std::vector<ModInfo>&
             LOG_INFO("mods: {} is not for this release (mod.ini releases), not loaded", m.title);
             continue;
         }
-        int replaced = 0;
+        int replaced = 0, patched = 0;
         std::vector<std::string> unknown;
-        for (auto& [rel, host] : ListFiles(m.root))
+        std::vector<std::pair<std::string, fs::path>> modFiles = ListFiles(m.root);
+        // a mod laid out as <mod>/files/...: its patches/ folder sits next to files/
+        std::error_code pec;
+        if (m.root != m.dir && fs::is_directory(m.dir / "patches", pec))
+            for (auto& [rel, host] : ListFiles(m.dir / "patches")) modFiles.push_back({ "patches/" + rel, host });
+        for (auto& [rel, host] : modFiles)
         {
             auto d = disc.find(Lower(rel));
             if (d == disc.end())
             {
-                if (!IsModMetadata(rel)) unknown.push_back(rel);
+                // a patch named after a disc file (<file>.bps, ...), here or under patches/
+                std::string target = Patch_TargetName(rel);
+                if (Lower(target).rfind("patches/", 0) == 0) target = target.substr(8);
+                auto t = target.empty() ? disc.end() : disc.find(Lower(target));
+                if (t != disc.end())
+                {
+                    patches[t->second].push_back({ i, host, rel });
+                    patched++;
+                }
+                else if (!IsModMetadata(rel))
+                    unknown.push_back(rel);
                 continue;
             }
             std::error_code ec;
@@ -270,7 +380,8 @@ std::map<std::string, ModOverride> Mods_BuildOverlay(const std::vector<ModInfo>&
             if (result.emplace(d->second, ModOverride{ host, size, i }).second)
                 LOG_INFO("mods: {} replaces {} ({} bytes)", m.title, d->second, size);
         }
-        LOG_INFO("mods: {} ({}) loaded: {} game files", m.title, Utf8(m.root), replaced);
+        if (patched) LOG_INFO("mods: {} ({}) loaded: {} game files, {} patches", m.title, Utf8(m.root), replaced, patched);
+        else LOG_INFO("mods: {} ({}) loaded: {} game files", m.title, Utf8(m.root), replaced);
         if (!unknown.empty())
         {
             std::string list;
@@ -287,6 +398,29 @@ std::map<std::string, ModOverride> Mods_BuildOverlay(const std::vector<ModInfo>&
             LOG_WARN("mods: {} is replaced by more than one mod; {} wins (load order) over {}", path,
                      mods[who[0]].title, others);
         }
+    // patches: onto the file the game would get otherwise (a replacing mod's or the install's)
+    for (auto& [path, list] : patches)
+    {
+        auto r = result.find(path);
+        fs::path base = r != result.end() ? r->second.host : discFilesDir / fs::path(std::u8string(path.begin(), path.end()));
+        if (r == result.end() && discFilesDir.empty())
+        {
+            LOG_WARN("mods: {} has patches but the installed file isn't known here; not patched", path);
+            continue;
+        }
+        ModOverride o;
+        if (PatchFile(mods, path, base, list, o)) result[path] = o;
+    }
+    // the cache is the program's own: patched files no mod makes any more (made from an
+    // older patch or file, or by a mod now turned off) are removed
+    if (!s_cacheDir.empty())
+    {
+        std::set<fs::path> used;
+        for (auto& [path, o] : result) used.insert(o.host.filename());
+        std::error_code ec;
+        for (auto& e : fs::directory_iterator(s_cacheDir, ec))
+            if (e.is_regular_file(ec) && !used.count(e.path().filename())) fs::remove(e.path(), ec);
+    }
     return result;
 }
 
