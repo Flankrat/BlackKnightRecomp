@@ -3,6 +3,7 @@
 // variables the code shares with the runtime (PPCGameModule).
 #include "game_dll.h"
 #include "../game_addrs.h"
+#include "../game_folder.h"
 #include "../log.h"
 #include "../platform/platform.h"
 
@@ -103,7 +104,8 @@ std::filesystem::path GameDll_Path(const GameInfo& game)
 #else
     const char* ext = ".so";
 #endif
-    return Platform_UserDir() / "game_code" / (std::string(game.id) + ext);
+    // the game's own folder in the hub (games/<game>/game_code/), else next to the exe
+    return GameFolder_Of(game) / "game_code" / (std::string(game.id) + ext);
 }
 
 const PPCRegionCode* const* GameDll_Load(const GameInfo& game, std::string& error)

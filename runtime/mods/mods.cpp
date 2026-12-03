@@ -2,6 +2,7 @@
 #include "../game.h"
 #include "../install/releases.h"
 #include "../log.h"
+#include "../game_folder.h"
 #include "../platform/platform.h"
 #include "patch_apply.h"
 
@@ -256,12 +257,18 @@ std::vector<fs::path> Mods_Roots(const std::string& configuredDir)
     if (!s_dirOverride.empty()) return { fs::path(s_dirOverride) };
     if (!configuredDir.empty()) return { fs::path(configuredDir) };
     fs::path exe = Platform_UserDir();   // the exe directory on Windows
-    return { exe / "mods", exe / "game" / "mods", exe / ".." / "game" / "mods" };
+    std::vector<fs::path> roots = { exe / "mods", exe / "game" / "mods", exe / ".." / "game" / "mods" };
+    // the hub: the game's own folder first (games/<game>/mods, where new mods go); the shared
+    // folders still count (mods are per release anyway)
+    if (GameFolder_PerGame() && Game_Current()) roots.insert(roots.begin(), GameFolder_Current() / "mods");
+    return roots;
 }
 
 fs::path Mods_MainDir(const std::string& configuredDir)
 {
     std::error_code ec;
+    if (GameFolder_PerGame() && Game_Current() && configuredDir.empty() && s_dirOverride.empty())
+        return GameFolder_Current() / "mods";
     for (auto& r : Mods_Roots(configuredDir))
         if (fs::is_directory(r, ec)) return fs::weakly_canonical(r, ec);
     return Mods_Roots(configuredDir).front();

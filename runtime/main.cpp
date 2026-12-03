@@ -18,6 +18,7 @@
 #include "region.h"
 #include "external.h"
 #include "game.h"
+#include "game_folder.h"
 #include "install/releases.h"
 #include "platform/platform.h"
 
@@ -161,7 +162,8 @@ int main(int argc, char** argv)
     }
 
     // installs go to game/<game ID>/ next to the exe (or the repo's game/ when running from
-    // out/), one folder per release, so several games can be installed side by side
+    // out/), one folder per release, so several games can be installed side by side; the
+    // hub puts them in each game's own folder instead, games/<game>/game/<ID>/ (game_folder.h)
     std::filesystem::path gameDir = std::filesystem::path(root) / "game";
     if (!std::filesystem::exists(gameDir) && std::filesystem::exists(std::filesystem::path(root) / ".." / "game"))
         gameDir = std::filesystem::weakly_canonical(std::filesystem::path(root) / ".." / "game");
@@ -171,7 +173,7 @@ int main(int argc, char** argv)
     // launcher asks
     if (dataDir.empty())
     {
-        std::vector<std::filesystem::path> installs = Release_FindInstalls(gameDir);
+        std::vector<std::filesystem::path> installs = GameFolder_FindInstalls(gameDir);
         if (installs.size() == 1) dataDir = installs[0].string();
     }
 
@@ -185,19 +187,10 @@ int main(int argc, char** argv)
         if (!Launcher_Run(dataDir, isoPath, installDest)) return 0;
     }
 
-    g_cfgFrameRate = fps60 ? 60 : g_config.frameRate;
-    { extern bool g_gpuThread; g_gpuThread = g_config.gpuThread && !singleCore; }
-    g_videoConfig.internalScale = scaleOverride ? scaleOverride : g_config.internalScale;
-    g_videoConfig.windowWidth = g_config.windowWidth;
-    g_videoConfig.windowHeight = g_config.windowHeight;
-    g_videoConfig.fullscreen = g_config.fullscreen;
-    g_videoConfig.vsync = g_config.vsync;
-    g_videoConfig.widescreen = g_config.widescreen;
-    LOG_INFO("{} starting; data={} iso={} fps={} scale={}", AppInfo::kName, dataDir, isoPath, g_cfgFrameRate, g_videoConfig.internalScale);
     if (dataDir.empty())
     {
         // no launcher (restart, --skip-launcher) and no single installed game
-        if (Release_FindInstalls(gameDir).size() > 1)
+        if (GameFolder_FindInstalls(gameDir).size() > 1)
             FATAL("Several games are installed: start normally and pick one in the launcher, or pass --data <game folder>.");
         if (g_noMessageBox)
             FATAL("Game data not installed. Start the game once normally to install it from your disc image, "
@@ -210,8 +203,20 @@ int main(int argc, char** argv)
     }
 
     std::string gameId = Release_InstalledId(dataDir);
+    const GameRelease* release = Release_Find(gameId);
+    // the hub: this game's own settings (its folder's config.ini), before they are used
+    if (release && release->gameInfo) GameFolder_UseSettings(*release->gameInfo);
+    g_cfgFrameRate = fps60 ? 60 : g_config.frameRate;
+    { extern bool g_gpuThread; g_gpuThread = g_config.gpuThread && !singleCore; }
+    g_videoConfig.internalScale = scaleOverride ? scaleOverride : g_config.internalScale;
+    g_videoConfig.windowWidth = g_config.windowWidth;
+    g_videoConfig.windowHeight = g_config.windowHeight;
+    g_videoConfig.fullscreen = g_config.fullscreen;
+    g_videoConfig.vsync = g_config.vsync;
+    g_videoConfig.widescreen = g_config.widescreen;
+    LOG_INFO("{} starting; data={} iso={} fps={} scale={}", AppInfo::kName, dataDir, isoPath, g_cfgFrameRate, g_videoConfig.internalScale);
     // a game of another core (Xbox 360, Xbox): its own program takes over from here
-    if (const GameRelease* rel = Release_Find(gameId); rel && Game_IsExternal(rel->gameInfo))
+    if (const GameRelease* rel = release; rel && Game_IsExternal(rel->gameInfo))
     {
         std::string error;
         CrashReport_SessionEnd();   // this program's part ends here (the other one has its own log)
@@ -225,12 +230,13 @@ int main(int argc, char** argv)
     }
     Mods_SetLoaded(Mods_Scan(Mods_Roots(g_config.modsDir), g_config.mods, gameId));
     // files the mods patch (rather than replace) are made once and kept here
-    Mods_SetCacheDir(Platform_UserDir() / "mod_cache" / gameId);
+    Mods_SetCacheDir(GameFolder_Current() / "mod_cache" / gameId);
     Gecko_Init(gameId, dataDir);   // gecko/<game ID>.ini/.txt/.gct next to the exe, if any
     { extern void SettingsUI_SetRelease(const std::string&, const std::string&); SettingsUI_SetRelease(gameId, dataDir); }
     s_dataDir = dataDir;
     s_isoPath = isoPath;
-    s_nand = nandDir.empty() ? root + "/nand" : nandDir;
+    // saves: the game's own folder in the hub (games/<game>/nand), else next to the exe
+    s_nand = nandDir.empty() ? (GameFolder_Current() / "nand").string() : nandDir;
     s_watchAddr = watchAddr;
     s_profStart = profStart;
     s_profDur = profDur;

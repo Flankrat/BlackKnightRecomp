@@ -68,4 +68,10 @@ void Config_Load(const std::string& path);
 // Writes the current g_config back to config.ini (with comments).
 bool Config_Save();
 const std::string& Config_Path();
+// Makes another file the settings in use (a hub game's own config.ini, game_folder.h): it is
+// loaded from defaults, or, if it doesn't exist yet, created as a copy of the settings in use
+void Config_Switch(const std::string& path);
+// Sets only the data line (the last game played) of another config file, leaving the
+// settings in use as they are
+bool Config_SetDataIn(const std::string& path, const std::string& dataDir);
 std::string Config_Text(const Config& c);

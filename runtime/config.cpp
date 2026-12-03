@@ -123,6 +123,35 @@ std::string Config_Text(const Config& c)
 
 const std::string& Config_Path() { return s_path; }
 
+void Config_Switch(const std::string& path)
+{
+    if (path == s_path) return;
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec))
+    {
+        // a new file starts as a copy of the settings in use
+        s_path = path;
+        Config_Save();
+        return;
+    }
+    g_config = Config{};   // (loading only sets what the file has, and adds to the mod list)
+    Config_Load(path);
+}
+
+bool Config_SetDataIn(const std::string& path, const std::string& dataDir)
+{
+    // load that file aside, change its data line, put the settings in use back
+    Config inUse = g_config;
+    std::string inUsePath = s_path;
+    g_config = Config{};
+    Config_Load(path);
+    g_config.dataDir = dataDir;
+    bool ok = Config_Save();
+    g_config = inUse;
+    s_path = inUsePath;
+    return ok;
+}
+
 bool Config_Save()
 {
     if (s_path.empty()) return false;

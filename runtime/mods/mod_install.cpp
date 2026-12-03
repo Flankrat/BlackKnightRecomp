@@ -1,6 +1,7 @@
 #include "mod_install.h"
 #include "mods.h"
 #include "patch_apply.h"
+#include "../game_folder.h"
 #include "../log.h"
 #include "../platform/platform.h"
 
@@ -534,6 +535,8 @@ std::vector<InstalledMod> ModInstall_Records(const fs::path& modsDir)
 fs::path ModInstall_TexturesDir(const std::string& configuredDir)
 {
     if (!configuredDir.empty()) return FromUtf8(configuredDir);
+    // the hub: the game's own folder (games/<game>/textures)
+    if (GameFolder_PerGame() && Game_Current()) return GameFolder_Current() / "textures";
     fs::path exe = Platform_UserDir();   // the exe directory on Windows
     std::error_code ec;
     for (fs::path p : { exe / "textures", exe / "game" / "textures", exe / ".." / "game" / "textures" })

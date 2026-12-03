@@ -29,7 +29,7 @@ if __name__ == '__main__' and (len(sys.argv) < 3 or '-h' in sys.argv or '--help'
     sys.exit(0)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from game_config import ROOT      # noqa: E402
-from regions import by_id         # noqa: E402
+from regions import by_id, new_install_root  # noqa: E402
 
 
 def link_tree(src, dst):
@@ -70,11 +70,12 @@ def main(argv):
     if not region.base or not region.launcher:
         print(f'{rid} is not a mod release in the recipe (no "base" and "launcher")')
         return 1
-    base_dir = base_dir or os.path.join(ROOT, 'game', region.base)
+    # the base disc's install (the hub's game folder or game/), and the mod release next to it
+    base_dir = base_dir or by_id(region.base).data_dir() or os.path.join(new_install_root(), region.base)
     if not os.path.exists(os.path.join(base_dir, 'sys', 'main.dol')):
         print(f'{base_dir}: no installed disc of {region.base} (install it first)')
         return 1
-    dest = os.path.join(ROOT, 'game', rid)
+    dest = os.path.join(new_install_root(), rid)
     # the launcher's code list, relative to the SD card (paths in the recipe start with sd/)
     marker = region.launcher['codes'].split('/', 1)[1]
     n = link_tree(base_dir, dest)

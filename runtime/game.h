@@ -29,6 +29,9 @@ struct GameInfo
     const char* program;
     // its console: the recipe's folder (recipes/<console>/<game>): "gc", "wii", "x360", "xbox"
     const char* console;
+    // its own folder in the hub, games/<folder>/ (game_folder.h): the recipe's app_name
+    // without "Recomp", e.g. "Brawl"
+    const char* folder;
 };
 
 // A game this exe doesn't run itself: the launcher installs it and starts its program

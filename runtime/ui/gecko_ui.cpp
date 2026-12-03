@@ -5,6 +5,7 @@
 #include "../gecko/gecko_list.h"
 #include "../log.h"
 #include "../net/http.h"
+#include "../game_folder.h"
 #include "../platform/platform.h"
 #include "../platform/ui.h"
 
@@ -41,7 +42,7 @@ struct Download
 };
 std::unique_ptr<Download> s_download;
 
-fs::path Dir() { return Platform_UserDir() / "gecko"; }
+fs::path Dir() { return GameFolder_Current() / "gecko"; }   // the game's own folder in the hub
 fs::path File() { return Dir() / (s_id + ".ini"); }
 
 void Load()

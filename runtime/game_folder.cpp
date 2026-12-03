@@ -1,0 +1,62 @@
+// Each game's own folder in the hub (game_folder.h).
+#include "game_folder.h"
+#include "config.h"
+#include "install/releases.h"
+#include "log.h"
+#include "platform/platform.h"
+
+#include <algorithm>
+
+namespace fs = std::filesystem;
+
+bool GameFolder_PerGame() { return kGameCount > 1; }
+
+fs::path GameFolder_Of(const GameInfo& game)
+{
+    if (!GameFolder_PerGame() || !game.folder || !*game.folder) return Platform_UserDir();
+    return Platform_UserDir() / "games" / game.folder;
+}
+
+fs::path GameFolder_Current()
+{
+    const GameInfo* g = Game_Current();
+    return g ? GameFolder_Of(*g) : Platform_UserDir();
+}
+
+std::vector<fs::path> GameFolder_FindInstalls(const fs::path& flatGameDir)
+{
+    std::vector<fs::path> found = Release_FindInstalls(flatGameDir);
+    if (GameFolder_PerGame())
+        for (size_t i = 0; i < kGameCount; i++)
+            for (const fs::path& p : Release_FindInstalls(GameFolder_Of(*kGames[i]) / "game"))
+                if (std::find(found.begin(), found.end(), p) == found.end()) found.push_back(p);
+    std::sort(found.begin(), found.end());
+    return found;
+}
+
+fs::path GameFolder_InstallDir(const std::string& gameId, const fs::path& flatGameDir)
+{
+    const GameRelease* rel = Release_Find(gameId);
+    if (GameFolder_PerGame() && rel && rel->gameInfo) return GameFolder_Of(*rel->gameInfo) / "game" / gameId;
+    return flatGameDir / gameId;
+}
+
+void GameFolder_UseSettings(const GameInfo& game)
+{
+    if (!GameFolder_PerGame()) return;
+    fs::path dir = GameFolder_Of(game);
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    fs::path cfg = dir / "config.ini";
+    if (Config_Path() == cfg.string()) return;
+    LOG_INFO("settings: {}", cfg.string());
+    // a game's first settings are the hub's (not those of the game picked before it)
+    if (!fs::exists(cfg, ec)) Config_Switch((Platform_UserDir() / "config.ini").string());
+    Config_Switch(cfg.string());
+}
+
+void GameFolder_RememberLast(const std::string& dataDir)
+{
+    if (GameFolder_PerGame())
+        Config_SetDataIn((Platform_UserDir() / "config.ini").string(), dataDir);
+}

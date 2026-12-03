@@ -60,6 +60,13 @@ extern const char g_version[] = "test";
 // the platform layer's writable directory: the exe's (as on Windows)
 static fs::path s_exeDir;
 fs::path Platform_UserDir() { return s_exeDir; }
+// config.cpp (linked for runtime/game_folder.cpp) saves through this
+bool Platform_ReplaceFile(const std::string& from, const std::string& to)
+{
+    std::error_code ec;
+    fs::rename(from, to, ec);
+    return !ec;
+}
 
 static int s_failed = 0;
 #define CHECK(cond)                                                     \

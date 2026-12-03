@@ -49,23 +49,27 @@ program; see [Playing](#playing)).
 
 ## Playing
 
-Every game is **its own folder with its own exe**, made by
-`tools/package_all.ps1` (see [Building](#building)):
+Players get **one program, RecompArch**, for every GameCube and Wii game (made by
+`tools/package_all.ps1 -Publish -Hub`, see [Building](#building)). Each game you install gets
+a folder of its own inside it:
 
 ```
-dist/
-  BlackKnightRecomp/        BlackKnightRecomp.exe, game/, game_code/, nand/ (saves), config.ini, mods/, ...
-  BrawlRecomp/              BrawlRecomp.exe, ... (USA and Project+)
-  ZeroGravityRecomp/        ZeroGravityRecomp.exe, ...
-  SuperPaperMarioRecomp/
-  ThousandYearDoorRecomp/
-  FreeRidersRecomp/         FreeRidersRecomp.exe (launcher) + cores/x360/ (the game's program)
-  SonicRidersXboxRecomp/    SonicRidersXboxRecomp.exe (launcher) + cores/xbox/
+RecompArch/
+  RecompArch.exe            the launcher and the games
+  tools/ python/ runtime/ recipes/ licenses/    what builds each game's code on your PC
+  shadercache/
+  games/
+    Brawl/                  game/RSBE01/ (the install; game/RSBEPP/ for Project+),
+                            game_code/ (its built code), nand/ (saves), mods/, gecko/,
+                            textures/, config.ini (this game's settings)
+    BlackKnight/
+    ...
 ```
 
-A folder is self-contained and portable: the installed game, saves, settings and mods all
-stay inside it, so it can be copied or moved. It holds files from your own copy of the
-game, so keep it for yourself.
+The whole folder is portable: the installed games, saves, settings and mods all stay inside
+it, so it can be copied or moved. It holds files from your own copy of the games, so keep it
+for yourself. (Developers can still build one game as its own program, which keeps the same
+things directly next to its exe; the Xbox and Xbox 360 games are such programs for now.)
 
 GameCube saves are kept the way Dolphin's "GCI Folder" memory card keeps them: one `.gci`
 file per save in `nand/memcard/USA/Card A/` (`EUR` or `JAP` for those releases). Copy a
@@ -74,15 +78,16 @@ into it to continue there, and copy ours to Dolphin the same way. A memory card 
 earlier version (`nand/memcard/<game ID>_A.raw`) has its saves moved into the folder on the
 next start and is renamed to `<game ID>_A.raw.converted`.
 
-1. Start the game's exe. On the first start its launcher asks for your disc image; pick it
-   wherever it is, nothing needs copying:
+1. Start `RecompArch.exe`. On the first start its launcher asks for your disc image; pick it
+   wherever it is, nothing needs copying (to add another game later: **Install from disc
+   image...**):
    * GameCube and Wii: ISO, RVZ, WIA, WBFS, CISO or GCZ.
    * Xbox and Xbox 360: an ISO of the disc (a full dump or an XISO), or the `default.xbe` /
      `default.xex` of an already extracted game folder.
-2. The launcher installs the game into the folder's `game/<game ID>/` (a minute or two, a
-   few GB). The image isn't needed afterwards.
+2. The launcher installs the game into its folder, `games/<game>/game/<game ID>/` (a minute
+   or two, a few GB). The image isn't needed afterwards.
 3. GameCube and Wii games: press **Build the game's code**. The launcher makes the game's
-   code from the installed disc and compiles it into `game_code/<game>.dll` (a few minutes,
+   code from the installed disc and compiles it into `games/<game>/game_code/` (a few minutes,
    once, with a progress bar; nothing is downloaded or installed), then opens again. After
    an update of the program it may say the code was built by an older version and offer
    **Build it again**; the game still plays meanwhile.
@@ -116,8 +121,8 @@ python\python.exe tools\mod_release.py RSBEPP <the Project+ Wii .zip you downloa
 ```
 
 (from a source checkout: `RECOMP_GAME=brawl python tools/mod_release.py RSBEPP <zip>`). It
-makes `game/RSBEPP/` from the USA install (hard links, no second copy) plus Project+'s files
-in `game/RSBEPP/sd/`, the emulated SD card. Pick that install in the launcher, build the
+makes `games/Brawl/game/RSBEPP/` next to the USA install (hard links, no second copy) plus
+Project+'s files in its `sd/`, the emulated SD card. Pick that install in the launcher, build the
 game's code and play. Running the command again with a newer zip updates Project+.
 
 ### Linux and Steam Deck

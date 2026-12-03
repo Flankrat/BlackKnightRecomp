@@ -2,6 +2,7 @@
 #include "install/install.h"
 #include "app_info.h"
 #include "game.h"
+#include "game_folder.h"
 #include "install/releases.h"
 #include "log.h"
 #include "platform/platform.h"
@@ -77,9 +78,10 @@ bool InstallUI_Run(const fs::path& dest, const std::string& foundImage, const st
     for (;;)
     {
         if (image.empty() && !Dialog_PickDiscImage(image)) break;
-        // a new install goes to its own folder, named by the disc's game ID
+        // a new install goes to its own folder, named by the disc's game ID (in the hub inside
+        // its game's folder, games/<game>/game/<ID>, game_folder.h)
         std::string id = Install_GameId(image);
-        fs::path to = newInstall && !id.empty() ? dest / id : dest;
+        fs::path to = newInstall && !id.empty() ? GameFolder_InstallDir(id, dest) : dest;
         LOG_INFO("installing game data from {} to {}", image.string(), to.string());
         std::string error;
         InstallResult r = RunWithProgress(image, to, error);

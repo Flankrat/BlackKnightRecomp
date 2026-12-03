@@ -5,6 +5,7 @@
 #include "../log.h"
 #include "../region.h"
 #include "../platform/compat.h"
+#include "../game_folder.h"
 #include "../platform/image.h"
 #include "../platform/platform.h"
 
@@ -186,6 +187,7 @@ void HiRes_Init(const std::string& configuredDir)
     else
     {
         fs::path user = Platform_UserDir();   // the exe directory on Windows
+        if (GameFolder_PerGame()) roots.push_back(GameFolder_Current() / "textures");   // the hub: the game's folder
         roots.push_back(user / "textures");
         roots.push_back(user / "game" / "textures");
         roots.push_back(user / ".." / "game" / "textures");

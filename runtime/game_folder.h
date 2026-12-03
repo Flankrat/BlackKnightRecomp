@@ -1,0 +1,37 @@
+#pragma once
+// Where each game's own things live. The hub (a program with several games, RecompArch.exe)
+// keeps everything of one game in a folder of its own:
+//   games/<folder>/   game/<release ID>/  the installed disc(s)
+//                     game_code/          the game's code library (runtime/cpu/game_dll.h)
+//                     nand/               saves (and the Wii's system files)
+//                     mods/ textures/ gecko/ mod_cache/
+//                     config.ini          the game's own settings
+// next to the shared program, build kit and shader cache. The hub's own config.ini holds
+// the last game played and the settings a game starts from the first time it is picked.
+// A one-game program (a developer's standalone build) keeps all of it next to its exe, as
+// before. <folder> is GameInfo::folder (the recipe's app_name without "Recomp").
+#include "game.h"
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+// Whether games have folders of their own (a program with more than one game)
+bool GameFolder_PerGame();
+// A game's folder: <user dir>/games/<folder>/ in the hub, else the user dir itself
+std::filesystem::path GameFolder_Of(const GameInfo& game);
+// The folder of the game picked now (Game_Current), else the user dir
+std::filesystem::path GameFolder_Current();
+// Every installed release: in each game's folder (games/*/game/<ID>/), and in the flat
+// game/ folder of the user dir or the source checkout (a standalone build, a development
+// build, installs from before the hub had game folders)
+std::vector<std::filesystem::path> GameFolder_FindInstalls(const std::filesystem::path& flatGameDir);
+// Where a new install of this release goes: <its game's folder>/game/<ID>/ in the hub,
+// else flatGameDir/<ID>/
+std::filesystem::path GameFolder_InstallDir(const std::string& gameId, const std::filesystem::path& flatGameDir);
+// Makes the game's own config.ini the settings in use (the hub only; created from the
+// settings in use when the game has none yet). Called whenever a game is picked.
+void GameFolder_UseSettings(const GameInfo& game);
+// Remembers the game folder last played in the hub's own config.ini (the hub only; a
+// one-game program keeps it in its config.ini, Config::dataDir)
+void GameFolder_RememberLast(const std::string& dataDir);

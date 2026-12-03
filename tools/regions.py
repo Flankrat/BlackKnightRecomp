@@ -25,6 +25,25 @@ import os
 from game_config import CONFIG, ROOT
 
 
+def game_folder():
+    """The game's own folder in the hub, games/<app_name without "Recomp">/ (runtime/
+    game_folder.h), where a player's hub installs it: game/<ID>/ inside it."""
+    app = CONFIG.get('app_name', '')
+    return os.path.join(ROOT, 'games', app[:-len('Recomp')] if app.endswith('Recomp') else app)
+
+
+def install_roots():
+    """Where installed releases are looked for: the hub's game folder, then the flat game/
+    folder (a source checkout, a standalone program)."""
+    return [os.path.join(game_folder(), 'game'), os.path.join(ROOT, 'game')]
+
+
+def new_install_root():
+    """Where a new install of this game goes (tools/mod_release.py): the hub's game folder
+    when the program folder is laid out that way (games/ exists), else game/."""
+    return install_roots()[0] if os.path.isdir(os.path.join(ROOT, 'games')) else install_roots()[1]
+
+
 class Region:
     def __init__(self, game_id, name, ns, module=None, modules=None, base=None, launcher=None,
                  main_entries=None):
@@ -45,9 +64,10 @@ class Region:
 
     def data_dir(self):
         """Extracted disc of this release, or None if it is not there."""
-        own = os.path.join(ROOT, 'game', self.game_id)
-        if os.path.exists(os.path.join(own, 'sys', 'main.dol')):
-            return own
+        for root in install_roots():
+            own = os.path.join(root, self.game_id)
+            if os.path.exists(os.path.join(own, 'sys', 'main.dol')):
+                return own
         ext = os.path.join(ROOT, 'game', 'extracted', 'DATA')
         boot = os.path.join(ext, 'sys', 'boot.bin')
         if os.path.exists(boot) and open(boot, 'rb').read(6).decode('ascii', 'replace') == self.game_id:

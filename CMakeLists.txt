@@ -101,13 +101,16 @@ foreach(json ${GAME_JSONS})
     string(JSON core GET "${j}" core)
     string(JSON nrel LENGTH "${j}" releases)
     list(APPEND GAME_NAMES "${id}")
+    # its folder in the hub (games/<folder>/, runtime/game_folder.h): app_name without "Recomp"
+    string(JSON game_app GET "${j}" app_name)
+    string(REGEX REPLACE "Recomp$" "" folder "${game_app}")
     if(core IN_LIST RECOMP_EXTERNAL_CORES)
         # another core's game: its program (cores/<console>/<app_name>) and its releases from
         # recipe.json ("id": install folder, "name", "title_id": hex, empty while unknown)
         string(JSON console GET "${j}" console)
         string(JSON app_name GET "${j}" app_name)
         string(APPEND REG "namespace game_${id}\n{\n")
-        string(APPEND REG "extern const GameInfo Info = { \"${id}\", \"${title}\", \"${relnames}\", 0, \"\", nullptr, 0, nullptr, \"${core}\", \"cores/${console}/${app_name}\", \"${game_console}\" };\n")
+        string(APPEND REG "extern const GameInfo Info = { \"${id}\", \"${title}\", \"${relnames}\", 0, \"\", nullptr, 0, nullptr, \"${core}\", \"cores/${console}/${app_name}\", \"${game_console}\", \"${folder}\" };\n")
         string(APPEND REG "const GameRelease Releases[] = {\n")
         math(EXPR last "${nrel} - 1")
         foreach(k RANGE ${last})
@@ -146,7 +149,7 @@ foreach(json ${GAME_JSONS})
         string(APPEND REG " };\n")
         set(actions_ptr "InputActions")
     endif()
-    string(APPEND REG "extern const GameInfo Info = { \"${id}\", \"${title}\", \"${relnames}\", ${gb}, \"${motion}\", ModRegions, std::size(ModRegions), ${actions_ptr}, \"${core}\", \"\", \"${game_console}\" };\n")
+    string(APPEND REG "extern const GameInfo Info = { \"${id}\", \"${title}\", \"${relnames}\", ${gb}, \"${motion}\", ModRegions, std::size(ModRegions), ${actions_ptr}, \"${core}\", \"\", \"${game_console}\", \"${folder}\" };\n")
     string(APPEND REG "#include \"${dir}/releases.inc\"\n}   // namespace game_${id}\n\n")
     string(APPEND REG_GAMES "    &game_${id}::Info,\n")
     math(EXPR last "${nrel} - 1")
@@ -342,7 +345,7 @@ if(WIN32 OR LINUX)
         set(BKR_PLATFORM_DIR runtime/platform/linux)
     endif()
     add_executable(recomparch_mods_test tools/mods_test/main.cpp runtime/ios/disc.cpp runtime/mods/mods.cpp
-                                 runtime/install/releases.cpp ${GAME_REGISTRY}
+                                 runtime/install/releases.cpp ${GAME_REGISTRY} runtime/game_folder.cpp runtime/config.cpp
                                  runtime/mods/mod_install.cpp runtime/mods/gamebanana.cpp runtime/net/http.cpp
                                  runtime/mods/patch_apply.cpp runtime/mods/image_patch.cpp runtime/mods/file_map.cpp
                                  runtime/install/install.cpp runtime/install/xbox_disc.cpp

@@ -44,7 +44,6 @@ $exe = Join-Path $outDir "$App.exe"
 if (-not (Test-Path $exe)) { throw "out\$App.exe does not exist: build it first (RECOMP_GAMES picks the program)" }
 "packaging $App"
 New-Item -ItemType Directory -Force $dist | Out-Null
-New-Item -ItemType Directory -Force (Join-Path $dist "game") | Out-Null
 Copy-Item $exe $dist -Force
 Copy-Item (Join-Path $root "README.md") $dist -Force
 Copy-Item (Join-Path $root "LICENSE") $dist -Force   # GPL-2.0: the licence travels with the binary
@@ -85,6 +84,7 @@ if ($Kit) {
     "  + build kit (tools, runtime, recipes, clang, lld, Python)"
 }
 if ($LinkGameData -and $recipe) {
+    New-Item -ItemType Directory -Force (Join-Path $dist "game") | Out-Null
     foreach ($rel in $recipe.releases) {
         $id = if ($rel.game_id) { $rel.game_id } else { $rel.id }
         $src = Join-Path $root "game\$id"
@@ -115,11 +115,19 @@ foreach ($k in "vs_keys.bin", "ps_keys.bin") {
 }
 & $exe --precompile-shaders $dstCache
 if ($LASTEXITCODE -ne 0) { throw "shader precompilation failed" }
+# where the player's games go: the hub (no recipe of its own: several games) gives each game a
+# folder, games\<game>\ (runtime/game_folder.h); a one-game program uses game\<game ID>\
+$hub = -not $recipe
+$aboutDir = Join-Path $dist $(if ($hub) { 'games' } else { 'game' })
+New-Item -ItemType Directory -Force $aboutDir | Out-Null
+$where = if ($hub) { "games\<game>\, one folder per game (its install in game\<game ID>\, its code,
+saves, settings and mods next to it)" } else { "this folder (game\<game ID>\)" }
+$extras = if ($hub) { "games\<game>\" } else { "" }
 @"
 You don't need to put anything here. Start $App.exe and select your own disc image
 (ISO, RVZ, WIA or WBFS; for an Xbox or Xbox 360 game an ISO, or the default.xex /
 default.xbe of the extracted game folder) in the file dialog, wherever it is on your PC. The launcher
-installs the game data into this folder (game\<game ID>\); the image is not needed afterwards.
+installs the game data into $where; the image is not needed afterwards.
 
 This whole program folder is portable: the game data, saves, settings and mods all stay
 inside it, so you can copy or move it (for example to another PC) and keep playing. It
@@ -127,9 +135,9 @@ contains files from your own copy of the game, so it is for your own use: don't 
 upload it.
 
 Optional, if you have one:
-  textures\<game ID>\...                    (Dolphin-format HD texture pack; the folder is
+  $($extras)textures\<game ID>\...          (Dolphin-format HD texture pack; the folder is
                                             named by the game ID, e.g. RENE8P)
-  mods\<mod name>\...                       (file-replacement mods; or get them in the game:
+  $($extras)mods\<mod name>\...             (file-replacement mods; or get them in the game:
                                             Mods > Get mods)
-"@ | Set-Content (Join-Path $dist "game\ABOUT_THIS_FOLDER.txt")
+"@ | Set-Content (Join-Path $aboutDir "ABOUT_THIS_FOLDER.txt")
 "packaged to $dist"

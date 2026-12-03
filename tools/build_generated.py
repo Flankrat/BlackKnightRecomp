@@ -147,7 +147,8 @@ def main():
     present = [r for r in REGIONS if r.data_dir()]
     missing = [r for r in REGIONS if r not in present]
     for r in missing:
-        print(f'{r.game_id} ({r.name}): no game data in game/{r.game_id} or game/extracted/DATA, skipped')
+        print(f'{r.game_id} ({r.name}): no game data in games/<game>/game/{r.game_id}, game/{r.game_id} '
+                  'or game/extracted/DATA, skipped')
     if not present:
         sys.exit(f'{os.environ["RECOMP_GAME"]}: no game data: install a disc first (see README)')
     if missing and '--require-all' in sys.argv:

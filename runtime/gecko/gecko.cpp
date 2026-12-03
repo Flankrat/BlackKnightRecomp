@@ -10,6 +10,7 @@
 #include "../log.h"
 #include "../mods/code_mods.h"
 #include "../mods/mods.h"
+#include "../game_folder.h"
 #include "../platform/platform.h"
 #include "../region.h"
 
@@ -290,7 +291,7 @@ void Gecko_Init(const std::string& gameId, const std::string& dataDir)
             s_optionWanted[i].store(GameOptions_IsOn(i), std::memory_order_relaxed);
         LOG_INFO("game options: {} (Game options tab)", GameOptions_Count());
     }
-    std::filesystem::path dir = Platform_UserDir() / "gecko";
+    std::filesystem::path dir = GameFolder_Current() / "gecko";   // the game's own folder in the hub
     std::vector<GeckoCode> codes;
     std::string from;
     // a modded disc's own code list (a Gecko-patched disc): built in,

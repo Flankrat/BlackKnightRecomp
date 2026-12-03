@@ -17,6 +17,7 @@
 #include "../region.h"
 #include "../cpu/game_build.h"
 #include "../cpu/game_dll.h"
+#include "../game_folder.h"
 #include "mods_ui.h"
 
 #include <imgui.h>
@@ -131,6 +132,8 @@ void Check(State& st)
         std::string id = Release_InstalledId(st.data);
         const GameRelease* r = Release_Find(id);
         if (r) st.release = std::string(r->name) + " (" + id + ")";
+        // the hub: the settings tab shows and changes this game's own settings
+        if (r && r->gameInfo) GameFolder_UseSettings(*r->gameInfo);
         if (r && Game_IsExternal(r->gameInfo))
         {
             // another core's game: no recompiled code or mods here, Play starts its program
@@ -157,7 +160,7 @@ void Check(State& st)
 // Re-reads the installed games; keeps the chosen one if it is still there.
 void Rescan(State& st)
 {
-    st.installs = Release_FindInstalls(st.gameDir);
+    st.installs = GameFolder_FindInstalls(st.gameDir);
     if (std::find(st.installs.begin(), st.installs.end(), st.data) == st.installs.end())
         st.data = st.installs.empty() ? st.gameDir : st.installs[0];
     Check(st);
@@ -583,7 +586,9 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     {
         dataDir = st.data.string();
         // remember the game for the next start (the launcher still offers the others)
-        if (g_config.dataDir != dataDir)
+        if (GameFolder_PerGame())
+            GameFolder_RememberLast(dataDir);   // the hub's own config.ini (not the game's)
+        else if (g_config.dataDir != dataDir)
         {
             g_config.dataDir = dataDir;
             Config_Save();
