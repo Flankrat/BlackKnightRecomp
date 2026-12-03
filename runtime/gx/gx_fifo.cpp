@@ -20,7 +20,10 @@ uint32_t PI_GetFifoBase();
 uint32_t PI_GetFifoEnd();
 
 // ------------------------------------------------------------------ vertex layout
-static const uint8_t kCompSize[8] = { 1, 1, 2, 2, 4, 0, 0, 0 };
+// formats 5-7 aren't defined; the hardware reads them as floats (Dolphin's InvalidFloat5-7),
+// so they take 4 bytes each: 0 made a draw shorter than the game wrote it and the command
+// stream went out of step after it
+static const uint8_t kCompSize[8] = { 1, 1, 2, 2, 4, 4, 4, 4 };
 static const uint8_t kColorSize[8] = { 2, 3, 4, 2, 3, 4, 0, 0 };
 
 void GX_ComputeLayout(int vat, VertexLayout& l)
@@ -318,12 +321,23 @@ void CP_Write16(uint32_t off, uint16_t v)
 static std::vector<uint8_t> s_fifo;    // pending bytes from the gather pipe
 static size_t s_fifoPos = 0;
 static int64_t s_fifoAppended = 0;     // bytes ever appended to s_fifo (GPU side)
+// the last draw parsed (opcode, vertices, vertex size, where it ended), for the unknown-
+// opcode error: a vertex size that differs from the game's shows up right after a draw
+static struct { uint8_t op; uint32_t count, size, end; } s_lastDraw{};
 
 static inline uint16_t BE16(const uint8_t* p) { return (uint16_t)((p[0] << 8) | p[1]); }
 static inline uint32_t BE32(const uint8_t* p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
 
 static void LoadCPReg(uint8_t reg, uint32_t v)
 {
+    // The CP decodes only part of the address, as Dolphin does (CPMemory.cpp): any of
+    // 0x30-0x3F / 0x40-0x4F is a matrix index register, 0x50-0x5F / 0x60-0x6F the vertex
+    // descriptor's halves, and 0x78-0x7F, 0x88-0x8F, 0x98-0x9F the VAT groups of formats
+    // 0-7 again. Stored at the written address, a write to such a mirror would leave the
+    // real register as it was, and every draw with it would get the wrong vertex size
+    uint8_t group = reg & 0xF0;
+    if (group >= 0x30 && group <= 0x60) reg = group;
+    else if (group >= 0x70 && group <= 0x90) reg = group | (reg & 7);
     g_gx.cp[reg] = v;
     Render_OnCP(reg);
 }
@@ -476,7 +490,7 @@ static size_t RunCommands(const uint8_t* p, size_t n, bool inDisplayList)
             if (inDisplayList)
                 LOG_WARN("GX: nested display list call ignored");
             else
-                CallDisplayList(BE32(c + 1) & 0x1FFFFFE0, BE32(c + 5));
+                CallDisplayList(BE32(c + 1) & 0x1FFFFFE0, BE32(c + 5) & ~31u);   // both 32-byte aligned (as Dolphin)
             pos += need;
             continue;
         case 0x44:   // unknown metrics
@@ -492,7 +506,10 @@ static size_t RunCommands(const uint8_t* p, size_t n, bool inDisplayList)
             pos += need;
             continue;
         default:
-            if (op & 0x80)
+            // draws are 0x80-0xBF only (Dolphin's GX_PRIMITIVE_START/END); 0xC0-0xFF are
+            // unknown opcodes. Read as draws, a stray byte there took the next two as a
+            // vertex count and waited for that many vertices forever (Beyond Good & Evil)
+            if (op >= 0x80 && op <= 0xBF)
             {
                 if (left < 3) return pos;
                 int vat = op & 7;
@@ -525,6 +542,9 @@ static size_t RunCommands(const uint8_t* p, size_t n, bool inDisplayList)
                 if (count)
                     Render_Draw(prim, vat, count, c + 3, layout);
                 pos += need;
+                // the last draw, for the unknown-opcode error below (a wrong vertex size
+                // shows as an unknown opcode right after a draw)
+                s_lastDraw = { op, count, layout.size, (uint32_t)pos };
                 continue;
             }
             {
@@ -533,9 +553,16 @@ static size_t RunCommands(const uint8_t* p, size_t n, bool inDisplayList)
                 {
                     logged++;
                     std::string bytes;
-                    for (size_t i = 0; i < std::min<size_t>(n, 24); i++) bytes += std::format("{:02x} ", p[i]);
-                    LOG_ERROR("GX: unknown opcode {:02x} (in {} {:08x}/{} at +{}), dropping {} bytes; start: {}", op, inDisplayList ? "DL" : "FIFO",
+                    for (size_t i = 0; i < std::min<size_t>(left, 24); i++) bytes += std::format("{:02x} ", c[i]);
+                    LOG_ERROR("GX: unknown opcode {:02x} (in {} {:08x}/{} at +{}), dropping {} bytes: {}", op, inDisplayList ? "DL" : "FIFO",
                               inDisplayList ? s_curDL : 0, inDisplayList ? s_curDLSize : 0, pos, left, bytes);
+                    std::string before;
+                    for (size_t i = pos >= 48 ? pos - 48 : 0; i < pos; i++) before += std::format("{:02x} ", p[i]);
+                    LOG_ERROR("GX:   the 48 bytes before: {}", before);
+                    int v = s_lastDraw.op & 7;
+                    LOG_ERROR("GX:   last draw {:02x} x{} of {} bytes ending at +{}; now VCD {:08x}/{:08x} VAT{} {:08x} {:08x} {:08x}",
+                              s_lastDraw.op, s_lastDraw.count, s_lastDraw.size, s_lastDraw.end, g_gx.cp[CP_VCD_LO], g_gx.cp[CP_VCD_HI], v,
+                              g_gx.cp[CP_VAT_A + v], g_gx.cp[CP_VAT_B + v], g_gx.cp[CP_VAT_C + v]);
                 }
                 else if (logged == 20)
                 {

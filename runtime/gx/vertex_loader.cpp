@@ -11,7 +11,8 @@ static inline uint16_t BE16(const uint8_t* p) { return (uint16_t)((p[0] << 8) | 
 static inline uint32_t BE32(const uint8_t* p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
 static inline float BEF(const uint8_t* p) { uint32_t u = BE32(p); float f; memcpy(&f, &u, 4); return f; }
 
-static const uint8_t kCompSize[8] = { 1, 1, 2, 2, 4, 0, 0, 0 };
+// formats 5-7 aren't defined; the hardware reads them as floats (Dolphin's InvalidFloat5-7)
+static const uint8_t kCompSize[8] = { 1, 1, 2, 2, 4, 4, 4, 4 };
 static const uint8_t kColorSize[8] = { 2, 3, 4, 2, 3, 4, 0, 0 };
 
 uint32_t VertexLoader_Components(const VertexLayout& l)
