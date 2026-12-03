@@ -620,7 +620,9 @@ add_custom_command(TARGET RecompArch POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/libarchive/src/bkr_libarchive/COPYING ${RECOMP_OUT_DIR}/licenses/libarchive-COPYING.txt
     COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/zlib/src/bkr_zlib/LICENSE ${RECOMP_OUT_DIR}/licenses/zlib-LICENSE.txt
     COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/xz/src/bkr_lzma/COPYING.0BSD ${RECOMP_OUT_DIR}/licenses/liblzma-COPYING.0BSD.txt
-    COMMAND ${CMAKE_COMMAND} -E copy ${xdelta_SOURCE_DIR}/xdelta3/LICENSE ${RECOMP_OUT_DIR}/licenses/xdelta3-LICENSE.txt
+    COMMAND ${CMAKE_COMMAND} -E copy ${xdelta_SOURCE_DIR}/xdelta3/COPYING ${RECOMP_OUT_DIR}/licenses/xdelta3-COPYING.txt
+    # (the Apache-2.0 xdelta3's licence from older builds: that version isn't in the program any more)
+    COMMAND ${CMAKE_COMMAND} -E rm -f ${RECOMP_OUT_DIR}/licenses/xdelta3-LICENSE.txt
     VERBATIM)
 # a built-in game's options under their own licence (recipes/<console>/<game>/options/LICENSE,
 # e.g. Melee's Slippi codes, GPL-3.0): shipped next to the others as <game>-options-LICENSE.txt

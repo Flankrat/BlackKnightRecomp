@@ -7,7 +7,7 @@
 #include <cstring>
 #include <new>
 
-// xdelta3 (https://github.com/jmacd/xdelta, Apache-2.0), built by cmake/mod_deps.cmake with
+// xdelta3 3.1.0 (https://github.com/jmacd/xdelta-gpl, GPL-2.0-or-later), built by cmake/mod_deps.cmake with
 // a 64-bit window size type, so its usize_t is 64 bits on every platform we build for
 extern "C" int xd3_decode_memory(const uint8_t* input, uint64_t input_size, const uint8_t* source, uint64_t source_size,
                                  uint8_t* output, uint64_t* output_size, uint64_t avail_output, int flags);
@@ -17,7 +17,7 @@ extern "C" int xd3_encode_memory(const uint8_t* input, uint64_t input_size, cons
 namespace
 {
 // xdelta3.h's flags and errors used here
-constexpr int XD3_SEC_DJW = 1 << 5, XD3_SEC_FGK = 1 << 6, XD3_SEC_LZMA = 1 << 24;
+constexpr int XD3_SEC_DJW = 1 << 5, XD3_SEC_FGK = 1 << 6, XD3_SEC_LZMA = 1 << 24, XD3_ADLER32 = 1 << 10;
 constexpr int XD3_INVALID_INPUT = -17712, XD3_INTERNAL = -17710;
 
 std::string Lower(std::string s)
@@ -396,6 +396,10 @@ bool Patch_MakeVcdiff(const std::vector<uint8_t>& source, const std::vector<uint
                       const std::string& secondary, std::vector<uint8_t>& out, std::string& error)
 {
     int flags = secondary == "djw" ? XD3_SEC_DJW : secondary == "fgk" ? XD3_SEC_FGK : secondary == "lzma" ? XD3_SEC_LZMA : 0;
+    // a checksum per window, as the xdelta3 tool writes by default: applying the patch to the
+    // wrong file then fails instead of giving a wrong one (xdelta3's in-memory encoder only
+    // adds it when asked)
+    flags |= XD3_ADLER32;
     uint64_t cap = target.size() * 2 + 1024;
     static const uint8_t empty = 0;
     out.resize(cap);

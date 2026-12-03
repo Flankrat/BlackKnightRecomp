@@ -88,16 +88,19 @@ target_include_directories(bkr_archive INTERFACE ${BKR_DEPS_INSTALL}/include)
 target_compile_definitions(bkr_archive INTERFACE LIBARCHIVE_STATIC)
 target_link_libraries(bkr_archive INTERFACE ${BKR_ARCHIVE_LIB} ${BKR_LZMA_LIB} ${BKR_ZLIB_LIB})
 
-# xdelta3 (https://github.com/jmacd/xdelta, Apache-2.0) reads xdelta/VCDIFF patches a mod
-# brings (runtime/mods/patch_apply.cpp). Only its one-file library is built (xdelta3.c with
+# xdelta3 reads xdelta/VCDIFF patches a mod brings (runtime/mods/patch_apply.cpp). Its GPL
+# line (https://github.com/jmacd/xdelta-gpl, GPL-2.0-or-later), not the newer Apache-2.0 one
+# (jmacd/xdelta): Apache-2.0 code can't be combined with this GPL-2.0-only program in one
+# executable. 3.1.0 is the last GPL release (what Debian and openSUSE ship) and the first with
+# XD3_USE_LARGESIZET. Only its one-file library is built (xdelta3.c with
 # XD3_MAIN=0), with all three secondary compressors xdelta3 can write: DJW, FGK and LZMA
 # (the liblzma built above). A 64-bit window size type, so its usize_t is 64 bits everywhere.
 enable_language(C)
 include(CheckTypeSize)
 check_type_size("unsigned long" BKR_SIZEOF_ULONG LANGUAGE C)
 FetchContent_Declare(xdelta
-    URL https://github.com/jmacd/xdelta/archive/refs/tags/v3.2.2.tar.gz
-    URL_HASH SHA256=995319ccb7fe721a523fb3142376f5813093685b1cc302d07018ca97d2584af2
+    URL https://github.com/jmacd/xdelta-gpl/archive/refs/tags/v3.1.0.tar.gz
+    URL_HASH SHA256=40188ac0ae07d682b102c665a9c4d37cea414393eeeaf9a1d36209e87722d032
     DOWNLOAD_EXTRACT_TIMESTAMP FALSE
     SOURCE_SUBDIR no_cmake)   # sources only (no CMakeLists there): its own builds tools we don't need
 FetchContent_MakeAvailable(xdelta)
