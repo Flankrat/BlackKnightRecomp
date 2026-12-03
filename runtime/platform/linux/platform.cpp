@@ -132,46 +132,6 @@ bool Platform_ExecProgram(const fs::path& exe, const std::vector<std::string>& a
     return false;
 }
 
-bool Platform_StartProgram(const fs::path& exe, const std::vector<std::string>& args, const fs::path& workDir,
-                           const fs::path& log, std::string& error)
-{
-    fs::path full = exe.has_parent_path() ? exe : Platform_FindProgram(exe.string());
-    if (full.empty())
-    {
-        error = exe.string() + " is not on the PATH";
-        return false;
-    }
-    // everything the child needs, made before fork (only async-signal-safe calls after it)
-    std::string path = full.string(), dir = workDir.string(), logPath = log.string();
-    std::vector<std::string> all = { path };
-    all.insert(all.end(), args.begin(), args.end());
-    std::vector<char*> argv;
-    for (auto& a : all) argv.push_back(a.data());
-    argv.push_back(nullptr);
-    pid_t pid = fork();
-    if (pid < 0)
-    {
-        error = std::string("cannot start ") + path + ": " + strerror(errno);
-        return false;
-    }
-    if (pid == 0)
-    {
-        setsid();   // its own session: it outlives this program
-        int fd = open(logPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
-        int null = open("/dev/null", O_RDONLY);
-        if (null >= 0) dup2(null, 0);
-        if (fd >= 0)
-        {
-            dup2(fd, 1);
-            dup2(fd, 2);
-        }
-        if (chdir(dir.c_str()) != 0) _exit(127);
-        execv(path.c_str(), argv.data());
-        _exit(127);
-    }
-    return true;
-}
-
 struct PlatformChild
 {
     pid_t pid;   // also its process group (setsid): stopping the group stops what it started

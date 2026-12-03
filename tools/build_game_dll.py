@@ -17,6 +17,7 @@ Usage:
   python tools/build_game_dll.py --game brawl --out <user dir>/game_code/brawl.dll
       [--generated generated/brawl] [--runtime runtime] [--objs <folder>]
       [--llvm <folder with clang and lld>] [--jobs N] [--target windows|linux]
+      [--call-counts]   (counts calls to every function, for the TAS "calls" command)
 """
 import argparse
 import hashlib
@@ -70,11 +71,15 @@ def find_llvm(given):
 
 
 def sources(gen):
-    """generated/<game>/sources.cmake's list (heaviest first, so the slowest start first)."""
-    with open(os.path.join(gen, 'sources.cmake')) as f:
-        names = re.findall(r'\$\{CMAKE_CURRENT_LIST_DIR\}/(\S+\.cpp)', f.read())
+    """generated/<game>/sources.txt's list, one path per line relative to it (tools/recomp.py
+    writes the heaviest first, so the slowest start first)."""
+    try:
+        with open(os.path.join(gen, 'sources.txt'), encoding='utf-8') as f:
+            names = [ln.strip() for ln in f if ln.strip()]
+    except OSError:
+        names = []
     if not names:
-        sys.exit(f'build_game_dll: no sources in {gen}/sources.cmake (run tools/build_generated.py)')
+        sys.exit(f'build_game_dll: no sources in {gen}/sources.txt (run tools/build_generated.py)')
     return [os.path.join(gen, *n.split('/')) for n in names]
 
 
@@ -117,6 +122,8 @@ def main():
     ap.add_argument('--llvm', help='folder with clang and lld')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     ap.add_argument('--target', choices=sorted(TARGET), default='windows' if os.name == 'nt' else 'linux')
+    ap.add_argument('--call-counts', action='store_true',
+                    help='count calls to every main.dol function, for the TAS "calls" command (docs/tas.md)')
     a = ap.parse_args()
 
     t0 = time.time()
@@ -129,6 +136,8 @@ def main():
         clang = os.path.join(llvm, exe('clang'))
     cpu = os.path.join(a.runtime, 'cpu')
     flags = COMMON + TARGET[a.target] + ['-I' + cpu, '-I' + a.runtime, '-I' + gen]
+    if a.call_counts:   # (part of the flags signature: switching it compiles everything again)
+        flags.append('-DBKR_CALL_COUNTS')
     srcs = sources(gen) + [os.path.join(cpu, 'game_dll_support.cpp')]
 
     # flags changed (another compiler, another runtime folder): everything again
@@ -171,6 +180,7 @@ def main():
     with open(rsp, 'w') as f:
         f.write('\n'.join('"' + obj_of(s).replace('\\', '/') + '"' for s in srcs))
     tmp = a.out + '.tmp'
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)   # (the linker writes there)
     if a.target == 'windows':
         # (no import library: nothing links against it, the program finds RecompGame_Init itself)
         cmd = [os.path.join(llvm, exe('lld-link')), '/dll', '/noentry', '/nodefaultlib', '/noimplib',
@@ -180,8 +190,14 @@ def main():
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode:
         sys.exit(f'build_game_dll: link failed:\n{(r.stdout + r.stderr)[:4000]}')
-    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     install(tmp, a.out)
+    # the game's own icon (tools/game_icon.py made it from the installed disc, in
+    # generated/<game>/icon/) next to the library as <game>.ico/.png: the program's windows
+    # show it (runtime GameDll_IconPath); the program itself holds no picture from the game
+    for ext in ('ico', 'png'):
+        icon = os.path.join(gen, 'icon', 'icon.' + ext)
+        if os.path.exists(icon):
+            shutil.copyfile(icon, os.path.splitext(a.out)[0] + '.' + ext)
     print(f'built {a.out} in {time.time() - t0:.0f} s', flush=True)
 
 

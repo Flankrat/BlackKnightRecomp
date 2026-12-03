@@ -25,11 +25,8 @@ class BuildGameDllTest(unittest.TestCase):
         return p
 
     def test_sources_keep_order_and_subfolders(self):
-        # sources.cmake lists the heaviest first: that order is kept
-        self.write('sources.cmake', 'list(APPEND PPC_RECOMP_SOURCES\n'
-                   '\t${CMAKE_CURRENT_LIST_DIR}/ppc_regions.cpp\n'
-                   '\t${CMAKE_CURRENT_LIST_DIR}/ppc_recomp.9.cpp\n'
-                   '\t${CMAKE_CURRENT_LIST_DIR}/rsbe01/ppc_func_mapping.cpp\n)\n')
+        # sources.txt lists the heaviest first: that order is kept (blank lines ignored)
+        self.write('sources.txt', 'ppc_regions.cpp\nppc_recomp.9.cpp\n\nrsbe01/ppc_func_mapping.cpp\n')
         self.assertEqual(b.sources(self.dir), [os.path.join(self.dir, 'ppc_regions.cpp'),
                                                os.path.join(self.dir, 'ppc_recomp.9.cpp'),
                                                os.path.join(self.dir, 'rsbe01', 'ppc_func_mapping.cpp')])

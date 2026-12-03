@@ -18,19 +18,23 @@
 #                  installed game/<release id> instead of being installed again
 #   -CopySaves     copies out/nand (saves, memory cards) into the folder if it has none yet
 #   -From          the build's output folder (default out; RECOMP_OUT_DIR of the build)
-# For a program built without game code (CMake RECOMP_GAME_DLL, what gets published):
+#   -GameCode      copies the game's code library the build made (out/game_code/<game>.dll
+#                  and its icon): never for a folder to publish, it is made from the disc
+# For the folder to publish (the program holds no game code; the player's PC builds it):
 #   -Kit           adds what the player's PC builds the game's code with: the build scripts,
 #                  runtime sources, recipes, clang, lld and Python with their licences
 #                  (tools/stage_build_kit.py; needs Python 3.14+ here)
 #   -DistDir       the folder the program's folder goes into (default dist), e.g.
 #                  dist\publish, so it never mixes with a folder that holds game data
-param([string]$App = "", [switch]$LinkGameData, [switch]$CopySaves, [string]$From = "", [switch]$Kit, [string]$DistDir = "")
+param([string]$App = "", [switch]$LinkGameData, [switch]$CopySaves, [string]$From = "", [switch]$Kit, [string]$DistDir = "",
+      [switch]$GameCode)
+if ($Kit -and $GameCode) { throw "-Kit (a folder to publish) and -GameCode (the game's code) don't go together" }
 $root = Split-Path $PSScriptRoot
 $outDir = if ($From) { (Resolve-Path $From).Path } else { Join-Path $root "out" }
 if (-not $App) {
-    # newest program in out/ (not the helper tools or the instrumented _counts build)
+    # newest program in out/ (not the helper tools)
     $pick = Get-ChildItem $outDir -Filter *.exe -ErrorAction SilentlyContinue |
-        Where-Object { $_.BaseName -notlike 'recomparch_*' -and $_.BaseName -notlike '*_counts' } |
+        Where-Object { $_.BaseName -notlike 'recomparch_*' } |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $pick) { throw "build first (cmake --build --preset windows-clang)" }
     $App = $pick.BaseName
@@ -49,9 +53,19 @@ New-Item -ItemType Directory -Force (Join-Path $dist "licenses") | Out-Null
 Copy-Item -Force (Join-Path $outDir "licenses\*") (Join-Path $dist "licenses")
 # the game's recipe (by app_name): its core and releases
 $recipe = $null
+$gameId = $null   # its recipe folder's name: the library is game_code/<that>.dll
 foreach ($j in Get-ChildItem (Join-Path $root "recipes\*\*\recipe.json")) {
     $r = Get-Content $j.FullName -Raw | ConvertFrom-Json
-    if ($r.app_name -eq $App) { $recipe = $r }
+    if ($r.app_name -eq $App) { $recipe = $r; $gameId = $j.Directory.Name }
+}
+if ($GameCode) {
+    $lib = Join-Path $outDir "game_code\$gameId.dll"
+    if (-not $gameId -or -not (Test-Path $lib)) { throw "$lib does not exist: build it first (it needs generated\$gameId\)" }
+    New-Item -ItemType Directory -Force (Join-Path $dist "game_code") | Out-Null
+    Get-ChildItem (Join-Path $outDir "game_code") -Filter "$gameId.*" |
+        Where-Object { $_.Extension -in '.dll', '.ico', '.png' } |
+        Copy-Item -Destination (Join-Path $dist "game_code") -Force
+    "  + game_code\$gameId.dll"
 }
 # another core's game: its program and everything next to it (libraries, licences)
 if ($recipe -and $recipe.core -in @("core_x360", "core_xbox")) {

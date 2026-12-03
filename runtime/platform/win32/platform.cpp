@@ -125,42 +125,6 @@ bool Platform_ExecProgram(const fs::path& exe, const std::vector<std::string>& a
     Platform_ExitProcess(0);
 }
 
-bool Platform_StartProgram(const fs::path& exe, const std::vector<std::string>& args, const fs::path& workDir,
-                           const fs::path&, std::string& error)
-{
-    fs::path full = exe.has_parent_path() ? exe : Platform_FindProgram(exe.string());
-    if (full.empty())
-    {
-        error = exe.string() + " is not on the PATH";
-        return false;
-    }
-    std::wstring cmd = QuoteArg(full.wstring());
-    // arguments in quotes only when they need them: some programs read their command line
-    // themselves (the Python launcher takes "-3" in quotes for a script name)
-    for (auto& a : args)
-    {
-        std::wstring w = Wide(a);
-        cmd += L" " + (w.empty() || w.find_first_of(L" \t\"") != std::wstring::npos ? QuoteArg(w) : w);
-    }
-    STARTUPINFOW si{ sizeof(si) };
-    PROCESS_INFORMATION pi{};
-    // its own console window: the user watches it (the log argument is for Linux); out of
-    // this program's job object when it has one, so it outlives this program
-    DWORD flags = CREATE_NEW_CONSOLE | CREATE_BREAKAWAY_FROM_JOB;
-    bool ok = CreateProcessW(full.c_str(), cmd.data(), nullptr, nullptr, FALSE, flags, nullptr, workDir.c_str(), &si, &pi);
-    if (!ok && GetLastError() == ERROR_ACCESS_DENIED)   // a job that doesn't allow breaking away
-        ok = CreateProcessW(full.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE, nullptr,
-                            workDir.c_str(), &si, &pi);
-    if (!ok)
-    {
-        error = "cannot start " + full.string() + " (error " + std::to_string(GetLastError()) + ")";
-        return false;
-    }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return true;
-}
-
 struct PlatformChild
 {
     HANDLE process, job;
@@ -170,7 +134,7 @@ PlatformChild* Platform_StartChild(const fs::path& exe, const std::vector<std::s
                                    const fs::path& log, std::string& error)
 {
     std::wstring cmd = QuoteArg(exe.wstring());
-    for (auto& a : args)   // in quotes only when needed (as Platform_StartProgram: the py launcher)
+    for (auto& a : args)   // in quotes only when needed (some programs read their command line themselves: the py launcher takes "-3" in quotes for a script name)
     {
         std::wstring w = Wide(a);
         cmd += L" " + (w.empty() || w.find_first_of(L" \t\"") != std::wstring::npos ? QuoteArg(w) : w);

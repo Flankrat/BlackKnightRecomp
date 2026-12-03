@@ -1,5 +1,5 @@
 #pragma once
-// The launcher's "Build the game's code" (PPC_HOST_DLL builds): runs tools/build_game_code.py
+// The launcher's "Build the game's code": runs tools/build_game_code.py
 // with the Python shipped next to the program (the build kit, tools/stage_build_kit.py), which
 // makes the game's code from the installed disc and compiles it into the library
 // runtime/cpu/game_dll.cpp loads. Watched from the launcher's frame loop.
@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 struct GameBuildState
 {
@@ -24,10 +25,15 @@ struct GameBuildState
 // next to it, or, for a development build, the source folder it was built from with a Python
 // on the PATH. why says what's missing.
 bool GameBuild_Available(std::string& why);
-// Starts building the game's code (the library GameDll_Path names).
-bool GameBuild_Start(const GameInfo& game, std::string& error);
-// The build's state; call it every frame while it runs.
+// Starts building the game's code (the library GameDll_Path names), with these code mod
+// folders in load order (the Mods tab's "Rebuild with code mods"; none for the plain game).
+bool GameBuild_Start(const GameInfo& game, std::string& error,
+                     const std::vector<std::filesystem::path>& mods = {});
+// The build's state; the launcher calls it every frame while it runs (it alone: "finished"
+// is reported once, to it).
 GameBuildState GameBuild_Poll();
+// The same state without taking "finished" (for the Mods tab's progress bar and message).
+GameBuildState GameBuild_Peek();
 // Stops it (and the compilers it started).
 void GameBuild_Cancel();
 // The build's log (its scripts' output)

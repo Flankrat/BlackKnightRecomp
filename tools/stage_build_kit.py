@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Puts what a player's PC needs to build the game's code next to a program built without it
-(CMake RECOMP_GAME_DLL), so nothing has to be installed:
+"""Puts what a player's PC needs to build the game's code next to the program (which holds
+none; the launcher builds it from the player's own disc), so nothing has to be installed:
 
   <app>/tools/*.py         the build scripts (tools/build_generated.py makes the C++ from the
                            installed disc, tools/build_game_dll.py compiles it)

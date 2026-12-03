@@ -24,8 +24,11 @@ There is no default single game. Details:
   `game/extracted/DATA` layout is still found.
 - **Generated code**: `tools/build_generated.py` (without `RECOMP_GAME`: once per game that
   has installed data) writes each game's code to `generated/<game>/`, in its own C++
-  namespace `ppc_<game>`. CMake joins the games the build contains: it includes their
-  `generated/<game>/sources.cmake` and writes `games.cpp` (their release tables) and
+  namespace `ppc_<game>`, with `sources.txt` (the files to compile, heaviest first).
+  `tools/build_game_dll.py` compiles them into the game's code library,
+  `game_code/<game>.dll` (`.so` on Linux), which the program loads; a development build does
+  that for every game with generated code, and a player's launcher does it from their own
+  disc (`tools/build_game_code.py`). The program itself holds no game code; CMake writes
   `game_addr_names.inc` (the union of every recipe's address names) into the build folder. The other
   `tools/` scripts work on one game and need `RECOMP_GAME=<game>`.
 - **Addresses**: the runtime's `GA` enum is the union of every recipe's names (also games
@@ -343,16 +346,13 @@ folder: **built in**, **changed, rebuild** (its code parts changed since the bui
 **needs a rebuild** (not in the build). The asset files of a code mod load like any mod.
 
 **Rebuilding from the launcher.** The Mods tab's **Rebuild with code mods** (shown when the
-code mods that are on differ from the ones built in) starts `tools/rebuild.py`
-(`runtime/mods/rebuild.cpp`): the program knows the source, build and output folders it was
-made from (`AppInfo::kSourceDir`/`kBuildDir`/`kOutDir` in the generated `app_info.h`), passes
-them with the recipe folder, its process ID and the mod folders in load order, and exits.
-The script waits for it, runs `build_generated.py --mod ...` with `RECOMP_GAME`, runs
-`cmake --build` (on Windows inside Visual Studio's x64 environment, found with vswhere, when
-a Ninja build's compiler isn't on the PATH), copies `<out>/<program>` over the running copy
-(a `dist/` folder's) and starts it; `rebuild_status.txt` tells the Mods tab the outcome once.
-The button is greyed out, with the reason, when the source or build folder is gone or Python
-isn't installed.
+code mods that are on differ from the ones built in) builds the game's code library again,
+the same way as the launcher's **Build the game's code** (`runtime/cpu/game_build.cpp`): it
+runs `tools/build_game_code.py --mod <folder>...` (mod folders in load order) with the build
+kit next to the program, or, for a development build, the source folder it was made from
+(`AppInfo::kSourceDir`). The Mods tab shows its progress bar; when it has worked the
+launcher starts again and loads the new library. The button is greyed out, with the reason,
+when neither the kit nor the source folder (with a Python) is there.
 
 **Patches for a whole disc image.** The GameBanana installer (`runtime/mods/mod_install.cpp`)
 installs code mods with a note that they need a build. A patch named after no game file and
@@ -380,7 +380,7 @@ Measured on Black Knight's 4.4 GB image: 9.2 GB of private memory in memory, 0.4
 through files; under a 2-3 GB process cap (a Windows job object) both Thousand-Year Door and
 Black Knight fall back and finish. `recomparch_mods_test --install ... --memory ram|disk`
 forces one way. Tests: `python -m unittest discover -s tools/tests` (`test_patches.py`,
-`test_code_mods.py`, `test_rebuild.py`), `recomparch_patch_test` (the C++ patch code) and
+`test_code_mods.py`, `test_build_game_dll.py`), `recomparch_patch_test` (the C++ patch code) and
 `recomparch_mods_test` (patches in the disc overlay, the installer with a stand-in for the
 image reader; `--install <archive> --image <disc image> --data <install> --game <ID>` does
 it with a real image).
@@ -388,10 +388,11 @@ it with a real image).
 ## The program's icon
 
 `tools/build_generated.py` makes the game's own picture into `generated/<game>/icon/`
-(`tools/game_icon.py`; not committed, it is the game's), and a one-game build puts it into
-the exe (Windows: resource 1, which the launcher and game windows load) or next to it as
-`<program>.png` (Linux: the windows load it). The Xbox cores do the same at configure time
-(`cmake/game_icon.cmake`). Where the picture comes from:
+(`tools/game_icon.py`; not committed, it is the game's). `tools/build_game_dll.py` copies it
+next to the game's code library as `game_code/<game>.ico` and `.png`, and the launcher and
+game windows load it from there (`GameDll_IconPath`), so the program itself holds no
+picture from the game. The Xbox cores put it in at configure time (`cmake/game_icon.cmake`).
+Where the picture comes from:
 
 - GameCube: `opening.bnr`'s 96x32 banner. It is a 3:1 strip, so it ends up letterboxed in the
   square icon; a recipe can take a square of it instead: `"icon": [{"crop": [x, y, w, h]}]`

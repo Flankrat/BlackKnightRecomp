@@ -35,8 +35,8 @@
 #include <stdlib.h>
 #endif
 
-// The recompiled code builds with MSVC, clang-cl, clang and GCC; the runtime itself
-// is Windows-only for now.
+// The program (the runtime) builds with MSVC, clang-cl, clang and GCC, on Windows and
+// Linux; the game's library with clang only (above).
 #ifdef PPC_GAME_DLL
 // (macros above)
 #elif defined(_MSC_VER)
@@ -98,8 +98,9 @@ struct PPCFuncMapping
 
 // The recompiled code of one release (tools/recomp.py). The releases of one game share the
 // bodies of the functions they have in common; those pick what differs by
-// g_ppcRelease/g_ppcDelta. Several games can be linked into one exe (one namespace each);
-// the installed disc's game ID picks the release, and with it the game (runtime/region.cpp).
+// g_ppcRelease/g_ppcDelta. Each game's code is a library of its own (game_code/<game>,
+// runtime/cpu/game_dll.cpp); the installed disc's game ID picks the release, and with it the
+// game and its library (runtime/region.cpp).
 struct PPCRegionCode
 {
     const char* gameId;              // e.g. RENE8P
@@ -217,29 +218,27 @@ struct PPCModuleCode
     const PPCFuncMapping* funcs;     // its functions, ends with { 0, nullptr }
 };
 
-#define PPC_EXTERN_FUNC(x) extern "C" void x(PPCContext& __restrict ctx, uint8_t* __restrict base)
-// A runtime override the recompiled code calls (ovr_<NAME>, runtime/game_addrs.h): the
-// program's own function, or, in the game's library, a call through a pointer the program
-// fills in by name when it loads the library (tools/recomp.py writes them in ppc_regions.cpp)
+// A runtime override the recompiled code calls (ovr_<NAME>, runtime/game_addrs.h): in the
+// game's library, a call through a pointer the program fills in by name when it loads the
+// library (tools/recomp.py writes the pointers and their names in ppc_regions.cpp)
 struct PPCHostOverride
 {
     const char* name;                // "ovr_OSReport"
     PPCFunc* slot;                   // where the library keeps the program's function
 };
-#ifdef PPC_GAME_DLL
 #define PPC_HOST_OVERRIDE(x) extern "C" PPCFunc g_ppcOvr_##x; \
     PPC_FORCEINLINE void x(PPCContext& __restrict ctx, uint8_t* __restrict base) { g_ppcOvr_##x(ctx, base); }
-#else
-#define PPC_HOST_OVERRIDE(x) PPC_EXTERN_FUNC(x)
-#endif
 #define PPC_FUNC(x) extern "C" void x(PPCContext& __restrict ctx, uint8_t* __restrict base)
 // a recompiled function, inside its release's namespace
 #define PPC_GEN_FUNC(x) void x(PPCContext& __restrict ctx, uint8_t* __restrict base)
 #define PPC_FUNC_PROLOGUE() uint32_t ea; (void)ea
-// Optional call counting for frame-rate analysis (BKR_CALL_COUNTS builds only):
-// one counter per main.dol function entry, indexed by address.
-#ifdef BKR_CALL_COUNTS
-extern "C" uint32_t g_callCounts[0x200000];
+// Optional call counting for frame-rate analysis (a game library built with
+// tools/build_game_dll.py --call-counts): one counter per main.dol function entry, indexed by
+// address. The library owns them (game_dll_support.cpp); the TAS "calls" command reads them
+// through PPCGameModule::callCounts.
+#define PPC_CALL_COUNTS 0x200000
+#if defined(PPC_GAME_DLL) && defined(BKR_CALL_COUNTS)
+extern "C" uint32_t g_callCounts[PPC_CALL_COUNTS];
 #define PPC_COUNT_CALL(a) do { if ((a) - 0x80000000u < 0x00800000u) g_callCounts[((a) - 0x80000000u) >> 2]++; } while (0)
 #else
 #define PPC_COUNT_CALL(a) ((void)0)
@@ -329,8 +328,8 @@ struct PPCHostApi
     V(uint32_t, g_cfgFrameRate, 0)
 
 // Where those variables are: in the game's library they are its own (the recompiled code
-// reaches them directly, as when linked into the program); the program sees them through
-// these pointers, set when it loads the library (runtime/cpu/game_dll.cpp)
+// reaches them directly); the program sees them through these pointers, set when it loads
+// the library (runtime/cpu/game_dll.cpp)
 struct PPCGuestVars
 {
 #define PPC_GUEST_PTR(t, n, c) t* n;
@@ -340,44 +339,25 @@ struct PPCGuestVars
 
 // What the game's library gives the program from RecompGame_Init(const PPCHostApi*)
 // (runtime/cpu/game_dll_support.cpp): its releases' code and where its shared variables are.
-#define PPC_GAME_MODULE_VERSION 1
+#define PPC_GAME_MODULE_VERSION 2
 struct PPCGameModule
 {
     uint32_t version, size;              // PPC_GAME_MODULE_VERSION, sizeof(PPCGameModule)
     const PPCRegionCode* const* codes;   // this game's releases, ends with nullptr
     PPCGuestVars vars;
+    uint32_t* callCounts;                // PPC_CALL_COUNTS counters, or null (not counting)
     const char* error;                   // why it can't be used (null: it can)
 };
 
-#if defined(PPC_GAME_DLL)
-// the table the library was handed (runtime/cpu/game_dll_support.cpp), and each function
-// under its own name, so the recompiled code is the same as when linked into the program
+#ifdef PPC_GAME_DLL
+// The game's library: the table it was handed (runtime/cpu/game_dll_support.cpp), and each
+// function under its own name, so the recompiled code calls them as plain functions
 extern "C" PPCHostApi g_ppcHost;
 #define PPC_HOST_WRAPPER(r, n, p, a) PPC_FORCEINLINE r n p { return g_ppcHost.n a; }
 PPC_HOST_FUNCS(PPC_HOST_WRAPPER)
 #undef PPC_HOST_WRAPPER
-#elif defined(PPC_HOST_DLL)
-// the program, with the game's code in its own library: the variables are the library's
-extern "C" PPCGuestVars g_ppcGuest;
-#define g_ppcIrqPending (*g_ppcGuest.g_ppcIrqPending)
-#define g_tasProbe (g_ppcGuest.g_tasProbe)
-#define g_ppcOptions (g_ppcGuest.g_ppcOptions)
-#define g_ppcRelease (*g_ppcGuest.g_ppcRelease)
-#define g_ppcDelta (g_ppcGuest.g_ppcDelta)
-#define g_ppcModDelta (g_ppcGuest.g_ppcModDelta)
-#define g_cfgFrameRate (*g_ppcGuest.g_cfgFrameRate)
-#endif
-
-#if !defined(PPC_GAME_DLL)
-extern "C" {
-#define PPC_HOST_DECL(r, n, p, a) r n p;
-PPC_HOST_FUNCS(PPC_HOST_DECL)
-#undef PPC_HOST_DECL
-}
-#endif
-#if !defined(PPC_HOST_DLL)
-// linked into the program, or the library's own (defined by the runtime: cpu.cpp, gecko.cpp,
-// tas.cpp; or by runtime/cpu/game_dll_support.cpp in the library)
+// the shared variables are its own (runtime/cpu/game_dll_support.cpp), so the code reaches
+// them directly
 extern "C" {
 extern volatile uint32_t g_ppcIrqPending;
 extern uint32_t g_tasProbe[16];
@@ -387,6 +367,23 @@ extern uint32_t g_ppcDelta[PPC_MAX_DELTAS];
 extern uint32_t g_ppcModDelta[PPC_MAX_MOD_DELTAS];
 extern uint32_t g_cfgFrameRate;
 }
+#else
+// The program: its own functions the library is handed (defined across the runtime), and
+// the library's shared variables through the pointers it reported (runtime/cpu/game_dll.cpp;
+// before a library is loaded they point at the program's own storage)
+extern "C" {
+#define PPC_HOST_DECL(r, n, p, a) r n p;
+PPC_HOST_FUNCS(PPC_HOST_DECL)
+#undef PPC_HOST_DECL
+}
+extern "C" PPCGuestVars g_ppcGuest;
+#define g_ppcIrqPending (*g_ppcGuest.g_ppcIrqPending)
+#define g_tasProbe (g_ppcGuest.g_tasProbe)
+#define g_ppcOptions (g_ppcGuest.g_ppcOptions)
+#define g_ppcRelease (*g_ppcGuest.g_ppcRelease)
+#define g_ppcDelta (g_ppcGuest.g_ppcDelta)
+#define g_ppcModDelta (g_ppcGuest.g_ppcModDelta)
+#define g_cfgFrameRate (*g_ppcGuest.g_cfgFrameRate)
 #endif
 
 #define PPC_CALL_INDIRECT(addr) ppc_call_indirect(ctx, base, (addr))

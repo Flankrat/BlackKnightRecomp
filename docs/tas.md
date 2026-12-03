@@ -92,7 +92,8 @@ other releases.
 
 ## Call counting
 
-The `windows-clang-counts` preset builds `out/RecompArch_counts.exe (`<app_name>_counts.exe` for a one-game build)`, which counts
-calls to every main.dol function. Comparing counts per second at 30 and 60 fps
+`tools/build_game_dll.py --game <game> --out <library> --call-counts` builds the game's code
+library with a counter on every main.dol function (the `calls` command reads them; the plain
+library has none, and the command says so). Comparing counts per second at 30 and 60 fps
 separates code that runs per game logic step (same rate) from code that runs per
 rendered frame (twice the rate at 60 fps).

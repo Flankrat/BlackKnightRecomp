@@ -2,18 +2,12 @@
 #include "game.h"
 #include "game_addrs.h"
 #include "log.h"
+#include "cpu/game_dll.h"
 
 #include <algorithm>
 #include <cstring>
 #include <iterator>
 #include <format>
-
-#ifdef PPC_HOST_DLL
-#include "cpu/game_dll.h"
-#else
-// every game in this build, each a null-terminated list of its releases (generated/games.cpp)
-extern const PPCRegionCode* const* const g_ppcGames[];
-#endif
 
 namespace
 {
@@ -44,26 +38,21 @@ bool Region_Select(const std::string& gameId, std::string& error)
         error = std::format("the installed game ({}) is not one of the supported games: {}", gameId, Game_SupportedList());
         return false;
     }
-    // the release's code, in whichever game's table it is
+    // the release's code, in its game's library (built on this PC, cpu/game_dll.cpp)
+    const PPCRegionCode* const* codes = GameDll_Load(*rel->gameInfo, error);
+    if (!codes) return false;
     const PPCRegionCode* code = nullptr;
     std::string built;
-#ifdef PPC_HOST_DLL
-    // the game's code is a library built on this PC (cpu/game_dll.cpp): just this game's
-    const PPCRegionCode* const* dll = GameDll_Load(*rel->gameInfo, error);
-    if (!dll) return false;
-    const PPCRegionCode* const* const games[] = {dll, nullptr};
-    const PPCRegionCode* const* const* g_ppcGames = games;
-#endif
-    for (const PPCRegionCode* const* const* g = g_ppcGames; *g; g++)
-        for (const PPCRegionCode* const* c = *g; *c; c++)
-        {
-            if (gameId == (*c)->gameId) code = *c;
-            built += std::string(built.empty() ? "" : ", ") + (*c)->gameId;
-        }
+    for (const PPCRegionCode* const* c = codes; *c; c++)
+    {
+        if (gameId == (*c)->gameId) code = *c;
+        built += std::string(built.empty() ? "" : ", ") + (*c)->gameId;
+    }
     if (!code)
     {
-        error = std::format("this build does not contain the code of {} {} ({}); it was built for {}",
-                            rel->gameInfo->title, rel->name, gameId, built.empty() ? "no game" : built);
+        // e.g. built before this release was installed (Project+ added after the USA disc)
+        error = std::format("the game's code was built without {} {} ({}); it has {}", rel->gameInfo->title,
+                            rel->name, gameId, built.empty() ? "no release" : built);
         return false;
     }
     if (code->deltaCount > PPC_MAX_DELTAS)

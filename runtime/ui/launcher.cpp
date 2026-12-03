@@ -15,9 +15,7 @@
 #include "../platform/platform.h"
 #include "../platform/ui.h"
 #include "../region.h"
-#ifdef PPC_HOST_DLL
 #include "../cpu/game_build.h"
-#endif
 
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
@@ -106,13 +104,11 @@ struct State
     VerifyProgress verify;
     std::atomic<bool> verifying{ false };
     std::string verifyResult;
-#ifdef PPC_HOST_DLL
     // the program holds no game code: it builds the game's code from the installed disc
     // (runtime/cpu/game_build.cpp) when it is missing, outdated or lacks this release
     bool canBuild = false;
     GameBuildState build;
     std::string buildResult;        // why the last build failed
-#endif
 };
 
 void Check(State& st)
@@ -120,9 +116,7 @@ void Check(State& st)
     st.status = Install_QuickCheck(st.data, st.problem);
     st.release.clear();
     st.releaseError.clear();
-#ifdef PPC_HOST_DLL
     st.canBuild = false;
-#endif
     if (st.status == DataStatus::Ok)
     {
         std::string id = Release_InstalledId(st.data);
@@ -139,10 +133,8 @@ void Check(State& st)
         {
             Region_Select(id, st.releaseError);
             SettingsUI_SetRelease(id, st.data.string());
-#ifdef PPC_HOST_DLL
             // a known release this program can't play yet: building the game's code fixes it
             st.canBuild = r && !st.releaseError.empty();
-#endif
         }
     }
     LOG_INFO("launcher: game data {} {}", st.data.string(),
@@ -191,17 +183,8 @@ void StartVerify(State& st)
 }
 
 // the game's code is being built (nothing else may change the install meanwhile)
-bool Building(const State& st)
-{
-#ifdef PPC_HOST_DLL
-    return st.build.running;
-#else
-    (void)st;
-    return false;
-#endif
-}
+bool Building(const State& st) { return st.build.running; }
 
-#ifdef PPC_HOST_DLL
 // The running build, every frame whichever tab is showing. When it has worked the launcher
 // starts again, which loads the new code.
 void PollBuild(State& st)
@@ -269,7 +252,6 @@ void DrawBuild(State& st)
     }
     ImGui::PopTextWrapPos();
 }
-#endif
 
 void DrawHome(State& st, bool& play, const std::string& isoPath)
 {
@@ -303,11 +285,8 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     case DataStatus::Missing: ImGui::TextColored(red, "Game data not installed"); break;
     case DataStatus::Corrupt: ImGui::TextColored(red, "Game data damaged: %s", st.problem.c_str()); break;
     }
-#ifdef PPC_HOST_DLL
     if (st.canBuild) DrawBuild(st);
-    else
-#endif
-    if (!st.releaseError.empty()) ImGui::TextColored(red, "%s", st.releaseError.c_str());
+    else if (!st.releaseError.empty()) ImGui::TextColored(red, "%s", st.releaseError.c_str());
     ImGui::TextDisabled("%s", st.data.string().c_str());
     const GameInfo* cur = Game_Current();
     bool external = st.status == DataStatus::Ok && UiExternal();
@@ -481,9 +460,7 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
             RunInstall(st, isoPath, st.status == DataStatus::Missing);
         }
 
-#ifdef PPC_HOST_DLL
         PollBuild(st);
-#endif
         ImGui_ImplDX11_NewFrame();
         UiBackend_NewFrame();
         if (shot) ShotKeys();

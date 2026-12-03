@@ -1,5 +1,4 @@
-// The launcher's "Build the game's code" (game_build.h). Empty in builds with the code linked in.
-#ifdef PPC_HOST_DLL
+// The launcher's "Build the game's code" (game_build.h).
 #include "game_build.h"
 #include "game_dll.h"
 #include "app_info.h"
@@ -99,7 +98,7 @@ bool GameBuild_Available(std::string& why)
     return false;
 }
 
-bool GameBuild_Start(const GameInfo& game, std::string& error)
+bool GameBuild_Start(const GameInfo& game, std::string& error, const std::vector<fs::path>& mods)
 {
     if (s_child)
     {
@@ -123,9 +122,11 @@ bool GameBuild_Start(const GameInfo& game, std::string& error)
     fs::remove(log, ec);   // this build's output only
     args.insert(args.end(), { Utf8(root / "tools" / "build_game_code.py"), "--game", game.id, "--out", Utf8(out),
                               "--progress", Utf8(s_progress), "--status", Utf8(s_status) });
+    for (const fs::path& m : mods) args.insert(args.end(), { "--mod", Utf8(m) });
     s_child = Platform_StartChild(python, args, root, log, error);
     if (!s_child) return false;
-    LOG_INFO("game code: building {} with {} (log {})", game.id, python.string(), log.string());
+    LOG_INFO("game code: building {} with {} code mod(s), with {} (log {})", game.id, mods.size(),
+             python.string(), log.string());
     s_canceled = false;
     s_state = GameBuildState{};
     s_state.running = true;
@@ -163,10 +164,14 @@ GameBuildState GameBuild_Poll()
     return st;
 }
 
+GameBuildState GameBuild_Peek()
+{
+    return s_state;
+}
+
 void GameBuild_Cancel()
 {
     if (!s_child) return;
     s_canceled = true;
     Platform_ChildStop(s_child);
 }
-#endif

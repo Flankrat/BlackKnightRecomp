@@ -1,5 +1,6 @@
 #include "tas.h"
 #include "../cpu/cpu.h"
+#include "../cpu/game_dll.h"
 #include "../cpu/ppc_context.h"
 #include "../game_addrs.h"
 #include "../gecko/gecko.h"
@@ -18,12 +19,7 @@
 #include <tuple>
 #include <vector>
 
-#ifndef PPC_HOST_DLL   // (with the game's code in a library, the library holds it: game_dll.cpp)
-extern "C" uint32_t g_tasProbe[16] = {};
-#endif
-#ifdef BKR_CALL_COUNTS
-extern "C" uint32_t g_callCounts[0x200000] = {};
-#endif
+// (g_tasProbe and the call counters: the game library's, ppc_context.h / cpu/game_dll.h)
 
 namespace
 {
@@ -411,10 +407,16 @@ void DumpMemory(const std::string& name)
 
 // "calls NAME": writes the call counters gathered since the previous "calls" (or since
 // boot) with the elapsed guest time to dumps/NAME.calls, then resets them. "calls -"
-// only resets. Needs a BKR_CALL_COUNTS build.
+// only resets. Needs a game library built with tools/build_game_dll.py --call-counts.
 void DumpCalls(const std::string& name)
 {
-#ifdef BKR_CALL_COUNTS
+    uint32_t* counts = GameDll_CallCounts();
+    if (!counts)
+    {
+        LOG_WARN("TAS: 'calls {}' needs the game's library built with tools/build_game_dll.py --call-counts", name);
+        return;
+    }
+    const size_t bytes = PPC_CALL_COUNTS * sizeof(uint32_t);
     static double since = 0;
     double now = Now();
     if (name != "-")
@@ -425,16 +427,13 @@ void DumpCalls(const std::string& name)
         {
             double secs = now - since;
             fwrite(&secs, sizeof(secs), 1, f);
-            fwrite(g_callCounts, sizeof(g_callCounts), 1, f);
+            fwrite(counts, bytes, 1, f);
             fclose(f);
         }
         LOG_INFO("TAS: call counts {} over {:.2f} s", name, now - since);
     }
-    memset(g_callCounts, 0, sizeof(g_callCounts));
+    memset(counts, 0, bytes);
     since = now;
-#else
-    LOG_WARN("TAS: 'calls {}' needs a BKR_CALL_COUNTS build", name);
-#endif
 }
 
 void Merge(GamepadState& out, const Input& in)

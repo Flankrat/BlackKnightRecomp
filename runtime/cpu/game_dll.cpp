@@ -1,8 +1,6 @@
-// The game's recompiled code as a library of its own (PPC_HOST_DLL builds; game_dll.h).
-// The program hands the library its functions (PPCHostApi) and gets the releases' code and
-// the addresses of the variables the code shares with the runtime (PPCGameModule).
-// Empty in builds with the code linked in.
-#ifdef PPC_HOST_DLL
+// The game's recompiled code as a library of its own (game_dll.h). The program hands the
+// library its functions (PPCHostApi) and gets the releases' code and the addresses of the
+// variables the code shares with the runtime (PPCGameModule).
 #include "game_dll.h"
 #include "../game_addrs.h"
 #include "../log.h"
@@ -45,6 +43,7 @@ uint32_t s_frameRate[1] = {30};
 
 // the loaded libraries by game (kept until the program ends: their code tables stay in use)
 std::map<std::string, const PPCGameModule*> s_loaded;
+const PPCGameModule* s_current = nullptr;   // the one the runtime uses now
 
 // the runtime's override of a game function, by name ("ovr_OSReport"; game_addrs.h)
 PPCFunc FindOverride(const char* name)
@@ -54,7 +53,7 @@ PPCFunc FindOverride(const char* name)
     LOG_ERROR("game code library: it calls {}, which this program doesn't have", name);
     return nullptr;
 }
-// the C library's rounding, so the library rounds exactly as linked-in code would
+// the C library's rounding, so the library rounds exactly as the program's own code does
 double Nearbyint(double x) { return std::nearbyint(x); }
 double Trunc(double x) { return std::trunc(x); }
 double Ceil(double x) { return std::ceil(x); }
@@ -107,6 +106,7 @@ const PPCRegionCode* const* GameDll_Load(const GameInfo& game, std::string& erro
     if (auto it = s_loaded.find(game.id); it != s_loaded.end())
     {
         UseVars(it->second->vars);
+        s_current = it->second;
         return it->second->codes;
     }
     std::filesystem::path path = GameDll_Path(game);
@@ -143,6 +143,20 @@ const PPCRegionCode* const* GameDll_Load(const GameInfo& game, std::string& erro
     LOG_INFO("game code: {}", path.string());
     s_loaded[game.id] = m;
     UseVars(m->vars);
+    s_current = m;
     return m->codes;
 }
-#endif
+
+uint32_t* GameDll_CallCounts() { return s_current ? s_current->callCounts : nullptr; }
+
+std::filesystem::path GameDll_IconPath(const char* ext)
+{
+    // the game being played, else a one-game program's game (a window before a game is
+    // picked); a program for several games shows its own icon until then
+    const GameInfo* game = Game_Current();
+    if (!game && kGameCount == 1) game = kGames[0];
+    if (!game) return {};
+    std::filesystem::path p = GameDll_Path(*game).replace_extension(ext);
+    std::error_code ec;
+    return std::filesystem::exists(p, ec) ? p : std::filesystem::path();
+}

@@ -49,28 +49,6 @@ jobs:
       - name: Python tool tests
         run: python -m unittest discover -s tools/tests -v
 
-      # One release "STUB01" with no functions and no addresses for every game with a recipe,
-      # written where tools/build_generated.py would put the real code (generated/<game>/)
-      - name: Stand-in game code
-        run: |
-          for json in recipes/*/*/recipe.json; do
-            game=$(basename "$(dirname "$json")")
-            mkdir -p generated/$game
-            cat > generated/$game/stub.cpp <<CPP
-          #include "ppc_context.h"
-          namespace stub_$game {
-          static const PPCFuncMapping FuncMappings[] = { { 0, nullptr } };
-          static const PPCFunc Originals[] = { nullptr };
-          static const char* const AddrNames[] = { nullptr };
-          static const uint32_t Addrs[] = { 0 };
-          static const uint32_t Deltas[] = { 0 };
-          extern const PPCRegionCode Code = { "STUB01", 0, FuncMappings, Originals, 0, AddrNames, Addrs, Deltas, 0, 0, 0, 0 };
-          }
-          extern const PPCRegionCode* const g_ppcRegionCode_$game[] = { &stub_$game::Code, nullptr };
-          CPP
-            echo 'list(APPEND PPC_RECOMP_SOURCES ${CMAKE_CURRENT_LIST_DIR}/stub.cpp)' > generated/$game/sources.cmake
-          done
-
       # Configure and build download their dependencies from GitHub release pages, which
       # sometimes fail on the runners (HTTP 618). Each try only redoes what failed.
       - name: Configure

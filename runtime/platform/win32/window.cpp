@@ -3,6 +3,7 @@
 #include "app_info.h"
 #include "game.h"
 #include "../../config.h"
+#include "../../cpu/game_dll.h"
 #include "../../log.h"
 #include "../../ui/overlay.h"
 
@@ -113,8 +114,11 @@ static void WindowThread(WindowParams* p)
     wc.lpfnWndProc = WndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
-    // the game's own icon (resource 1, made from its banner at build time), else the stock one
-    wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
+    // the game's own icon (made from its banner when its code was built, next to its
+    // library; the program holds none), else the stock one
+    std::filesystem::path icon = GameDll_IconPath(".ico");
+    if (!icon.empty())
+        wc.hIcon = (HICON)LoadImageW(nullptr, icon.c_str(), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE);
     if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
     wc.lpszClassName = AppInfo::kNameW;
     RegisterClassW(&wc);

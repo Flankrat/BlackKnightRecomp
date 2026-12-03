@@ -248,14 +248,13 @@ Attach that folder to a bug report: it holds nothing from the game itself.
   and "insert ASM" codes (C2/F2) are recompiled into the function they hook (one inside an
   if-block runs once the program reaches it with the if true, so keep that file next to the
   program too). The log names every skipped code and why.
-* **Code mods**: mods that change the game's code are built into the program. Put the mod's
-  folder in `mods/` and press **Rebuild with code mods** in the launcher's Mods tab, or run
-  `tools/build_generated.py --mod <folder>` yourself (repeat `--mod` for several, in load
-  order) and build again. The button runs `tools/rebuild.py` in a window of its own (Linux: in
-  the background, logged to `rebuild.log`) from the source and build folders the program was
-  made from, so it needs the build setup below on this PC: it waits for the launcher to
-  close, generates the code with the code mods that are on, builds, copies the new program
-  over the old one and starts it again; the Mods tab then says how it went. A code mod can
+* **Code mods**: mods that change the game's code are built into the game's code library
+  (`game_code/<game>.dll`). Put the mod's folder in `mods/` and press **Rebuild with code
+  mods** in the launcher's Mods tab, or run `tools/build_game_code.py --game <recipe> --out
+  <library> --mod <folder>` yourself (repeat `--mod` for several, in load order). The button
+  builds the library again with the code mods that are on (a few minutes, with a progress
+  bar; nothing to install: it uses the build tools shipped with the program), then the
+  launcher opens again with the new code. A code mod can
   have a replacement `sys/main.dol` (or `main.dol`), patches for it (`main.dol.bps|ups|ips|xdelta`, or an unnamed `.bps`/`.ups`
   matched by its checksum, at the top or in `patches/`), replacements or patches for the
   code modules the game loads (`.rel`/`.rso` files, e.g. `rel/aaa.rel.xdelta`: the build
@@ -284,7 +283,8 @@ sets that up from any PowerShell window.
 
 ### GameCube and Wii games (the launcher)
 
-1. Configure and build. Before any game code is generated, only the installer is built:
+1. Configure and build the program (it holds no game code; that is a library per game,
+   built from your own disc):
 
    ```
    cmake --preset windows-clang
@@ -307,9 +307,12 @@ sets that up from any PowerShell window.
    ```
    cmake --build --preset windows-clang
    ```
-   `out/RecompArch.exe` contains every game whose code was generated. Configure with
-   `-DRECOMP_GAMES=<game>` for one game's standalone program (named from its recipe, e.g.
-   `ZeroGravityRecomp.exe`). Other presets: `windows-msvc`, `linux-clang`.
+   Each game whose code was generated is compiled into its own library,
+   `out/game_code/<game>.dll`, which the program loads (`tools/build_game_dll.py`, with
+   Visual Studio's clang; only changed files are compiled again). Instead of steps 3 and 4,
+   the launcher's **Build the game's code** button does the same for the selected game.
+   Configure with `-DRECOMP_GAMES=<game>` for one game's standalone program (named from its
+   recipe, e.g. `ZeroGravityRecomp.exe`). Other presets: `windows-msvc`, `linux-clang`.
 
 ### Adding a GameCube or Wii game
 

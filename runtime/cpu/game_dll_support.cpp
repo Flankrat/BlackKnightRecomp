@@ -4,8 +4,10 @@
 // with the runtime, the table of the program's functions it is handed, the few functions the
 // compiler itself may call (memcpy, memset, memmove), and RecompGame_Init, which the program
 // calls when it loads the library (runtime/cpu/game_dll.cpp).
-// Empty in the program itself (every runtime file is compiled into it).
-#ifdef PPC_GAME_DLL
+// Compiled into each game's library only (CMakeLists.txt leaves it out of the program).
+#ifndef PPC_GAME_DLL
+#error "built into a game's library only (tools/build_game_dll.py), with PPC_GAME_DLL"
+#endif
 #include "ppc_context.h"
 
 #ifdef _WIN32
@@ -29,10 +31,14 @@ PPCHostApi g_ppcHost = {};
 // the runtime's overrides the code calls and the game's releases (tools/recomp.py,
 // ppc_regions.cpp)
 extern const PPCHostOverride g_ppcHostOverrides[];
-extern const PPCRegionCode* const* const g_ppcGameCodes;
+extern const PPCRegionCode* const g_ppcGameCodes[];
 #ifdef _WIN32
 // the C library would define this when floating point is used (MSVC's convention)
 int _fltused = 0;
+#endif
+#ifdef BKR_CALL_COUNTS
+// calls to every main.dol function (built with tools/build_game_dll.py --call-counts)
+uint32_t g_callCounts[PPC_CALL_COUNTS] = {};
 #endif
 }
 
@@ -77,6 +83,11 @@ PPC_EXPORT const PPCGameModule* RecompGame_Init(const PPCHostApi* host)
 #define PPC_GUEST_ADDR(t, n, c) m.vars.n = (t*)&n;
     PPC_GUEST_VARS(PPC_GUEST_ADDR)
 #undef PPC_GUEST_ADDR
+#ifdef BKR_CALL_COUNTS
+    m.callCounts = g_callCounts;
+#else
+    m.callCounts = nullptr;
+#endif
     m.error = nullptr;
     // a program and a library built from different runtime versions don't fit together
     if (!host || host->version != PPC_HOST_API_VERSION || host->size != sizeof(PPCHostApi))
@@ -94,4 +105,3 @@ PPC_EXPORT const PPCGameModule* RecompGame_Init(const PPCHostApi* host)
         }
     return &m;
 }
-#endif

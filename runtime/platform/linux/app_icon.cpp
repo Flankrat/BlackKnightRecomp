@@ -1,9 +1,9 @@
-// The window icon on Linux: the game's picture the build put next to the program as
-// <program>.png (tools/game_icon.py; on Windows it is in the exe instead).
+// The window icon on Linux: the game's picture, made from its banner when its code was
+// built and put next to its library as game_code/<game>.png (tools/game_icon.py,
+// tools/build_game_dll.py); the program holds none.
 #include "sdl.h"
-#include "app_info.h"
 #include "../image.h"
-#include "../platform.h"
+#include "../../cpu/game_dll.h"
 
 #include <fstream>
 #include <iterator>
@@ -12,8 +12,10 @@
 
 void Sdl_SetAppIcon(SDL_Window* window)
 {
-    std::ifstream f(Platform_ExeDir() / (std::string(AppInfo::kName) + ".png"), std::ios::binary);
-    if (!f || !window) return;
+    std::filesystem::path icon = GameDll_IconPath(".png");
+    if (icon.empty() || !window) return;
+    std::ifstream f(icon, std::ios::binary);
+    if (!f) return;
     std::vector<char> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     uint32_t w = 0, h = 0;
     std::vector<uint8_t> rgba;

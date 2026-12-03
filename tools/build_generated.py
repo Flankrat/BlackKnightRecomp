@@ -5,10 +5,10 @@
   RECOMP_GAME=<game> python tools/build_generated.py [...]
       that game only
 
-Per game, the code goes to generated/<game>/. CMake joins the games a build contains
-(RECOMP_GAMES: all of them into one exe, or one for its standalone program): it reads each
-game's generated/<game>/sources.cmake and writes the list of their release tables and the
-union of their address names itself.
+Per game, the code goes to generated/<game>/, with sources.txt (the files to compile, heaviest
+first). tools/build_game_dll.py compiles them into the game's code library, which the program
+loads (CMake does that for every game with generated code; the launcher, through
+tools/build_game_code.py, on a player's PC).
 
 The releases and where their inputs go are listed in recipes/<console>/<game>/recipe.json (RECOMP_GAME,
 tools/game_config.py; tools/regions.py) (game/<id>/ or

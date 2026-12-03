@@ -9,7 +9,7 @@
 #include "../mods/image_patch.h"
 #include "../mods/mod_install.h"
 #include "../mods/mods.h"
-#include "../mods/rebuild.h"
+#include "../cpu/game_build.h"
 #include "../game.h"
 #include "../net/http.h"
 #include "../platform/md5.h"
@@ -516,28 +516,47 @@ bool InstalledTab(SettingsHost host)
     if (needsBuild && host == SettingsHost::Launcher)
     {
         ImGui::SeparatorText("Code mods");
-        std::string why;
-        bool can = Rebuild_Available(why);
-        ImGui::BeginDisabled(!can || s_job != nullptr);
-        if (ImGui::Button("Rebuild with code mods"))
+        GameBuildState b = GameBuild_Peek();   // the launcher polls it and restarts when it has worked
+        if (b.running)
         {
-            g_config.mods = Mods_Settings(s_mods);
-            Config_Save();   // the mod order and switches the build follows
-            const GameInfo* game = Game_Current();
-            std::string error;
-            if (game && Rebuild_Start(game->id, codeMods, error)) Platform_ExitProcess(0);
-            s_lastOk = false;
-            s_lastMessage = "The rebuild could not start: " + (game ? error : std::string("no game selected"));
+            std::string label = std::format("Step {} of {}: {}", b.step, b.steps, b.text);
+            if (b.total) label += std::format(" ({} / {})", b.done, b.total);
+            ImGui::TextUnformatted(label.c_str());
+            // no count while it reads the game: a moving bar shows it is working
+            float frac = b.total ? (float)b.done / b.total : -1.0f * (float)ImGui::GetTime();
+            ImGui::ProgressBar(frac, ImVec2(ImGui::GetFontSize() * 24, 0), b.total ? nullptr : "");
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel")) GameBuild_Cancel();
         }
-        ImGui::EndDisabled();
-        Hover("Build the game again with the code mods that are on, in this load order (Python, CMake and the "
-              "compiler from the build setup in the README). It takes a few minutes in a window of its own; the "
-              "launcher closes and opens again with the new program.");
-        ImGui::SameLine();
-        if (can)
-            ImGui::TextWrapped("The program is not built with the code mods as they are set now (%zu on).", codeMods.size());
         else
-            ImGui::TextWrapped("Rebuilding needs the setup the program was built with: %s.", why.c_str());
+        {
+            std::string why;
+            bool can = GameBuild_Available(why);
+            ImGui::BeginDisabled(!can || s_job != nullptr);
+            if (ImGui::Button("Rebuild with code mods"))
+            {
+                g_config.mods = Mods_Settings(s_mods);
+                Config_Save();   // the mod order and switches the build follows
+                const GameInfo* game = Game_Current();
+                std::string error;
+                if (!game || !GameBuild_Start(*game, error, codeMods))
+                {
+                    s_lastOk = false;
+                    s_lastMessage = "The rebuild could not start: " + (game ? error : std::string("no game selected"));
+                }
+            }
+            ImGui::EndDisabled();
+            Hover("Build the game's code again with the code mods that are on, in this load order. It takes a few "
+                  "minutes; the launcher opens again with the new code when it is done.");
+            ImGui::SameLine();
+            if (can)
+                ImGui::TextWrapped("The game's code is not built with the code mods as they are set now (%zu on).",
+                                   codeMods.size());
+            else
+                ImGui::TextWrapped("It can't be rebuilt here: %s.", why.c_str());
+            if (!b.ok && !b.message.empty())   // (a build that worked restarts the launcher)
+                ImGui::TextWrapped("The last build didn't work: %s", b.message.c_str());
+        }
     }
     // texture packs installed from GameBanana
     bool header = false;
@@ -946,14 +965,6 @@ void ModsUI_SetRelease(const std::string& gameId, const std::string& dataDir)
     s_release = gameId;
     s_dataDir = dataDir;
     Scan();
-    // what the last Rebuild (tools/rebuild.py) did
-    bool ok = false;
-    std::string status = Rebuild_TakeStatus(ok);
-    if (!status.empty())
-    {
-        s_lastOk = ok;
-        s_lastMessage = status;
-    }
 }
 
 std::vector<std::string> ModsUI_ActiveMods()

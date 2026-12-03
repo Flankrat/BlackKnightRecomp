@@ -15,18 +15,20 @@ For each recipe (recipes\<console>\<game>\recipe.json):
   GameCube / Wii: needs its recompiled code (generated\<game>\, tools\build_generated.py).
   Xbox 360 / Xbox: needs its program, built by cores\x360 or cores\xbox into
                    out\cores\<console>\; the folder's exe is then that game's launcher.
-the game's standalone program is built in build\pkg-<game>\ (clang-cl, or MSVC's cl without
-VS's Clang component; RelWithDebInfo; its exe in
-build\pkg-<game>\out\, so the development build's out\ isn't touched) and
-tools\package.ps1 -App <program> -LinkGameData -CopySaves puts it into dist\<program>\:
-the exe, its shader cache and licences, the installed game data linked from the repo's
-game\<release id>\ (no second copy), and the saves from out\nand if the folder has none.
+the game's standalone program and its game code library are built in build\pkg-<game>\
+(clang-cl, or MSVC's cl without VS's Clang component; RelWithDebInfo; the exe in
+build\pkg-<game>\out\ and the library in out\game_code\, so the development build's out\
+isn't touched) and tools\package.ps1 -App <program> -LinkGameData -CopySaves -GameCode puts
+them into dist\<program>\: the exe, the game's code library (game_code\), its shader cache
+and licences, the installed game data linked from the repo's game\<release id>\ (no second
+copy), and the saves from out\nand if the folder has none. Its Mods tab rebuilds code mods
+with the scripts in this checkout (the program knows where it was built from).
 Games that can't be built yet are listed and skipped. Each build's log is in
 build\pkg-<game>\package.log. Exit code 1 if any game failed.
 
   -Publish  the folders to publish instead, in dist\publish\<program>\ (GameCube / Wii games):
-            the program built WITHOUT any game code (CMake RECOMP_GAME_DLL, in
-            build\pub-<game>\) and the kit the player's PC builds the game's code with from
+            the program (which holds no game code; in build\pub-<game>\, with
+            RECOMP_BUILD_GAME_CODE=OFF so no game library is built there) and the kit the player's PC builds the game's code with from
             their own disc (tools\stage_build_kit.py: build scripts, runtime sources,
             recipes, clang, lld, Python, their licences). No game data, saves or generated
             code go in, and generated\<game>\ isn't needed. Needs Python 3.14+ (py -3).
@@ -69,7 +71,7 @@ foreach ($json in Get-ChildItem (Join-Path $root 'recipes\*\*\recipe.json') | So
     # what this game needs before its folder can be made
     if ($Publish -and $r.core -ne 'core_gc_wii') { "skip $game ($app): -Publish is for GameCube / Wii games"; continue }
     if ($r.core -eq 'core_gc_wii') {
-        if (-not $Publish -and -not (Test-Path (Join-Path $root "generated\$game\sources.cmake"))) {
+        if (-not $Publish -and -not (Test-Path (Join-Path $root "generated\$game\sources.txt"))) {
             "skip $game ($app): no recompiled code yet (python tools\build_generated.py with the game installed)"; continue
         }
     } elseif ($r.core -in @('core_x360', 'core_xbox')) {
@@ -79,18 +81,19 @@ foreach ($json in Get-ChildItem (Join-Path $root 'recipes\*\*\recipe.json') | So
     } else { "skip $game ($app): core $($r.core) isn't supported"; continue }
 
     $bin = Join-Path $root $(if ($Publish) { "build\pub-$game" } else { "build\pkg-$game" })
-    $gameDll = if ($Publish) { '-DRECOMP_GAME_DLL=ON' } else { '' }
+    # the published program's folder gets no game code: its library isn't even built there
+    $gameCode = if ($Publish) { '-DRECOMP_BUILD_GAME_CODE=OFF' } else { '' }
     "== $game -> $(if ($Publish) { 'dist\publish' } else { 'dist' })\$app"
     New-Item -ItemType Directory -Force $bin | Out-Null
     $log = Join-Path $bin 'package.log'
     # cmd does the redirection: the log gets the tools' own bytes, and stderr isn't an error
-    cmd /d /c "cmake -S `"$root`" -B `"$bin`" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo $compiler $gameDll -DRECOMP_GAMES=$game -DRECOMP_APP_NAME= -DRECOMP_APP_TITLE= `"-DRECOMP_OUT_DIR=$bin\out`" > `"$log`" 2>&1 && cmake --build `"$bin`" >> `"$log`" 2>&1"
+    cmd /d /c "cmake -S `"$root`" -B `"$bin`" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo $compiler $gameCode -DRECOMP_GAMES=$game -DRECOMP_APP_NAME= -DRECOMP_APP_TITLE= `"-DRECOMP_OUT_DIR=$bin\out`" > `"$log`" 2>&1 && cmake --build `"$bin`" >> `"$log`" 2>&1"
     if ($LASTEXITCODE -ne 0) { "   build FAILED (log: $log)"; $failed += $game; continue }
     $pkg = Join-Path $PSScriptRoot 'package.ps1'
     if ($Publish) {
         & powershell -ExecutionPolicy Bypass -File $pkg -App $app -From (Join-Path $bin 'out') -Kit -DistDir (Join-Path $root 'dist\publish')
     } else {
-        & powershell -ExecutionPolicy Bypass -File $pkg -App $app -From (Join-Path $bin 'out') -LinkGameData -CopySaves
+        & powershell -ExecutionPolicy Bypass -File $pkg -App $app -From (Join-Path $bin 'out') -LinkGameData -CopySaves -GameCode
     }
     if ($LASTEXITCODE -ne 0) { "   packaging FAILED"; $failed += $game }
 }

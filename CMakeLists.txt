@@ -181,18 +181,6 @@ configure_file(${CMAKE_SOURCE_DIR}/cmake/app_info.h.in ${CMAKE_BINARY_DIR}/game/
 include_directories(BEFORE ${CMAKE_BINARY_DIR}/game)
 message(STATUS "Games built in: ${GAME_NAMES} (program: ${APP_NAME})")
 
-# BKR_CALL_COUNTS: instrumented build counting calls to every game function, for
-# frame-rate analysis with TAS scripts (docs/tas.md); the exe is <RECOMP_APP_NAME>_counts.
-option(BKR_CALL_COUNTS "Count calls to every recompiled function" OFF)
-if(BKR_CALL_COUNTS)
-    add_compile_definitions(BKR_CALL_COUNTS)
-endif()
-# RECOMP_GAME_DLL: the program without any game code (what gets published): it loads the
-# game's code as a library the player's PC builds from their own disc with the bundled
-# compiler (tools/build_game_dll.py; runtime/cpu/game_dll.cpp). Nothing from generated/ goes
-# into the program, not even the game's icon.
-option(RECOMP_GAME_DLL "Leave the game's code out of the program (it loads a library built on the player's PC)" OFF)
-
 # MSVC_FRONTEND: cl or clang-cl (MSVC-style flags); CLANG: clang-cl or clang
 set(MSVC_FRONTEND ${MSVC})
 if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
@@ -482,12 +470,11 @@ if(WIN32 OR LINUX)
     endif()
 endif()
 
-# The recompiled code of the games built in (tools/build_generated.py writes each game's
-# into generated/<game>/), joined here: games.cpp lists their release tables for
-# runtime/region.cpp, game_addr_names.inc is the union of every recipe's address names (the GA enum).
-set(PPC_RECOMP_SOURCES ${CMAKE_BINARY_DIR}/game/games.cpp)
-set(GAMES_CPP "#include \"ppc_context.h\"\n")
-set(GAMES_LIST "")
+# The program holds no game code: each game's code is a library (game_code/<game>.dll, .so
+# on Linux) built from the player's own disc (runtime/cpu/game_dll.cpp loads it; the
+# launcher builds it, runtime/cpu/game_build.cpp). Here: game_addr_names.inc, the union of
+# every recipe's address names (the GA enum), and, for a development build, the library of
+# each game whose code tools/build_generated.py has already made in generated/<game>/.
 set(ADDR_NAMES "")
 set(GENERATED_GAMES "")
 file(MAKE_DIRECTORY ${CMAKE_SOURCE_DIR}/generated)
@@ -510,13 +497,9 @@ endforeach()
 foreach(json ${GAME_JSONS})
     get_filename_component(dir ${json} DIRECTORY)
     get_filename_component(id ${dir} NAME)
-    set(src ${CMAKE_SOURCE_DIR}/generated/${id}/sources.cmake)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/generated/${id})
-    if(EXISTS ${src})
-        include(${src})
+    if(EXISTS ${CMAKE_SOURCE_DIR}/generated/${id}/sources.txt)
         list(APPEND GENERATED_GAMES ${id})
-        string(APPEND GAMES_CPP "extern const PPCRegionCode* const g_ppcRegionCode_${id}[];\n")
-        string(APPEND GAMES_LIST "    g_ppcRegionCode_${id},\n")
     endif()
 endforeach()
 set(NAMES_INC "")
@@ -524,43 +507,18 @@ foreach(name ${ADDR_NAMES})
     string(APPEND NAMES_INC "GAME_ADDR_NAME(${name})\n")
 endforeach()
 file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/game/game_addr_names.inc CONTENT "${NAMES_INC}")
-file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/game/games.cpp
-     CONTENT "${GAMES_CPP}\nextern const PPCRegionCode* const* const g_ppcGames[] = {\n${GAMES_LIST}    nullptr\n};\n")
-list(LENGTH EXTERNAL_GAMES EXTERNAL_COUNT)
-if(NOT GENERATED_GAMES AND NOT EXTERNAL_COUNT EQUAL GAME_COUNT AND NOT RECOMP_GAME_DLL)
-    # reconfigures by itself once tools/build_generated.py has filled generated/<game>/
-    message(WARNING "no recompiled game code in generated/: only recomparch_install is built. Install the game data "
-                    "(out/recomparch_install <disc image>), run tools/build_generated.py, then build again.")
-    return()
-endif()
-if(RECOMP_GAME_DLL)
-    message(STATUS "Recompiled code in this build: none (the program loads the game's code built on the player's PC)")
+if(GENERATED_GAMES)
+    message(STATUS "Game code built with the program (generated/<game>/ is there): ${GENERATED_GAMES}")
 else()
-    message(STATUS "Recompiled code in this build: ${GENERATED_GAMES}")
+    message(STATUS "No game code here yet: the program builds it from the installed disc (launcher), "
+                   "or run tools/build_generated.py and build again")
 endif()
 if(EXTERNAL_GAMES)
     message(STATUS "Games run by their own program (cores/x360, cores/xbox): ${EXTERNAL_GAMES}")
 endif()
 
-# ---------------------------------------------------------------- recompiled game code
-if(NOT RECOMP_GAME_DLL)
-add_library(ppcrecomp OBJECT ${PPC_RECOMP_SOURCES})
-target_include_directories(ppcrecomp PUBLIC runtime/cpu generated)
-if(MSVC_FRONTEND)
-    # always optimized, also in Debug: unoptimized recompiled code is far too slow
-    target_compile_options(ppcrecomp PRIVATE /O2 /Ob2 /GS- /EHs-c- /std:c++latest)
-    if(CLANG)
-        target_compile_options(ppcrecomp PRIVATE -Wno-unused-label -Wno-unused-variable)
-    else()
-        target_compile_options(ppcrecomp PRIVATE /bigobj /wd4102 /wd4244 /wd4146 /wd4018)
-    endif()
-else()
-    target_compile_options(ppcrecomp PRIVATE -O2 -fno-exceptions -fno-strict-aliasing -w)
-endif()
-endif()
-
 if(NOT WIN32 AND NOT LINUX)
-    message(STATUS "The runtime supports Windows and Linux: building the recompiled code (ppcrecomp) only")
+    message(STATUS "The runtime supports Windows and Linux only")
     return()
 endif()
 
@@ -568,6 +526,8 @@ endif()
 # shared code, plus one platform's implementation of runtime/platform/*.h
 file(GLOB_RECURSE RUNTIME_SOURCES CONFIGURE_DEPENDS runtime/*.cpp)
 list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/runtime/(install|platform)/")
+# compiled into each game's library, not into the program (tools/build_game_dll.py)
+list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/game_dll_support[.]cpp$")
 if(WIN32)
     file(GLOB PLATFORM_SOURCES CONFIGURE_DEPENDS runtime/platform/win32/*.cpp)
 else()
@@ -576,12 +536,33 @@ endif()
 list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/sha1[.]cpp$")   # in bkr_installer
 list(APPEND RUNTIME_SOURCES ${PLATFORM_SOURCES})
 add_executable(RecompArch ${RUNTIME_SOURCES})
-target_include_directories(RecompArch PRIVATE runtime runtime/cpu generated)
-if(RECOMP_GAME_DLL)
-    # the game's code is the library runtime/cpu/game_dll.cpp loads
-    target_compile_definitions(RecompArch PRIVATE PPC_HOST_DLL)
-else()
-    target_sources(RecompArch PRIVATE $<TARGET_OBJECTS:ppcrecomp>)
+target_include_directories(RecompArch PRIVATE runtime runtime/cpu)
+# A development build also builds the library of each game whose code is in generated/,
+# into <out>/game_code/ where the program looks for it, with the same script the launcher
+# uses on a player's PC (tools/build_game_dll.py: Visual Studio's or the PATH's clang).
+# Incremental: only changed files are compiled again (a second or so when nothing changed).
+# Off for the program that gets published (tools/package_all.ps1 -Publish): its folder must
+# hold no game code, so none is built next to it.
+option(RECOMP_BUILD_GAME_CODE "Also build each game's code library from generated/<game>/" ON)
+if(GENERATED_GAMES AND RECOMP_BUILD_GAME_CODE)
+    find_package(Python3 3.10 COMPONENTS Interpreter)
+    if(Python3_FOUND)
+        if(WIN32)
+            set(GAME_LIB_EXT .dll)
+        else()
+            set(GAME_LIB_EXT .so)
+        endif()
+        foreach(id ${GENERATED_GAMES})
+            add_custom_target(game_code_${id} ALL
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/build_game_dll.py --game ${id}
+                        --out ${RECOMP_OUT_DIR}/game_code/${id}${GAME_LIB_EXT} --objs ${CMAKE_BINARY_DIR}/game_code/${id}.objs
+                WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                COMMENT "Game code library: ${id}"
+                USES_TERMINAL VERBATIM)
+        endforeach()
+    else()
+        message(WARNING "Python 3.10+ not found: the game code libraries aren't built (tools/build_game_dll.py)")
+    endif()
 endif()
 # version shown in the launcher and the overlay, refreshed on every build
 set(BKR_VERSION_CPP ${CMAKE_BINARY_DIR}/bkr_version.cpp)
@@ -602,9 +583,6 @@ set_target_properties(RecompArch PROPERTIES OUTPUT_NAME ${APP_NAME}
                                                    RUNTIME_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
                                                    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
                                                    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
-if(BKR_CALL_COUNTS)
-    set_target_properties(RecompArch PROPERTIES OUTPUT_NAME ${APP_NAME}_counts)
-endif()
 # licences of the libraries in the exe, shipped with it (tools/package.ps1 copies out/licenses)
 set(BKR_LICENSES ${CMAKE_BINARY_DIR}/licenses)
 file(DOWNLOAD https://raw.githubusercontent.com/encounter/nod/v2.0.0-alpha.12/LICENSE-MIT ${BKR_LICENSES}/nod-LICENSE-MIT.txt
@@ -629,7 +607,7 @@ add_custom_command(TARGET RecompArch POST_BUILD
 foreach(json ${GAME_JSONS})
     get_filename_component(dir ${json} DIRECTORY)
     get_filename_component(id ${dir} NAME)
-    if((id IN_LIST GENERATED_GAMES OR RECOMP_GAME_DLL) AND EXISTS ${dir}/options/LICENSE)
+    if(EXISTS ${dir}/options/LICENSE)
         add_custom_command(TARGET RecompArch POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy ${dir}/options/LICENSE ${RECOMP_OUT_DIR}/licenses/${id}-options-LICENSE.txt
             VERBATIM)
@@ -638,29 +616,11 @@ endforeach()
 if(WIN32)
     target_compile_definitions(RecompArch PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 endif()
-# the program's icon: a one-game build gets the game's own picture (tools/game_icon.py,
-# written to generated/<game>/icon/ by tools/build_generated.py from the installed game; not
-# in the repository). Windows: in the exe (resource 1, which the windows load); Linux: next
-# to the program as <name>.png (the windows load it, a .desktop file can name it).
-if(GAME_COUNT EQUAL 1 AND GENERATED_GAMES AND NOT RECOMP_GAME_DLL)
-    set(BKR_ICON_DIR ${CMAKE_SOURCE_DIR}/generated/${GENERATED_GAMES}/icon)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${BKR_ICON_DIR})
-    if(WIN32 AND EXISTS ${BKR_ICON_DIR}/icon.ico)
-        enable_language(RC)
-        file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/game/app_icon.rc CONTENT "1 ICON \"${BKR_ICON_DIR}/icon.ico\"\n")
-        target_sources(RecompArch PRIVATE ${CMAKE_BINARY_DIR}/game/app_icon.rc)
-        # rebuilt when the icon changes (the resource compiler's dependencies don't name it)
-        set_source_files_properties(${CMAKE_BINARY_DIR}/game/app_icon.rc PROPERTIES OBJECT_DEPENDS ${BKR_ICON_DIR}/icon.ico)
-        message(STATUS "Program icon: the game's own (${BKR_ICON_DIR}/icon.ico)")
-    elseif(LINUX AND EXISTS ${BKR_ICON_DIR}/icon.png)
-        add_custom_command(TARGET RecompArch POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${BKR_ICON_DIR}/icon.png ${RECOMP_OUT_DIR}/${APP_NAME}.png
-            VERBATIM)
-        message(STATUS "Program icon: the game's own (${BKR_ICON_DIR}/icon.png)")
-    endif()
-endif()
+# The program's icon: no game picture goes into the program (it comes from the disc). The
+# game's own icon is made when its code is built (tools/game_icon.py via
+# tools/build_generated.py) and put next to its library as game_code/<game>.ico/.png, where
+# the windows load it (GameDll_IconPath).
 if(MSVC_FRONTEND)
-    # C++ only: the icon's resource file (above) goes to the resource compiler
     target_compile_options(RecompArch PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/EHsc> $<$<COMPILE_LANGUAGE:CXX>:/std:c++latest>
                            $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:RelWithDebInfo>>:/Ob2>)
     if(CLANG)

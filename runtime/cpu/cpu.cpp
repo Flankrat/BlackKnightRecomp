@@ -107,10 +107,8 @@ static PPCFunc SwapModuleLookup(uint32_t addr)
 // into module memory looks up which linked module covers the address; the first time a
 // module is seen at a place its code is checked against the recompiled one (the hash leaves
 // out the words the game's linker fills in, so it holds at any address) and its
-// g_ppcModDelta entry is set to where it is. A module that doesn't match is interpreted.
-#ifndef PPC_HOST_DLL   // (with the game's code in a library, the library holds it: game_dll.cpp)
-extern "C" uint32_t g_ppcModDelta[PPC_MAX_MOD_DELTAS] = {};
-#endif
+// g_ppcModDelta entry (the game library's, ppc_context.h) is set to where it is. A module
+// that doesn't match is interpreted.
 struct RelModule
 {
     const PPCRelModule* code;
@@ -429,13 +427,6 @@ static PPCFunc RelLookup(uint32_t addr)
     return nullptr;
 }
 
-#ifndef PPC_HOST_DLL   // (with the game's code in a library, the library holds these: game_dll.cpp)
-extern "C" volatile uint32_t g_ppcIrqPending = 0;
-extern "C" uint32_t g_cfgFrameRate = 30;
-// the release being played and its address offsets in the shared code (Region_Select)
-extern "C" uint32_t g_ppcRelease = 0;
-extern "C" uint32_t g_ppcDelta[PPC_MAX_DELTAS] = {};
-#endif
 extern "C" void Interp_Run(PPCContext& ctx, uint8_t* base, uint32_t entry);
 
 void Cpu_Init()

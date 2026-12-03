@@ -25,13 +25,6 @@
             "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
         },
         {
-            "name": "windows-clang-counts",
-            "displayName": "Windows (clang-cl, call counting)",
-            "description": "instrumented build for frame-rate analysis (out/RecompArch_counts.exe (or <app_name>_counts.exe for a one-game build))",
-            "inherits": "windows-clang",
-            "cacheVariables": { "BKR_CALL_COUNTS": "ON" }
-        },
-        {
             "name": "windows-msvc",
             "displayName": "Windows (MSVC)",
             "description": "cl + link; run from a Visual Studio x64 Developer prompt",
@@ -50,7 +43,6 @@
     ],
     "buildPresets": [
         { "name": "windows-clang", "configurePreset": "windows-clang" },
-        { "name": "windows-clang-counts", "configurePreset": "windows-clang-counts" },
         { "name": "windows-msvc", "configurePreset": "windows-msvc" },
         { "name": "linux-clang", "configurePreset": "linux-clang" }
     ]
