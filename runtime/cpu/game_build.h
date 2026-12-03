@@ -38,3 +38,10 @@ GameBuildState GameBuild_Peek();
 void GameBuild_Cancel();
 // The build's log (its scripts' output)
 std::filesystem::path GameBuild_Log(const GameInfo& game);
+// What a build keeps so the next one takes seconds instead of minutes (the generated C++,
+// the generator's work files and the compiled objects; about 1 GB for Brawl), in bytes. Only
+// a published program's own (its build kit's) folders: 0 for a development build, whose are
+// its source folder's.
+uint64_t GameBuild_CacheSize(const GameInfo& game);
+// Removes them (the library stays; the next build starts from scratch). Not while building.
+bool GameBuild_ClearCache(const GameInfo& game, std::string& error);

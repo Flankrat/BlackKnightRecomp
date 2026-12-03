@@ -2,10 +2,12 @@
 #include "game_build.h"
 #include "game_dll.h"
 #include "app_info.h"
+#include "../install/releases.h"
 #include "../log.h"
 #include "../platform/platform.h"
 
 #include <cstdio>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <sstream>
@@ -56,6 +58,23 @@ bool FindKit(fs::path& root, fs::path& python, std::vector<std::string>& pyArgs)
     python = Platform_FindProgram("python3");
 #endif
     return !python.empty();
+}
+
+// The folders a build keeps for a quick rebuild, in the build kit's layout next to the
+// program: the compiled objects, generated/<game>/ and out/<release id>/ of each of its
+// releases. None for a development build (those are the source folder's, not ours to remove).
+std::vector<fs::path> CacheDirs(const GameInfo& game)
+{
+    fs::path root, python;
+    std::vector<std::string> pyArgs;
+    std::error_code ec;
+    if (!FindKit(root, python, pyArgs) || !fs::equivalent(root, Platform_ExeDir(), ec)) return {};
+    fs::path objs = GameDll_Path(game);
+    objs += ".objs";   // tools/build_game_dll.py's default
+    std::vector<fs::path> dirs = { objs, root / "generated" / game.id };
+    for (size_t i = 0; i < kReleaseCount; i++)
+        if (kReleases[i]->gameInfo == &game) dirs.push_back(root / "out" / kReleases[i]->gameId);
+    return dirs;
 }
 
 std::string ReadAll(const fs::path& p)
@@ -167,6 +186,38 @@ GameBuildState GameBuild_Poll()
 GameBuildState GameBuild_Peek()
 {
     return s_state;
+}
+
+uint64_t GameBuild_CacheSize(const GameInfo& game)
+{
+    uint64_t total = 0;
+    std::error_code ec;
+    for (const fs::path& d : CacheDirs(game))
+        for (auto it = fs::recursive_directory_iterator(d, ec); !ec && it != fs::recursive_directory_iterator();
+             it.increment(ec))
+            if (it->is_regular_file(ec)) total += it->file_size(ec);
+    return total;
+}
+
+bool GameBuild_ClearCache(const GameInfo& game, std::string& error)
+{
+    if (s_child)
+    {
+        error = "the game's code is being built";
+        return false;
+    }
+    for (const fs::path& d : CacheDirs(game))
+    {
+        std::error_code ec;
+        fs::remove_all(d, ec);
+        if (ec)
+        {
+            error = std::format("cannot remove {} ({})", d.string(), ec.message());
+            return false;
+        }
+    }
+    LOG_INFO("game code: removed the build files of {}", game.id);
+    return true;
 }
 
 void GameBuild_Cancel()

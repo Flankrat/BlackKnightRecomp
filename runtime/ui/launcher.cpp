@@ -112,6 +112,9 @@ struct State
     bool outdated = false;          // it plays, but was made from older scripts (GameDll_Outdated)
     GameBuildState build;
     std::string buildResult;        // why the last build failed
+    // what the last build kept for quick rebuilds (a published program's folder only)
+    const GameInfo* cacheGame = nullptr;
+    uint64_t cacheBytes = 0;
 };
 
 void Check(State& st)
@@ -121,6 +124,8 @@ void Check(State& st)
     st.releaseError.clear();
     st.canBuild = false;
     st.outdated = false;
+    st.cacheGame = nullptr;
+    st.cacheBytes = 0;
     if (st.status == DataStatus::Ok)
     {
         std::string id = Release_InstalledId(st.data);
@@ -141,6 +146,8 @@ void Check(State& st)
             st.canBuild = r && !st.releaseError.empty();
             // it plays, but this program was made from newer scripts, recipes or headers
             st.outdated = r && st.releaseError.empty() && GameDll_Outdated(*r->gameInfo);
+            st.cacheGame = r ? r->gameInfo : nullptr;
+            st.cacheBytes = r ? GameBuild_CacheSize(*r->gameInfo) : 0;
         }
     }
     LOG_INFO("launcher: game data {} {}", st.data.string(),
@@ -305,6 +312,21 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     }
     if (st.canBuild || st.outdated) DrawBuild(st);
     else if (!st.releaseError.empty()) ImGui::TextColored(red, "%s", st.releaseError.c_str());
+    // the files the last build kept (about 1 GB for Brawl): a rebuild (code mods, an update)
+    // takes seconds with them, a few minutes without; the player may want the space back
+    if (st.cacheGame && st.cacheBytes >= (256ull << 20) && !Building(st))
+    {
+        ImGui::TextDisabled("%.1f GB of build files kept so rebuilding the game's code is quick.",
+                            st.cacheBytes / 1073741824.0);
+        ImGui::SameLine();
+        static std::string clearError;
+        if (ImGui::SmallButton("Remove them"))
+        {
+            clearError.clear();
+            if (GameBuild_ClearCache(*st.cacheGame, clearError)) st.cacheBytes = 0;
+        }
+        if (!clearError.empty()) ImGui::TextColored(red, "They couldn't all be removed: %s", clearError.c_str());
+    }
     ImGui::TextDisabled("%s", st.data.string().c_str());
     const GameInfo* cur = Game_Current();
     bool external = st.status == DataStatus::Ok && UiExternal();
