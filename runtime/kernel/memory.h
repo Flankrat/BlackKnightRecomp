@@ -42,3 +42,12 @@ inline uint32_t CanonAddr(uint32_t a)
 }
 // Physical addresses (as given to DMA engines) to host pointers.
 inline uint8_t* PhysPtr(uint32_t phys) { return g_base + (0x80000000 | (phys & 0x1FFFFFFF)); }
+// Whether a DMA range is all in RAM (MEM1, or the Wii's MEM2 at 0x10000000). Outside it
+// nothing is mapped, so a DMA engine must not touch it (a host crash otherwise).
+inline bool PhysRangeOk(uint32_t phys, uint32_t len)
+{
+    uint32_t p = phys & 0x1FFFFFFF;
+    if (p < MEM1_SIZE) return len <= MEM1_SIZE - p;
+    if (p >= 0x10000000 && p < 0x10000000 + MEM2_SIZE) return len <= 0x10000000 + MEM2_SIZE - p;
+    return false;
+}

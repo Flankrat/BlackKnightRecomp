@@ -495,7 +495,9 @@ void EXI_Write32(uint32_t off, uint32_t v)
         UpdateInterrupts();
         break;
     }
-    case 0x04: c.mar = v & 0x03FFFFE0; break;
+    // (the Wii's EXI DMA also reaches MEM2 at 0x10000000: masking to 0x03FFFFE0 sent those
+    // transfers into MEM1 instead)
+    case 0x04: c.mar = v & 0x1FFFFFE0; break;
     case 0x08: c.len = v & 0x03FFFFE0; break;
     case 0x10: c.data = v; break;
     case 0x0C:
@@ -507,7 +509,15 @@ void EXI_Write32(uint32_t off, uint32_t v)
         if (v & 2)
         {
             // DMA
-            if (dev && dev->BlockDMA())
+            if (!PhysRangeOk(c.mar, c.len))
+            {
+                // outside RAM: nothing to read or write there (Xenoblade crashed the program
+                // here); the transfer still completes, as the hardware's would
+                static int warned = 0;
+                if (warned++ < 4)
+                    LOG_WARN("EXI{}: DMA of {:x} bytes at {:08x} is outside RAM: skipped", ch, c.len, c.mar);
+            }
+            else if (dev && dev->BlockDMA())
             {
                 if (rw == 0) dev->DMARead(c.mar, c.len);
                 else if (rw == 1) dev->DMAWrite(c.mar, c.len);
