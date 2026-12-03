@@ -223,6 +223,15 @@ static void CP_ArmBreakpoint()
         uint32_t behind = wptr >= brk ? wptr - brk : (size ? wptr + size - brk : 0);
         // the PI write pointer only moves in whole bursts: the partial one is after it
         int64_t at = s_streamW.load() - s_gatherCount - (int64_t)behind;
+        // An address "behind" the write pointer by more than half the ring is really a little
+        // ahead of it, where the CPU writes next (the distance is taken backwards around the
+        // ring, which can't tell the two apart): the hardware GP, which reads right behind
+        // the CPU, gets there only once the CPU has written that far. Call of Duty 2 arms one
+        // there (with the breakpoint interrupt off), and read as a full lap behind, its
+        // position was long passed (or before the stream's start, clamped to 0): the GP
+        // stopped at once and for good, before the game's draw-done. (A frame-end breakpoint
+        // just behind the write pointer, which games do use, stays where it is.)
+        if (size && (at < 0 || behind > size / 2)) at += size;
         // Armed again at the address the GP was just let go from: the hardware GP has read
         // on past it by then (it runs on the moment the breakpoint goes off), so it doesn't
         // stop there again. Ours stood still until its thread got to run, and a breakpoint
@@ -878,6 +887,10 @@ std::string GX_DebugState()
                      PI_GetFifoWptr(), s_cpFifoBase, RecordingToRAM());
     s += std::format(" | pe: ctrl={:x} finish={} ({} raised, {} acknowledged) token={} tokenValue={:04x}", s_peIntCtrl,
                      s_peFinishInt, s_peFinishCount.load(), s_peFinishAcks.load(), s_peTokenInt, s_peToken);
+    // the FIFO breakpoint: where the GP stops (stream positions), and how far it has read
+    s += std::format(" | cp: ctrl={:04x} break={:08x} breakAt={} stopAt={} hit={} released={} streamW={} read={}",
+                     s_cpRegs[1], s_cpBreak, s_breakAt.load(), s_gpStopAt.load(), s_breakHit.load(), s_releasedAt,
+                     s_streamW.load(), s_streamDone.load());
     // unparsed bytes (read without the lock: a snapshot for a stuck thread is good enough)
     size_t left = s_fifo.size() > s_fifoPos ? s_fifo.size() - s_fifoPos : 0;
     s += std::format(" | unparsed={}:", left);
