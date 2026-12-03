@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Puts what a player's PC needs to build the game's code next to a program built without it
+(CMake RECOMP_GAME_DLL), so nothing has to be installed:
+
+  <app>/tools/*.py         the build scripts (tools/build_generated.py makes the C++ from the
+                           installed disc, tools/build_game_dll.py compiles it)
+  <app>/runtime/           the runtime's sources: the override names the code calls
+                           (PPC_OVERRIDE) and ppc_context.h / game_dll_support.cpp
+  <app>/recipes/           every recipe (the address names are their union, as in the program)
+  <app>/tools/llvm/, <app>/python/, <app>/licenses/   clang, lld and Python with their licences
+                           (tools/fetch_toolchain.py)
+
+The layout is the repository's, so the scripts work unchanged: the app folder is their root,
+the disc installs to <app>/game/<id>/ (where the program puts it), the code goes to
+<app>/generated/<game>/ and the library to <app>/game_code/<game>.dll.
+
+Only files committed to git are copied: the project's own source (GPL-2.0), never anything
+local such as game data, generated code or dumps.
+
+Usage:
+  python tools/stage_build_kit.py --dest <app folder> [--app BrawlRecomp] [--platform windows|linux]
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(TOOLS)
+sys.path.insert(0, TOOLS)
+import fetch_toolchain  # noqa: E402
+
+
+def tracked(*paths):
+    """The files git tracks under paths (repository-relative, '/' separated)."""
+    out = subprocess.run(['git', 'ls-files', '-z', '--', *paths], cwd=REPO, capture_output=True, check=True).stdout
+    return [p for p in out.decode('utf-8').split('\0') if p]
+
+
+def kit_files():
+    """The project files the kit holds."""
+    files = [p for p in tracked('tools') if p.count('/') == 1 and p.endswith('.py')]   # tools/*.py, no tests
+    files += [p for p in tracked('runtime') if p.endswith(('.h', '.cpp', '.inc'))]
+    files += tracked('recipes')
+    files += [p for p in tracked('LICENSE', 'COPYING') if '/' not in p]                 # this project's licence
+    return files
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--dest', required=True, help='the program folder (next to the exe)')
+    ap.add_argument('--app', default='the program', help="the program's name (licenses/README-tools.txt)")
+    ap.add_argument('--platform', choices=sorted(fetch_toolchain.FILES), default='windows')
+    ap.add_argument('--cache', default=os.path.join(REPO, 'build', 'toolchain-cache'))
+    a = ap.parse_args()
+    files = kit_files()
+    for rel in files:
+        dst = os.path.join(a.dest, *rel.split('/'))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(os.path.join(REPO, *rel.split('/')), dst)
+    print(f'{len(files)} project files in {a.dest}')
+    sys.argv = [sys.argv[0], '--dest', a.dest, '--app', a.app, '--platform', a.platform, '--cache', a.cache]
+    fetch_toolchain.main()
+
+
+if __name__ == '__main__':
+    main()
