@@ -1,4 +1,5 @@
-"""Finds the game recipes: recipes/<console>/<game>/recipe.json.
+"""Finds the game recipes: recipes/<console>/<game>/recipe.json, and the experimental games'
+recipes made on a player's PC, games/<folder>/recipe/recipe.json (local_recipe_dirs).
 
   python tools/recipes.py          lists every recipe (game, console, core, folder)
   python tools/recipes.py --help   shows this text
@@ -24,6 +25,11 @@ RECIPES_DIR = os.path.join(ROOT, 'recipes')
 # a hub game's own build folder, games/<game>/build/ (RECOMP_WORK, set by
 # tools/build_game_code.py --work), so each game's build files stay in its folder.
 WORK = os.environ.get('RECOMP_WORK') or ROOT
+# the hub's games/ folder (runtime/game_folder.h): next to the program (a program folder's
+# build kit), or the one the launcher's build names (RECOMP_HUB_GAMES, set by
+# tools/build_game_code.py --new-game: a development build runs the source checkout's scripts
+# for a hub somewhere else)
+HUB_GAMES = os.environ.get('RECOMP_HUB_GAMES') or os.path.join(ROOT, 'games')
 
 # cores this checkout can build; recipes naming another core are reported, not built
 SUPPORTED_CORES = ('core_gc_wii',)
@@ -51,15 +57,52 @@ def recipe_dirs():
                 sys.exit(f'two recipes are named {game}: {os.path.relpath(found[game], ROOT)} and '
                          f'{os.path.relpath(gdir, ROOT)} (game folder names must be unique)')
             found[game] = gdir
+    for game, gdir in local_recipe_dirs().items():
+        found.setdefault(game, gdir)   # (a recipe in the checkout wins over a local one)
     return found
+
+
+def local_recipe_dirs():
+    """{game: folder} for the experimental games' recipes made on the player's PC (tools/
+    new_game.py --local): HUB_GAMES/<folder>/recipe/ with a recipe.json. The game is its
+    "short" name ("x" + the game ID's first four characters, runtime/install/local_games.h).
+    They aren't built into the program (CMake reads recipes/ only)."""
+    found = {}
+    if not os.path.isdir(HUB_GAMES):
+        return found
+    for folder in sorted(os.listdir(HUB_GAMES)):
+        rdir = os.path.join(HUB_GAMES, folder, 'recipe')
+        path = os.path.join(rdir, 'recipe.json')
+        if os.path.exists(path):
+            try:
+                with open(path, encoding='utf-8') as fp:
+                    short = json.load(fp).get('short')
+            except (OSError, ValueError):
+                continue   # half written, or broken: not a recipe
+            if short:
+                found[short] = rdir
+    return found
+
+
+def _in_checkout(d):
+    return os.path.abspath(d).startswith(os.path.abspath(RECIPES_DIR) + os.sep)
+
+
+def is_local(game):
+    """Whether a game's recipe is an experimental one made on this PC (local_recipe_dirs)."""
+    d = recipe_dir(game)
+    return d is not None and not _in_checkout(d)
 
 
 def all_games():
     """Every game with a recipe of a core this checkout's tools build (GameCube/Wii), sorted
     by name: the same list CMake builds into the exe. Recipes of other cores (Xbox 360:
-    cores/x360) have their own build and are left out."""
+    cores/x360) have their own build and are left out, and so are the experimental games'
+    local recipes (local_recipe_dirs), which the program doesn't have built in."""
     out = []
     for game, d in sorted(recipe_dirs().items()):
+        if not _in_checkout(d):
+            continue
         with open(os.path.join(d, 'recipe.json'), encoding='utf-8') as fp:
             if json.load(fp).get('core') in SUPPORTED_CORES:
                 out.append(game)

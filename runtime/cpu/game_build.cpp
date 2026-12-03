@@ -77,8 +77,8 @@ std::vector<fs::path> CacheDirs(const GameInfo& game)
     fs::path objs = GameDll_Path(game);
     objs += ".objs";   // tools/build_game_dll.py's default
     std::vector<fs::path> dirs = { objs, root / "generated" / game.id };
-    for (size_t i = 0; i < kReleaseCount; i++)
-        if (kReleases[i]->gameInfo == &game) dirs.push_back(root / "out" / kReleases[i]->gameId);
+    for (size_t i = 0, n = Release_Count(); i < n; i++)
+        if (Release_At(i)->gameInfo == &game) dirs.push_back(root / "out" / Release_At(i)->gameId);
     // the hub keeps them in the game's own folder (WorkDir); the places above are where builds
     // before that left them, cleared too
     if (GameFolder_PerGame()) dirs.push_back(WorkDir(game));
@@ -154,6 +154,12 @@ bool GameBuild_Start(const GameInfo& game, std::string& error, const std::vector
     for (const fs::path& m : mods) args.insert(args.end(), { "--mod", Utf8(m) });
     // the hub: the build's own files go into the game's folder, games/<game>/build/
     if (GameFolder_PerGame()) args.insert(args.end(), { "--work", Utf8(WorkDir(game)) });
+    // an experimental game: its recipe is made first, from its installed disc, into
+    // games/<game>/recipe/ (tools/new_game.py --local; kept, so a rebuild reuses it)
+    if (game.experimental)
+        for (size_t i = 0, n = Release_Count(); i < n; i++)
+            if (Release_At(i)->gameInfo == &game)
+                args.insert(args.end(), { "--new-game", Utf8(GameFolder_Of(game) / "game" / Release_At(i)->gameId) });
     s_child = Platform_StartChild(python, args, root, log, error);
     if (!s_child) return false;
     LOG_INFO("game code: building {} with {} code mod(s), with {} (log {})", game.id, mods.size(),

@@ -47,6 +47,15 @@ program; see [Playing](#playing)).
 
 `docs/progress.md` has the details for Sonic and the Black Knight, the first game.
 
+**Any other GameCube or Wii game can be tried (experimental).** RecompArch installs any
+GameCube or Wii disc image. A game that isn't in the table gets its own folder
+(`games/<its title>/`) and is listed as *experimental*. **Try building it** first works out a
+recipe for it on your PC from the installed disc (`games/<title>/recipe/`,
+`tools/new_game.py --local`), then builds its code like any game's. Nobody has checked that
+recipe, so the game may not build, may not start, or may crash. If it does, the launcher
+offers to send the [crash report](#crash-reports), with the recipe in it, so the game can be
+added properly. Your other games built in the hub help it find what it needs.
+
 ## Playing
 
 Players get **one program, RecompArch**, for every GameCube and Wii game (made by
@@ -255,9 +264,21 @@ Attach that folder to a bug report: it holds nothing from the game itself.
   code in a module shows as the module and the offset in it (`sora_melee+0x1e9534`), with
   the function's name when its symbols have one. The hang report lists where the game was
   stuck the same way.
+* An experimental game's report also holds its `recipe/` (made on your PC: names and
+  addresses worked out from the disc, no game data).
 * `--test-crash` crashes the program right after boot, to see a report;
   `--test-crash-after <seconds>` crashes it that far into the game, so the report has the
   game's call chain.
+
+**Sending a report.** Nothing is sent unless you say so. The next time the launcher opens,
+its **Reports** section shows the newest report you haven't sent or declined, the files in
+it, and a box to say what you were doing. **Send** sends it to the project's crash
+reporting (Sentry), **Don't send** keeps it on your PC and stops offering it. **Report a
+problem with this game...** makes a report of the game picked (its log and settings, and an
+experimental game's recipe) and sends it the same way. Every file shown is sent except
+`minidump.dmp`, which stays on your PC. Sending works on Windows; on Linux, **Open the
+folder** lets you attach it to a bug report. (`--send-report <folder> ["note"]` sends one from
+the command line, for testing.)
 
 ## Mods (GameCube and Wii)
 

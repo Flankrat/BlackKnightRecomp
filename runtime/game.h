@@ -32,6 +32,10 @@ struct GameInfo
     // its own folder in the hub, games/<folder>/ (game_folder.h): the recipe's app_name
     // without "Recomp", e.g. "Brawl"
     const char* folder;
+    // a game without a recipe built into this exe: a disc the player installed whose recipe
+    // is made on their PC when its code is built (local_games.h). The launcher marks it
+    // experimental. (Left out of the generated table's initializers: false there.)
+    bool experimental;
 };
 
 // A game this exe doesn't run itself: the launcher installs it and starts its program
@@ -43,8 +47,12 @@ inline bool Game_IsExternal(const GameInfo* g) { return g && g->program && *g->p
 // uses is left out of the build.
 inline bool Game_Is(const GameInfo* g, const char* console) { return g && g->console && !strcmp(g->console, console); }
 
-extern const GameInfo* const kGames[];   // every game in this exe
+extern const GameInfo* const kGames[];   // every game built into this exe
 extern const size_t kGameCount;
+// Every game this exe can play: the built-in ones (kGames), then the experimental ones
+// found installed in the hub (local_games.h). Use these instead of kGames to list games.
+size_t Game_Count();
+const GameInfo* Game_At(size_t i);
 
 // The game being played, or null before a release is selected (launcher, installer).
 const GameInfo* Game_Current();

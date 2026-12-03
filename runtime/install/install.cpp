@@ -188,6 +188,24 @@ std::string Install_GameId(const fs::path& image)
     return std::string(h.game_id, 6);
 }
 
+std::string Install_GameTitle(const fs::path& image)
+{
+    if (XboxDisc_Is(image)) return {};
+    std::string error;
+    NodPtr disc = OpenDisc(image, error);
+    NodDiscHeader h{};
+    if (!disc || nod_disc_header(disc.get(), &h) != NOD_RESULT_OK) return {};
+    // the header's name (Latin-1; a Japanese disc's is Shift JIS, of which only ASCII is kept)
+    std::string s;
+    for (size_t i = 0; i < sizeof(h.game_title) && h.game_title[i]; i++)
+    {
+        unsigned char c = (unsigned char)h.game_title[i];
+        if (c < 0x80) s += (char)c;
+        else if (h.game_id[3] != 'J') { s += (char)(0xC0 | c >> 6); s += (char)(0x80 | (c & 0x3F)); }
+    }
+    return s;
+}
+
 InstallResult Install_Run(const fs::path& image, const fs::path& dest, InstallProgress& progress, std::string& error,
                           bool anyGame)
 {

@@ -15,9 +15,15 @@ program's output (the launcher sends it to a log). Exit code 0 when it worked.
 Usage:
   python tools/build_game_code.py --game <recipe folder> --out <library path>
       [--progress <file>] [--status <file>] [--mod <mod folder>]... [--jobs N] [--work <folder>]
+      [--new-game <install>]
 
 --work: where the build's own files go (out/, generated/, objs/); the hub passes each game's
 games/<game>/build/ so they stay in the game's folder. Default: next to the scripts.
+
+--new-game: an experimental game (a disc without a recipe, runtime/install/local_games.h),
+installed in games/<folder>/game/<ID>/. Its recipe is made first, as an extra first step, by
+tools/new_game.py --local into games/<folder>/recipe/, unless it is there already; --game is
+then its recipe name ("x" + the game ID's first four characters).
 """
 import argparse
 import os
@@ -55,6 +61,9 @@ def main():
     ap.add_argument('--jobs', type=int)
     ap.add_argument('--work', help="the build's own files (out/, generated/, objs/): a hub game's folder, "
                                    'games/<game>/build (default: next to the scripts)')
+    ap.add_argument('--new-game', metavar='INSTALL',
+                    help="an experimental game's install, games/<folder>/game/<ID>: makes its recipe first "
+                         '(tools/new_game.py --local) if it has none yet')
     a = ap.parse_args()
     t0 = time.time()
     # the steps below find the work folder through RECOMP_WORK (tools/recipes.py WORK)
@@ -62,17 +71,35 @@ def main():
     if a.work:
         os.makedirs(a.work, exist_ok=True)
         env['RECOMP_WORK'] = os.path.abspath(a.work)
+    # an experimental game: the hub it is in (its games/ folder, RECOMP_HUB_GAMES), where its
+    # recipe goes and the player's other built games are found (tools/recipes.py HUB_GAMES)
+    make_recipe = False
+    if a.new_game:
+        install = os.path.abspath(a.new_game)
+        env['RECOMP_HUB_GAMES'] = os.path.dirname(os.path.dirname(os.path.dirname(install)))
+        make_recipe = not os.path.exists(os.path.join(os.path.dirname(os.path.dirname(install)), 'recipe',
+                                                      'recipe.json'))
+    steps = 3 if make_recipe else 2
+    first = 2 if make_recipe else 1   # the step that reads the game's code
 
     def progress(step, done, total, text):
-        replace_text(a.progress, f'{step} 2 {done} {total} {text}\n')
+        replace_text(a.progress, f'{step} {steps} {done} {total} {text}\n')
 
     def fail(message):
         print(f'build_game_code: {message}', flush=True)
         replace_text(a.status, f'failed {message}\n')
         return 1
 
+    # 0. an experimental game's recipe, from its installed disc (kept: a rebuild reuses it)
+    if make_recipe:
+        progress(1, 0, 0, "Working out the game's recipe")
+        print(f'== {sys.executable} tools/new_game.py {install} --local', flush=True)
+        r = subprocess.run([sys.executable, os.path.join(TOOLS, 'new_game.py'), install, '--local'], cwd=ROOT, env=env)
+        if r.returncode:
+            return fail("working out the game's recipe failed (see the log)")
+
     # 1. the C++ from the disc (no count to show: it reads and analyses the game first)
-    progress(1, 0, 0, "Reading the game's code")
+    progress(first, 0, 0, "Reading the game's code")
     print(f'== {sys.executable} tools/build_generated.py (RECOMP_GAME={a.game})', flush=True)
     args = [sys.executable, os.path.join(TOOLS, 'build_generated.py')]
     for m in a.mod:
@@ -82,7 +109,7 @@ def main():
         return fail("reading the game's code failed (see the log)")
 
     # 2. compile it, passing its progress on
-    progress(2, 0, 0, "Compiling the game's code")
+    progress(first + 1, 0, 0, "Compiling the game's code")
     print(f'== tools/build_game_dll.py --game {a.game} --out {a.out}', flush=True)
     args = [sys.executable, os.path.join(TOOLS, 'build_game_dll.py'), '--game', a.game, '--out', a.out]
     if a.jobs:
@@ -94,7 +121,7 @@ def main():
     for line in p.stdout:
         parts = line.split()
         if len(parts) == 3 and parts[0] == 'progress':
-            progress(2, int(parts[1]), int(parts[2]), "Compiling the game's code")
+            progress(first + 1, int(parts[1]), int(parts[2]), "Compiling the game's code")
         else:
             print(line, end='', flush=True)
     if p.wait():

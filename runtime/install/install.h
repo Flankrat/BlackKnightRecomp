@@ -40,9 +40,13 @@ enum class InstallResult
 // Game ID of the image (for an Xbox / Xbox 360 game: its release ID, or the title ID in hex
 // when it is no supported game), or an empty string if it cannot be opened
 std::string Install_GameId(const std::filesystem::path& image);
+// The game name in a GameCube/Wii image's disc header (UTF-8), or an empty string (an Xbox
+// game, or an image that cannot be opened): names an experimental game's folder
+std::string Install_GameTitle(const std::filesystem::path& image);
 
 // anyGame: also a GameCube/Wii disc that is none of the supported games, unchecked (adding a
-// new game: recomparch_install --new-game, before tools/new_game.py makes its recipe)
+// new game: recomparch_install --new-game, before tools/new_game.py makes its recipe; the
+// hub's installer: an experimental game, install/local_games.h)
 InstallResult Install_Run(const std::filesystem::path& image, const std::filesystem::path& dest,
                           InstallProgress& progress, std::string& error, bool anyGame = false);
 

@@ -5,6 +5,7 @@
 #include "log.h"
 #include "version.h"
 #include "cpu/cpu.h"
+#include "install/local_games.h"
 #include "kernel/memory.h"
 #include "kernel/threads.h"
 #include "platform/platform.h"
@@ -34,6 +35,7 @@ static uint64_t s_startMs = 0;      // Platform_TickMs() at the start
 static std::string s_started;       // start time, for the marker and the reports
 static std::string s_game = "(none yet: launcher)";
 static std::string s_dataDir;
+static fs::path s_recipeDir;        // an experimental game's recipe (CrashReport_SetGame)
 static std::mutex s_mutex;
 
 // ---------------------------------------------------------------- helpers
@@ -224,6 +226,9 @@ void CrashReport_SetGame(const GameRelease& release, const std::string& dataDir)
     s_game = std::format("{} ({} {}, recipe {})", release.gameInfo ? release.gameInfo->title : "?", release.gameId, release.name,
                          release.gameInfo ? release.gameInfo->id : "?");
     s_dataDir = dataDir;
+    // an experimental game: its recipe, made on this PC, goes into its reports (it is what we
+    // need to add the game properly; install/local_games.h)
+    s_recipeDir = release.gameInfo && release.gameInfo->experimental ? LocalGames_RecipeDir(*release.gameInfo) : fs::path();
     WriteMarker();
 }
 
@@ -249,6 +254,16 @@ fs::path CrashReport_Write(const char* kind, const std::string& what, void* exce
     std::string log = ReadFile(LogPath());
     WriteFile(dir / (std::string(AppInfo::kName) + ".log"), Private(log));
     CopyPrivate(s_userDir / "config.ini", dir / "config.ini");
+    if (!s_recipeDir.empty())
+    {
+        // the recipe's own text files (names and addresses worked out from the disc; no game data)
+        std::error_code ec;
+        fs::create_directories(dir / "recipe", ec);
+        for (const char* f : { "recipe.json", "game_addrs.txt", "sdk_names.txt", "hooks.json" })
+            CopyPrivate(s_recipeDir / f, dir / "recipe" / f);
+        extra += "  recipe/      the game's recipe, made on this PC (it isn't supported yet: this is what\n"
+                 "               we need to add it)\n";
+    }
     WriteFile(dir / "report.txt", ReportText(kind, what, log, true, extra));
     LOG_INFO("crash report saved to {}", Private(dir.string()));
     return dir;

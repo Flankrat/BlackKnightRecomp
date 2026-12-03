@@ -490,6 +490,27 @@ generated recipe built and booted (its own `motion_profile`, `input_actions` and
 are the parts written by hand or found at run time). Every game added makes the next one
 easier to find: it becomes a reference too.
 
+### Experimental games: a recipe made on a player's PC
+
+The hub also plays a disc it has no recipe for (`runtime/install/local_games.h`). The
+installer puts it in `games/<its title in CamelCase>/game/<ID>/`. The program makes its
+`GameInfo` and release from the disc header: recipe name `x` + the game ID's first four
+characters (`xggte`), the region's console settings from the game ID, and no file list. The
+launcher's **Try building it** runs `tools/build_game_code.py --new-game <install>`. That
+first runs `tools/new_game.py <install> --local`, which writes the recipe to
+`games/<folder>/recipe/` (with `"short"` and `"experimental": true` in recipe.json;
+`tools/recipes.py` finds it there, `RECOMP_HUB_GAMES` when the scripts aren't next to the
+program). It then builds as usual. In `--local` mode nothing is downloaded: the signature
+database is the build kit's `tools/data/totaldb.dsy` if it ships one. The references are the
+player's other games built in the hub (`games/<game>/build/out/<id>/functions.json`).
+Required addresses it can't find are commented out rather than stopping the build; an
+address name no built-in game uses is left out at run time (`runtime/region.cpp`).
+
+Its crash reports carry `recipe/`, and the player can send them (README, crash reports). To
+make such a game a real one, start from that recipe: put it in `recipes/<console>/<name>/`,
+drop `"short"` and `"experimental"`, and continue as above (`releases.inc`, the file list,
+`(check)` lines, the probe run).
+
 ## Code modules (code the game links at run time)
 
 Some games load part of their code from a module file and link it with the SDK's `OSLink`

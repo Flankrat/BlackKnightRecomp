@@ -36,8 +36,12 @@ struct GameRelease
     const GameInfo* gameInfo;   // the game this is a release of
 };
 
-extern const GameRelease* const kReleases[];   // every release of every game
+extern const GameRelease* const kReleases[];   // every release of every built-in game
 extern const size_t kReleaseCount;
+// Every release this exe can play: the built-in ones (kReleases), then those of the
+// experimental games installed in the hub (local_games.h). Release_Find searches both.
+size_t Release_Count();
+const GameRelease* Release_At(size_t i);
 
 // A release made from another release's installed disc plus a mod's own download, like
 // Project+ (the USA Brawl disc + Project+'s SD card files): recipe.json releases with a

@@ -23,14 +23,14 @@ import json
 import os
 
 from game_config import CONFIG, ROOT
-from recipes import WORK   # noqa: E402  (out/ and generated/: the checkout, or a hub game's build folder)
+from recipes import HUB_GAMES, WORK   # noqa: E402  (out/ and generated/: the checkout, or a hub game's build folder)
 
 
 def game_folder():
     """The game's own folder in the hub, games/<app_name without "Recomp">/ (runtime/
     game_folder.h), where a player's hub installs it: game/<ID>/ inside it."""
     app = CONFIG.get('app_name', '')
-    return os.path.join(ROOT, 'games', app[:-len('Recomp')] if app.endswith('Recomp') else app)
+    return os.path.join(HUB_GAMES, app[:-len('Recomp')] if app.endswith('Recomp') else app)
 
 
 def install_roots():
@@ -42,7 +42,7 @@ def install_roots():
 def new_install_root():
     """Where a new install of this game goes (tools/mod_release.py): the hub's game folder
     when the program folder is laid out that way (games/ exists), else game/."""
-    return install_roots()[0] if os.path.isdir(os.path.join(ROOT, 'games')) else install_roots()[1]
+    return install_roots()[0] if os.path.isdir(HUB_GAMES) else install_roots()[1]
 
 
 class Region:

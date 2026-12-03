@@ -18,6 +18,7 @@
 #include "../cpu/game_build.h"
 #include "../cpu/game_dll.h"
 #include "../game_folder.h"
+#include "../report_send.h"
 #include "mods_ui.h"
 
 #include <imgui.h>
@@ -119,6 +120,15 @@ struct State
     // what the last build kept for quick rebuilds (a published program's folder only)
     const GameInfo* cacheGame = nullptr;
     uint64_t cacheBytes = 0;
+    // a report the player may send (report_send.h): the newest crash report not sent or
+    // declined yet, or one "Report this game" just made
+    bool reportsRead = false;
+    std::vector<PendingReport> reports;
+    char reportNote[1024] = {};
+    std::thread sendThread;
+    std::atomic<bool> sending{ false };
+    bool sentOk = false;
+    std::string sendResult;
 };
 
 void Check(State& st)
@@ -284,6 +294,16 @@ void DrawBuild(State& st)
         ImGui::TextWrapped("The game still plays, but building its code again gives you this version's fixes "
                            "(a few minutes, from your installed disc; nothing is downloaded).");
     }
+    else if (rel && rel->gameInfo->experimental)
+    {
+        // a disc without a recipe here (install/local_games.h): the build makes one first
+        ImGui::TextColored(amber, "This game isn't supported yet: you can try it (experimental).");
+        ImGui::TextWrapped("Building works out the game's code from your installed disc, on this PC, with nobody "
+                           "having checked it (several minutes; nothing is downloaded). It may not build, may not "
+                           "start, or may crash or look wrong while playing. If it does, the crash report it makes "
+                           "helps us add the game properly.");
+        ImGui::TextDisabled("(%s)", st.releaseError.c_str());
+    }
     else
     {
         ImGui::TextColored(amber, "The game's code needs to be built on this PC first.");
@@ -300,7 +320,9 @@ void DrawBuild(State& st)
         static bool autoBuild = getenv("BKR_UI_BUILD") != nullptr;
         bool start = can && autoBuild && !b.running;
         if (start) autoBuild = false;
-        const char* label = st.outdated ? "Build it again" : "Build the game's code";
+        const char* label = st.outdated                                ? "Build it again"
+                            : rel && rel->gameInfo->experimental ? "Try building it (experimental)"
+                                                                 : "Build the game's code";
         if (ImGui::Button(label, ImVec2(width * 0.6f, ImGui::GetFontSize() * 2.0f)) || start)
         {
             std::string error;
@@ -403,16 +425,118 @@ void DrawModSetup(State& st)
     }
 }
 
+// Reports for the developers (report_send.h): the newest crash report not sent or declined
+// yet, with what is in it and Send / Don't send; and "Report this game" for the game picked.
+// Nothing is sent unless the player presses Send.
+void DrawReports(State& st)
+{
+    const ImVec4 amber(0.95f, 0.75f, 0.30f, 1), green(0.45f, 0.80f, 0.40f, 1), red(0.90f, 0.40f, 0.30f, 1);
+    if (!st.reportsRead)
+    {
+        st.reports = ReportSend_Pending();
+        st.reportsRead = true;
+    }
+    if (!st.sending && st.sendThread.joinable()) st.sendThread.join();
+    ImGui::Spacing();
+    ImGui::SeparatorText("Reports");
+    ImGui::PushTextWrapPos(0);
+    std::string why;
+    bool canSend = ReportSend_Available(why);
+    if (!st.reports.empty())
+    {
+        const PendingReport& r = st.reports.front();
+        const char* what = r.kind == "crash"   ? "The program crashed"
+                           : r.kind == "fatal" ? "The game stopped with an error"
+                           : r.kind == "hang"  ? "The game stopped responding"
+                           : r.kind == "report" ? "Your report is ready"
+                                                : "The last session didn't end normally";
+        ImGui::TextColored(amber, "%s%s%s.", what, r.when.empty() ? "" : " on ", r.when.c_str());
+        if (!r.game.empty()) ImGui::TextDisabled("Game: %s", r.game.c_str());
+        if (!r.what.empty() && r.kind != "report") ImGui::TextDisabled("%s", r.what.c_str());
+        ImGui::TextWrapped("Sending this report to the developers helps them fix it%s. It contains:",
+                           r.game.find("recipe x") != std::string::npos ? " and add the game properly" : "");
+        for (const std::string& f : r.files) ImGui::BulletText("%s", f.c_str());
+        ImGui::TextDisabled("No game data, and paths under your user folder are shown as ~. The minidump (if any) "
+                            "stays on this PC. It goes to the project's crash reporting service (Sentry).");
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 24);
+        ImGui::InputTextWithHint("##reportnote", "What were you doing? (optional)", st.reportNote, sizeof(st.reportNote));
+        ImGui::BeginDisabled(st.sending || !canSend);
+        if (ImGui::Button(st.sending ? "Sending..." : "Send"))
+        {
+            st.sending = true;
+            st.sendResult.clear();
+            fs::path dir = r.dir;
+            std::string note = st.reportNote;
+            st.sendThread = std::thread([&st, dir, note] {
+                std::string result;
+                st.sentOk = ReportSend_Send(dir, note, result);
+                st.sendResult = result;
+                st.sending = false;
+            });
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Don't send"))
+        {
+            ReportSend_Decline(r.dir);
+            st.reports.erase(st.reports.begin());
+            st.reportNote[0] = 0;
+            st.sendResult.clear();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Open the folder")) Shell_OpenFolder(r.dir);
+        if (!canSend) ImGui::TextColored(red, "It can't be sent from here: %s.", why.c_str());
+        if (st.reports.size() > 1)
+            ImGui::TextDisabled("(%d more older reports; they are in crash_reports/)", (int)st.reports.size() - 1);
+        // sent: the next one, if any (the result line stays until then)
+        if (!st.sending && st.sentOk && !st.sendResult.empty())
+        {
+            st.reports.erase(st.reports.begin());
+            st.reportNote[0] = 0;
+            st.sentOk = false;
+            st.sendResult = "Sent. Thank you!";
+        }
+    }
+    if (!st.sending && !st.sendResult.empty())   // (the sending thread writes it before it is done)
+        ImGui::TextColored(st.sendResult.rfind("Sent", 0) == 0 ? green : red, "%s", st.sendResult.c_str());
+    // the game picked: a report about it, with the player's note (an experimental game's
+    // includes its recipe)
+    const GameRelease* rel = st.status == DataStatus::Ok ? Release_Find(Release_InstalledId(st.data)) : nullptr;
+    if (rel && !Game_IsExternal(rel->gameInfo) && (st.reports.empty() || st.reports.front().kind != "report"))
+    {
+        ImGui::BeginDisabled(st.sending || Building(st));
+        if (ImGui::Button("Report a problem with this game..."))
+        {
+            fs::path dir = ReportSend_MakeGameReport(*rel, st.data.string());
+            if (!dir.empty())
+            {
+                st.reports.insert(st.reports.begin(), ReportSend_Read(dir));
+                st.sendResult.clear();
+            }
+            else st.sendResult = "The report couldn't be written.";
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::TextDisabled(rel->gameInfo->experimental ? "(it isn't supported yet: this tells us how it went)"
+                                                        : "(shows what it contains before anything is sent)");
+    }
+    ImGui::PopTextWrapPos();
+}
+
 void DrawHome(State& st, bool& play, const std::string& isoPath)
 {
     ImGui::Spacing();
+    // a crash report waiting for the player's answer (DrawReports, further down)
+    if (st.reportsRead && !st.reports.empty() && st.reports.front().kind != "report")
+        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1), "The last session had a problem: see Reports below.");
     // several games installed: pick the one to play (nothing is preselected by the build).
     // A standalone build (one game) has no list; its releases share one install.
     if (kGameCount > 1 && st.installs.size() > 1)
     {
         auto label = [](const fs::path& p) {
             const GameRelease* r = Release_Find(Release_InstalledId(p));
-            return r ? std::string(r->gameInfo->title) + " - " + r->name : p.filename().string();
+            if (!r) return p.filename().string();
+            return std::string(r->gameInfo->title) + " - " + r->name + (r->gameInfo->experimental ? " (experimental)" : "");
         };
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 24);
         if (ImGui::BeginCombo("Game", label(st.data).c_str()))
@@ -540,6 +664,8 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     else
         ImGui::TextDisabled("Install reads your own disc image (%s); it is not needed afterwards.", formats.c_str());
     if (!external) ImGui::TextDisabled("The checks look at the installed files only; mods are loaded on top of them.");
+
+    DrawReports(st);
 
     ImGui::Spacing();
     ImGui::SeparatorText("Controls");
@@ -698,6 +824,7 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
 
     st.verify.cancel = true;
     if (st.verifyThread.joinable()) st.verifyThread.join();
+    if (st.sendThread.joinable()) st.sendThread.join();   // a report being sent finishes first
     UiImage_SetDevice(nullptr);
     ImGui_ImplDX11_Shutdown();
     UiBackend_Shutdown();

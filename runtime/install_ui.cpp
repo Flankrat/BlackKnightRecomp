@@ -3,6 +3,7 @@
 #include "app_info.h"
 #include "game.h"
 #include "game_folder.h"
+#include "install/local_games.h"
 #include "install/releases.h"
 #include "log.h"
 #include "platform/platform.h"
@@ -32,7 +33,9 @@ InstallResult RunWithProgress(const fs::path& image, const fs::path& dest, std::
     ProgressDialog dlg(kTitle, "Installing the game data from your disc image...", Utf8(image));
     std::atomic<bool> finished{ false };
     std::thread worker([&] {
-        result = Install_Run(image, dest, progress, error);
+        // the hub installs any GameCube or Wii disc: one without a recipe here becomes an
+        // experimental game (install/local_games.h)
+        result = Install_Run(image, dest, progress, error, GameFolder_PerGame());
         finished = true;
     });
     for (;;)
@@ -69,7 +72,11 @@ bool InstallUI_Run(const fs::path& dest, const std::string& foundImage, const st
     {
         MsgResult r = Platform_MessageBox(kTitle,
                                           why + "\n\nSelect your own disc image of one of these games to install it: " +
-                                              Game_SupportedList() + ". ISO, RVZ, WIA and WBFS images work; for an Xbox or Xbox 360 game, "
+                                              Game_SupportedList() +
+                                              (GameFolder_PerGame() ? ". Any other GameCube or Wii game can be tried too "
+                                                                      "(experimental: it may not run)"
+                                                                    : "") +
+                                              ". ISO, RVZ, WIA and WBFS images work; for an Xbox or Xbox 360 game, "
                                               "an ISO of the disc or the default.xex / default.xbe of its extracted folder. "
                                               "This takes a minute and a few GB of disk space; the image is not needed afterwards.",
                                           MsgButtons::OkCancel, MsgIcon::Info);
@@ -81,13 +88,14 @@ bool InstallUI_Run(const fs::path& dest, const std::string& foundImage, const st
         // a new install goes to its own folder, named by the disc's game ID (in the hub inside
         // its game's folder, games/<game>/game/<ID>, game_folder.h)
         std::string id = Install_GameId(image);
-        fs::path to = newInstall && !id.empty() ? GameFolder_InstallDir(id, dest) : dest;
+        fs::path to = newInstall && !id.empty() ? GameFolder_InstallDir(id, dest, Install_GameTitle(image)) : dest;
         LOG_INFO("installing game data from {} to {}", image.string(), to.string());
         std::string error;
         InstallResult r = RunWithProgress(image, to, error);
         if (r == InstallResult::Ok)
         {
             LOG_INFO("game data installed");
+            LocalGames_Rescan();   // an experimental game is found from its install
             installed = true;
             installedTo = to;
             break;

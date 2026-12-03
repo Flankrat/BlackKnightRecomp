@@ -1,6 +1,7 @@
 // Each game's own folder in the hub (game_folder.h).
 #include "game_folder.h"
 #include "config.h"
+#include "install/local_games.h"
 #include "install/releases.h"
 #include "log.h"
 #include "platform/platform.h"
@@ -27,17 +28,20 @@ std::vector<fs::path> GameFolder_FindInstalls(const fs::path& flatGameDir)
 {
     std::vector<fs::path> found = Release_FindInstalls(flatGameDir);
     if (GameFolder_PerGame())
-        for (size_t i = 0; i < kGameCount; i++)
-            for (const fs::path& p : Release_FindInstalls(GameFolder_Of(*kGames[i]) / "game"))
+        for (size_t i = 0, n = Game_Count(); i < n; i++)
+            for (const fs::path& p : Release_FindInstalls(GameFolder_Of(*Game_At(i)) / "game"))
                 if (std::find(found.begin(), found.end(), p) == found.end()) found.push_back(p);
     std::sort(found.begin(), found.end());
     return found;
 }
 
-fs::path GameFolder_InstallDir(const std::string& gameId, const fs::path& flatGameDir)
+fs::path GameFolder_InstallDir(const std::string& gameId, const fs::path& flatGameDir, const std::string& title)
 {
     const GameRelease* rel = Release_Find(gameId);
     if (GameFolder_PerGame() && rel && rel->gameInfo) return GameFolder_Of(*rel->gameInfo) / "game" / gameId;
+    // the hub: a disc without a recipe (an experimental game) gets a folder named by its title
+    if (GameFolder_PerGame() && !rel && gameId.size() == 6)
+        return Platform_UserDir() / "games" / LocalGames_FolderFor({ gameId, "", title }) / "game" / gameId;
     return flatGameDir / gameId;
 }
 

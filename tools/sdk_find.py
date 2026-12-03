@@ -35,7 +35,7 @@ import sys
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
 from dol import Dol            # noqa: E402
-from recipes import ROOT, recipe_dirs   # noqa: E402
+from recipes import HUB_GAMES, ROOT, recipe_dirs   # noqa: E402
 
 # the SDK libraries the runtime uses, by name prefix; data: OSExceptionTable only
 SDK_PREFIXES = ('OS', 'VI', 'PAD', 'WPAD', 'KPAD')
@@ -117,6 +117,21 @@ class Game:
         return None
 
 
+def reference_files(gid, app_name):
+    """(main.dol, functions.json) of a game's reference release analysed on this PC, or None:
+    in the checkout (out/<id>/, game/<id>/), or in the hub where a player built it
+    (games/<folder>/build/out/<id>/, games/<folder>/game/<id>/; tools/build_game_code.py
+    --work), so a player's own built games are the references for an experimental one."""
+    folder = os.path.join(HUB_GAMES, app_name[:-len('Recomp')] if app_name.endswith('Recomp') else app_name)
+    for out, game in ((os.path.join(ROOT, 'out'), os.path.join(ROOT, 'game')),
+                      (os.path.join(folder, 'build', 'out'), os.path.join(folder, 'game'))):
+        fj = os.path.join(out, gid, 'functions.json')
+        for dol in (os.path.join(out, gid, 'staging', 'main.dol'), os.path.join(game, gid, 'sys', 'main.dol')):
+            if os.path.exists(dol) and os.path.exists(fj):
+                return dol, fj
+    return None
+
+
 def load_references(exclude=()):
     """The games with a recipe whose reference release is analysed here: [(game, Game, {name:
     (kind, address)})]."""
@@ -128,12 +143,10 @@ def load_references(exclude=()):
         if cfg.get('core') != 'core_gc_wii' or not cfg.get('releases'):
             continue
         gid = cfg['releases'][0]['game_id']
-        dol = os.path.join(ROOT, 'out', gid, 'staging', 'main.dol')
-        if not os.path.exists(dol):
-            dol = os.path.join(ROOT, 'game', gid, 'sys', 'main.dol')
-        fj = os.path.join(ROOT, 'out', gid, 'functions.json')
-        if not (os.path.exists(dol) and os.path.exists(fj)):
+        found = reference_files(gid, cfg.get('app_name', ''))
+        if not found:
             continue
+        dol, fj = found
         addrs = {}
         for ln in open(os.path.join(d, 'game_addrs.txt'), encoding='utf-8'):
             p = ln.split('#', 1)[0].split()

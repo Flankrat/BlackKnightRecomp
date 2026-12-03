@@ -27,8 +27,10 @@ std::filesystem::path GameFolder_Current();
 // build, installs from before the hub had game folders)
 std::vector<std::filesystem::path> GameFolder_FindInstalls(const std::filesystem::path& flatGameDir);
 // Where a new install of this release goes: <its game's folder>/game/<ID>/ in the hub,
-// else flatGameDir/<ID>/
-std::filesystem::path GameFolder_InstallDir(const std::string& gameId, const std::filesystem::path& flatGameDir);
+// else flatGameDir/<ID>/. A disc without a recipe in the hub (an experimental game,
+// install/local_games.h): games/<its title in CamelCase>/game/<ID>/ (title: the disc header's)
+std::filesystem::path GameFolder_InstallDir(const std::string& gameId, const std::filesystem::path& flatGameDir,
+                                            const std::string& title = "");
 // Makes the game's own config.ini the settings in use (the hub only; created from the
 // settings in use when the game has none yet). Called whenever a game is picked.
 void GameFolder_UseSettings(const GameInfo& game);

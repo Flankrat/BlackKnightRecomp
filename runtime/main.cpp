@@ -19,8 +19,10 @@
 #include "external.h"
 #include "game.h"
 #include "game_folder.h"
+#include "install/local_games.h"
 #include "install/releases.h"
 #include "platform/platform.h"
+#include "report_send.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -101,6 +103,18 @@ int main(int argc, char** argv)
     // crash report from its log (crash_report.h)
     CrashReport_SessionStart(Platform_UserDir());
     Log_Open((root + "/" + AppInfo::kName + ".log").c_str());
+    // the hub: games installed in games/ that have no recipe here play as experimental games
+    LocalGames_SetHubDir(Platform_UserDir());
+    // test aid: --send-report <report folder> ["note"] sends it as the launcher's Send does
+    // (report_send.h), then exits: 0 when it was sent
+    if (argc >= 3 && std::string(argv[1]) == "--send-report")
+    {
+        std::string result;
+        bool ok = ReportSend_Send(argv[2], argc >= 4 ? argv[3] : "", result);
+        LOG_INFO("--send-report: {}", result);
+        fprintf(stderr, "%s\n", result.c_str());
+        Platform_ExitProcess(ok ? 0 : 1);
+    }
     Config_Load(root + "/config.ini");
     std::string dataDir = g_config.dataDir, isoPath = g_config.isoPath;
     // the game folder remembered in config.ini may be gone (folder moved or copied with an

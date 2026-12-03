@@ -25,6 +25,7 @@ import glob
 import hashlib
 import os
 import re
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB_FILES = ('runtime/cpu/ppc_context.h', 'runtime/cpu/game_dll_support.cpp')
@@ -81,21 +82,41 @@ def _hash(root, rels, extra=b''):
     return h.hexdigest()[:16]
 
 
+def _local_recipe(game):
+    """An experimental game's recipe folder made on this PC (tools/recipes.py
+    local_recipe_dirs), or None. The program has no stamp for such a game; its library still
+    gets one, from that folder, so a rebuild after its recipe changed is a new library."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from recipes import local_recipe_dirs
+    return local_recipe_dirs().get(game)
+
+
 def gen_part(game, root=ROOT):
     """The generator's inputs for one game (see the top)."""
     rd = games(root).get(game)
-    if not rd:
+    local = None if rd else _local_recipe(game)
+    if not rd and not local:
         raise KeyError(f'no recipe named {game}')
     kit = kit_files(root)
     tools = sorted(r for r in ('tools/' + f for f in os.listdir(os.path.join(root, 'tools')) if f.endswith('.py'))
                    if _listed(root, r, kit))
+    overrides = '\n'.join(scan_overrides(root)).encode()
+    if local:
+        # (its files hashed by their place in the recipe folder, which is outside root)
+        h = hashlib.sha1(_hash(root, tools, overrides).encode())
+        for d, _, files in sorted(os.walk(local)):
+            for f in sorted(files):
+                with open(os.path.join(d, f), 'rb') as fp:
+                    rel = os.path.relpath(os.path.join(d, f), local).replace(os.sep, '/')
+                    h.update(rel.encode() + b'\0' + fp.read().replace(b'\r\n', b'\n') + b'\0')
+        return h.hexdigest()[:16]
     recipe = []
     for d, _, files in os.walk(rd):
         for f in files:
             rel = os.path.relpath(os.path.join(d, f), root).replace(os.sep, '/')
             if _listed(root, rel, kit):
                 recipe.append(rel)
-    return _hash(root, tools + sorted(recipe), '\n'.join(scan_overrides(root)).encode())
+    return _hash(root, tools + sorted(recipe), overrides)
 
 
 def lib_part(root=ROOT):

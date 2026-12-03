@@ -241,7 +241,7 @@ if(WIN32 OR LINUX)
     find_package(nod REQUIRED CONFIG PATHS ${nod_prebuilt_SOURCE_DIR} NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 
     add_library(bkr_installer STATIC runtime/install/install.cpp runtime/install/verify.cpp runtime/install/releases.cpp
-                              runtime/install/xbox_disc.cpp
+                              runtime/install/local_games.cpp runtime/install/xbox_disc.cpp
                               ${GAME_REGISTRY})
     target_include_directories(bkr_installer PUBLIC runtime)
     target_link_libraries(bkr_installer PUBLIC nod::nod_static)
@@ -361,7 +361,8 @@ if(WIN32 OR LINUX)
         set(BKR_PLATFORM_DIR runtime/platform/linux)
     endif()
     add_executable(recomparch_mods_test tools/mods_test/main.cpp runtime/ios/disc.cpp runtime/mods/mods.cpp
-                                 runtime/install/releases.cpp ${GAME_REGISTRY} runtime/game_folder.cpp runtime/config.cpp
+                                 runtime/install/releases.cpp runtime/install/local_games.cpp ${GAME_REGISTRY}
+                                 runtime/game_folder.cpp runtime/config.cpp
                                  runtime/mods/mod_install.cpp runtime/mods/gamebanana.cpp runtime/net/http.cpp
                                  runtime/mods/patch_apply.cpp runtime/mods/image_patch.cpp runtime/mods/file_map.cpp
                                  runtime/install/install.cpp runtime/install/xbox_disc.cpp
@@ -486,6 +487,39 @@ if(WIN32 OR LINUX)
     else()
         target_sources(imgui PRIVATE ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp)
         target_link_libraries(imgui PUBLIC SDL3::SDL3 dxvk)
+    endif()
+endif()
+
+# ---------------------------------------------------------------- Sentry (sending reports)
+# https://github.com/getsentry/sentry-native (MIT), downloaded at configure time. Only sends
+# a report to the developers when the player presses Send (runtime/report_send.cpp: a crash
+# report, or the launcher's "Report this game"); nothing is sent otherwise. No crash backend
+# (the program's own handler makes the reports, kernel/crash.cpp; the minidump is never sent)
+# and no automatic sessions. Windows sends with WinHTTP; Linux doesn't send yet (it would
+# need libcurl): there the launcher offers the report folder instead.
+# RECOMPARCH_SENTRY_DSN: the project reports go to (a DSN only allows sending events to it,
+# so it is in the program, as Sentry intends); empty: no sending (the SENTRY_DSN environment
+# variable still sets one, for a test).
+set(RECOMPARCH_SENTRY_DSN
+    "https://3450cb9aec53d0ccc0c5bb522cc2e329@o4512537928597504.ingest.us.sentry.io/4512537940525056"
+    CACHE STRING "where the program sends the reports a player chooses to send (empty: none)")
+if(WIN32 OR LINUX)
+    set(SENTRY_BACKEND none CACHE STRING "" FORCE)
+    set(SENTRY_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(SENTRY_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(SENTRY_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    if(LINUX)
+        set(SENTRY_TRANSPORT none CACHE STRING "" FORCE)
+    endif()
+    FetchContent_Declare(sentry
+        URL https://github.com/getsentry/sentry-native/releases/download/0.17.7/sentry-native.zip
+        URL_HASH SHA256=abd241373670bcdc35d8ecf8e557dd1555eb38e1e65e3925fdbe36265b9438bf
+        DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
+    FetchContent_MakeAvailable(sentry)
+    # with clang-cl, sentry builds with -Werror -Wall, and a newer clang's warnings in its own
+    # header (-Wc++-keyword: its C code naming wchar_t) would stop the build: warnings stay warnings
+    if(MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+        target_compile_options(sentry PRIVATE -Wno-error)
     endif()
 endif()
 
@@ -621,6 +655,9 @@ if(WIN32)
 else()
     target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json bkr_xdelta SDL3::SDL3 dxvk vkd3d_shader pthread dl)
 endif()
+# sending reports the player chooses to send (runtime/report_send.cpp)
+target_link_libraries(RecompArch PRIVATE sentry::sentry)
+target_compile_definitions(RecompArch PRIVATE BKR_SENTRY_DSN="${RECOMPARCH_SENTRY_DSN}")
 # the scripts in tools/ and the shader cache expect the game in out/
 set_target_properties(RecompArch PROPERTIES OUTPUT_NAME ${APP_NAME}
                                                    RUNTIME_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
@@ -638,6 +675,7 @@ add_custom_command(TARGET RecompArch POST_BUILD
             ${RECOMP_OUT_DIR}/licenses/
     COMMAND ${CMAKE_COMMAND} -E copy ${sdl3_SOURCE_DIR}/LICENSE.txt ${RECOMP_OUT_DIR}/licenses/SDL3-LICENSE.txt
     COMMAND ${CMAKE_COMMAND} -E copy ${imgui_SOURCE_DIR}/LICENSE.txt ${RECOMP_OUT_DIR}/licenses/imgui-LICENSE.txt
+    COMMAND ${CMAKE_COMMAND} -E copy ${sentry_SOURCE_DIR}/LICENSE ${RECOMP_OUT_DIR}/licenses/sentry-native-LICENSE.txt
     COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/libarchive/src/bkr_libarchive/COPYING ${RECOMP_OUT_DIR}/licenses/libarchive-COPYING.txt
     COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/zlib/src/bkr_zlib/LICENSE ${RECOMP_OUT_DIR}/licenses/zlib-LICENSE.txt
     COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/xz/src/bkr_lzma/COPYING.0BSD ${RECOMP_OUT_DIR}/licenses/liblzma-COPYING.0BSD.txt

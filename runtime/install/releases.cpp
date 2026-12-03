@@ -1,4 +1,5 @@
 #include "releases.h"
+#include "local_games.h"
 #include "game.h"
 
 #include <algorithm>
@@ -16,8 +17,18 @@ const GameInfo* s_game = nullptr;   // the game being played (Region_Select)
 const GameInfo* Game_Current() { return s_game; }
 void Game_SetCurrent(const GameInfo* game) { s_game = game; }
 
+// the built-in games first, then the experimental ones (local_games.h)
+size_t Game_Count() { return kGameCount + LocalGames_Count(); }
+const GameInfo* Game_At(size_t i) { return i < kGameCount ? kGames[i] : LocalGames_Game(i - kGameCount); }
+size_t Release_Count() { return kReleaseCount + LocalGames_Count(); }
+const GameRelease* Release_At(size_t i)
+{
+    return i < kReleaseCount ? kReleases[i] : LocalGames_Release(i - kReleaseCount);
+}
+
 std::string Game_SupportedList()
 {
+    // the games with a recipe (an experimental game is any other GameCube or Wii disc)
     std::string s;
     for (size_t i = 0; i < kGameCount; i++)
         s += std::string(i ? "; " : "") + kGames[i]->title + " (" + kGames[i]->releaseNames + ")";
@@ -26,8 +37,8 @@ std::string Game_SupportedList()
 
 const GameRelease* Release_Find(const std::string& gameId)
 {
-    for (size_t i = 0; i < kReleaseCount; i++)
-        if (gameId == kReleases[i]->gameId) return kReleases[i];
+    for (size_t i = 0, n = Release_Count(); i < n; i++)
+        if (gameId == Release_At(i)->gameId) return Release_At(i);
     return nullptr;
 }
 

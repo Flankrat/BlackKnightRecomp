@@ -70,6 +70,13 @@ bool Region_Select(const std::string& gameId, std::string& error)
         while (i < std::size(kAddrNames) && strcmp(kAddrNames[i], code->addrNames[j]) != 0) i++;
         if (i == std::size(kAddrNames))
         {
+            // an experimental game's recipe (made on this PC) may name an address no built-in
+            // game uses: this exe has nothing that reads it, so it is left out
+            if (rel->gameInfo->experimental)
+            {
+                LOG_WARN("game address {} is not used by this program; left out", code->addrNames[j]);
+                continue;
+            }
             error = std::format("the recompiled code is out of date (unknown game address {}): run tools/build_generated.py",
                                 code->addrNames[j]);
             return false;

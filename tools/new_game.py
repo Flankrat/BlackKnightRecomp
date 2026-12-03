@@ -2,6 +2,7 @@
 
   python tools/new_game.py game/<game ID> [--name SHORT] [--title "TITLE"] [--app-name NAME]
                            [--dsy totaldb.dsy] [--no-download] [--recipe-dir DIR] [--force]
+  python tools/new_game.py games/<folder>/game/<game ID> --local
   python tools/new_game.py --probe <game> [--seconds 20] [--exe <program>]
   python tools/new_game.py --modules <game> <program log> [--folder files/rel]
   python tools/new_game.py --help
@@ -48,6 +49,15 @@ module needs nothing: the program saves a memory dump by itself and
 tools/build_generated.py makes the entry (docs/adding-a-game.md).
 
 --recipe-dir writes the files to another folder (to compare with a recipe written by hand).
+
+--local: an experimental game on a player's PC (runtime/install/local_games.h), run by the
+launcher's build (tools/build_game_code.py --new-game) for a disc the program has no recipe
+for, installed in the hub's games/<folder>/game/<ID>/. The recipe goes to games/<folder>/recipe/
+(tools/recipes.py finds it there), named "x" + the game ID's first four characters, program
+name <folder>Recomp. Nothing is downloaded (the signature database is the build kit's,
+tools/data/totaldb.dsy, if it has one); the player's other games built in the hub are the
+references; what isn't found is left out instead of stopping the build; no releases.inc or
+file list (the program makes the release from the disc).
 """
 import json
 import os
@@ -60,7 +70,7 @@ import urllib.request
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
-from recipes import ROOT, recipe_dirs   # noqa: E402
+from recipes import ROOT, WORK, recipe_dirs   # noqa: E402
 
 DSY_URL = 'https://raw.githubusercontent.com/dolphin-emu/dolphin/master/Data/Sys/totaldb.dsy'
 WII_MAGIC, GC_MAGIC = 0x5D1C9EA3, 0xC2339F3D
@@ -133,10 +143,14 @@ def find_dsy(args):
     env = os.environ.get('BKR_TOTALDB')
     if env and os.path.exists(env):
         return env
+    # the build kit's copy (shipped next to the scripts, tools/data/), then a downloaded one
+    for path in (os.path.join(TOOLS, 'data', 'totaldb.dsy'), os.path.join(ROOT, 'out', 'totaldb.dsy')):
+        if os.path.exists(path):
+            return path
     path = os.path.join(ROOT, 'out', 'totaldb.dsy')
-    if os.path.exists(path):
-        return path
-    if '--no-download' in args:
+    # (a player's build never downloads anything: --local implies --no-download)
+    if '--no-download' in args or '--local' in args:
+        print('no signature database (tools/data/totaldb.dsy): going on without SDK names from it')
         return None
     print(f'downloading Dolphin\'s signature database ({DSY_URL}) to out/totaldb.dsy')
     try:
@@ -165,10 +179,15 @@ def analyse(data, gid, sel, dsy, out=None):
 def write(path, text):
     with open(path, 'w', encoding='utf-8', newline='\n') as fp:
         fp.write(text)
-    print('wrote', os.path.relpath(path, ROOT))
+    try:
+        print('wrote', os.path.relpath(path, ROOT))
+    except ValueError:   # (another drive than the scripts': a hub elsewhere)
+        print('wrote', path)
 
 
-def recipe_json(title, console, app, gid, sel):
+def recipe_json(title, console, app, gid, sel, local_short=None):
+    """recipe.json; local_short: an experimental game's recipe made on a player's PC (--local),
+    which carries its name ("short", how tools/recipes.py knows it) and is marked experimental."""
     rname = region_of(gid)[0]
     cfg = {
         '_comment': f'{title} ({"Wii" if console == "wii" else "GameCube"}). Made by tools/new_game.py from the {rname} disc ({gid}). See docs/adding-a-game.md.',
@@ -184,6 +203,12 @@ def recipe_json(title, console, app, gid, sel):
         'home_menu_rso': None,
         'releases': [{'game_id': gid, 'name': rname, 'ns': gid.lower()}],
     }
+    if local_short:
+        cfg['_comment'] = (f'{title} ({"Wii" if console == "wii" else "GameCube"}), {gid}: an experimental game\'s '
+                           f'recipe, made on this PC by tools/new_game.py --local when its code was built. Nobody '
+                           f'has checked it; see docs/adding-a-game.md to make it a real one.')
+        cfg['short'] = local_short
+        cfg['experimental'] = True
     return json.dumps(cfg, indent=4, ensure_ascii=False) + '\n'
 
 
@@ -259,16 +284,28 @@ def make_recipe(args):
     title = args[args.index('--title') + 1] if '--title' in args else title
     short = args[args.index('--name') + 1] if '--name' in args else short_name(title)
     app = args[args.index('--app-name') + 1] if '--app-name' in args else app_name(title)
+    # --local: an experimental game in the hub (runtime/install/local_games.h), made on the
+    # player's PC by the launcher's build (tools/build_game_code.py --new-game). It is installed
+    # in games/<folder>/game/<ID>/; its recipe goes next to that, games/<folder>/recipe/, named
+    # like the program names it ("x" + the game ID's first four characters), and its program
+    # name is the folder's, so the tools find the install there (tools/regions.py)
+    local = '--local' in args
+    if local:
+        folder_dir = os.path.dirname(os.path.dirname(data))
+        short = 'x' + gid[:4].lower()
+        app = os.path.basename(folder_dir) + 'Recomp'
     print(f'{gid}: {title} ({"Wii" if console == "wii" else "GameCube"}), recipe "{short}", program {app}')
 
     # one recipe per game: a release of a game that has one is added to it instead
     for game, d in recipe_dirs().items():
         cfg = json.load(open(os.path.join(d, 'recipe.json'), encoding='utf-8'))
-        if any(r.get('game_id') == gid for r in cfg.get('releases', [])) and '--recipe-dir' not in args:
+        if any(r.get('game_id') == gid for r in cfg.get('releases', [])) and '--recipe-dir' not in args \
+                and not (local and game == short):
             sys.exit(f'{gid} is already in the recipe {game} ({os.path.relpath(d, ROOT)})')
-        if game == short and '--recipe-dir' not in args and '--force' not in args:
+        if game == short and '--recipe-dir' not in args and '--force' not in args and not local:
             sys.exit(f'a recipe named {short} exists ({os.path.relpath(d, ROOT)}): give another --name')
-    rdir = os.path.abspath(args[args.index('--recipe-dir') + 1]) if '--recipe-dir' in args \
+    rdir = os.path.join(folder_dir, 'recipe') if local \
+        else os.path.abspath(args[args.index('--recipe-dir') + 1]) if '--recipe-dir' in args \
         else os.path.join(ROOT, 'recipes', console, short)
     os.makedirs(rdir, exist_ok=True)
 
@@ -277,8 +314,10 @@ def make_recipe(args):
         if os.path.isdir(os.path.join(data, 'files')) else []
     sel = f'files/{sels[0]}' if len(sels) == 1 else None
 
+    # (an experimental game's analysis goes with its build's own files, games/<folder>/build/out/)
     dol, funcs = analyse(data, gid, os.path.join(data, *sel.split('/')) if sel else None, find_dsy(args),
-                         os.path.join(rdir, 'analysis') if '--recipe-dir' in args else None)
+                         os.path.join(WORK, 'out', gid) if local
+                         else os.path.join(rdir, 'analysis') if '--recipe-dir' in args else None)
 
     import sdk_find
     refs = sdk_find.load_references([short])
@@ -288,15 +327,24 @@ def make_recipe(args):
               'nothing to compare with, only signature names are used')
     rows = sdk_find.find_all(sdk_find.Game(gid, dol, funcs), refs, console)
 
-    write(os.path.join(rdir, 'recipe.json'), recipe_json(title, console, app, gid, sel))
-    write(os.path.join(rdir, 'releases.inc'), releases_inc(title, short, gid))
-    write(os.path.join(rdir, 'mod_regions.inc'), mod_regions_inc(gid))
     write(os.path.join(rdir, 'hooks.json'), hooks_json(title))
     write(os.path.join(rdir, 'sdk_names.txt'), sdk_names_txt(gid, funcs))
     text, checks, missing = game_addrs_txt(title, gid, rows, [g for g, _, _ in refs])
+    if local:
+        # nobody fills in what wasn't found: left out (tools/game_addrs.py stops at ????????),
+        # the runtime does without them as it can (an experimental game may then not run)
+        text = ''.join('# ' + ln if '????????' in ln and not ln.startswith('#') else ln
+                       for ln in text.splitlines(keepends=True))
     write(os.path.join(rdir, 'game_addrs.txt'), text)
+    # (an experimental game's release and file list are made by the program itself, from the
+    # disc: runtime/install/local_games.cpp)
+    if not local:
+        write(os.path.join(rdir, 'releases.inc'), releases_inc(title, short, gid))
+        write(os.path.join(rdir, 'mod_regions.inc'), mod_regions_inc(gid))
+    # recipe.json last: tools/recipes.py finds a local recipe by it, so it only appears complete
+    write(os.path.join(rdir, 'recipe.json'), recipe_json(title, console, app, gid, sel, short if local else None))
     # the file list: tools/gen_file_manifest.py writes into the selected game's recipe folder
-    if '--recipe-dir' not in args:
+    if '--recipe-dir' not in args and not local:
         run(os.path.join(TOOLS, 'gen_file_manifest.py'), data, env={**os.environ, 'RECOMP_GAME': short})
 
     print()
