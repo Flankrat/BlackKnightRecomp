@@ -15,7 +15,7 @@ program's output (the launcher sends it to a log). Exit code 0 when it worked.
 Usage:
   python tools/build_game_code.py --game <recipe folder> --out <library path>
       [--progress <file>] [--status <file>] [--mod <mod folder>]... [--jobs N] [--work <folder>]
-      [--new-game <install>]
+      [--new-game <install> [--probe-exe <program>]]
 
 --work: where the build's own files go (out/, generated/, objs/); the hub passes each game's
 games/<game>/build/ so they stay in the game's folder. Default: next to the scripts.
@@ -24,6 +24,15 @@ games/<game>/build/ so they stay in the game's folder. Default: next to the scri
 installed in games/<folder>/game/<ID>/. Its recipe is made first, as an extra first step, by
 tools/new_game.py --local into games/<folder>/recipe/, unless it is there already; --game is
 then its recipe name ("x" + the game ID's first four characters).
+
+--probe-exe (with --new-game; the launcher passes itself): after the game's first build, a step
+tries it for about 20 seconds with that program, minimized and muted with an empty save folder
+(tools/new_game.py --probe). Code the game loads while running that isn't built yet leaves a
+memory dump (the hub's module_dump/<ID>/); then it reads and compiles again, with that code.
+Once done (out/<ID>/probe/result.txt), later builds skip it.
+
+After any build, a memory dump the program saved while the game was played (module_dump/<ID>/
+pending.txt) that the build turned into a module is marked included (included.txt).
 """
 import argparse
 import os
@@ -64,6 +73,9 @@ def main():
     ap.add_argument('--new-game', metavar='INSTALL',
                     help="an experimental game's install, games/<folder>/game/<ID>: makes its recipe first "
                          '(tools/new_game.py --local) if it has none yet')
+    ap.add_argument('--probe-exe', metavar='PROGRAM',
+                    help="with --new-game: the program to try the game with once it is built (its first build "
+                         "only), to find the code it loads while running")
     a = ap.parse_args()
     t0 = time.time()
     # the steps below find the work folder through RECOMP_WORK (tools/recipes.py WORK)
@@ -79,57 +91,132 @@ def main():
         env['RECOMP_HUB_GAMES'] = os.path.dirname(os.path.dirname(os.path.dirname(install)))
         make_recipe = not os.path.exists(os.path.join(os.path.dirname(os.path.dirname(install)), 'recipe',
                                                       'recipe.json'))
-    steps = 3 if make_recipe else 2
-    first = 2 if make_recipe else 1   # the step that reads the game's code
+    # the probe (an experimental game's first build): a short run of the game with the program
+    # (--probe-exe), once; its result file says it was done (out/<ID>/probe/, tools/new_game.py)
+    work_root = os.path.abspath(a.work) if a.work else ROOT
+    probe_result = os.path.join(work_root, 'out', os.path.basename(install), 'probe', 'result.txt') if a.new_game else None
+    do_probe = bool(a.new_game and a.probe_exe and not os.path.exists(probe_result))
 
-    def progress(step, done, total, text):
-        replace_text(a.progress, f'{step} {steps} {done} {total} {text}\n')
-
-    def fail(message):
-        print(f'build_game_code: {message}', flush=True)
-        replace_text(a.status, f'failed {message}\n')
+    # the steps, in order; the progress shows "step n of steps" (more when the probe finds code)
+    b = Build(a, env)
+    b.steps = (1 if make_recipe else 0) + 2 + (1 if do_probe else 0)
+    if make_recipe and not b.make_recipe(install):
         return 1
-
-    # 0. an experimental game's recipe, from its installed disc (kept: a rebuild reuses it)
-    if make_recipe:
-        progress(1, 0, 0, "Working out the game's recipe")
-        print(f'== {sys.executable} tools/new_game.py {install} --local', flush=True)
-        r = subprocess.run([sys.executable, os.path.join(TOOLS, 'new_game.py'), install, '--local'], cwd=ROOT, env=env)
-        if r.returncode:
-            return fail("working out the game's recipe failed (see the log)")
-
-    # 1. the C++ from the disc (no count to show: it reads and analyses the game first)
-    progress(first, 0, 0, "Reading the game's code")
-    print(f'== {sys.executable} tools/build_generated.py (RECOMP_GAME={a.game})', flush=True)
-    args = [sys.executable, os.path.join(TOOLS, 'build_generated.py')]
-    for m in a.mod:
-        args += ['--mod', m]
-    r = subprocess.run(args, cwd=ROOT, env={**env, 'RECOMP_GAME': a.game})
-    if r.returncode:
-        return fail("reading the game's code failed (see the log)")
-
-    # 2. compile it, passing its progress on
-    progress(first + 1, 0, 0, "Compiling the game's code")
-    print(f'== tools/build_game_dll.py --game {a.game} --out {a.out}', flush=True)
-    args = [sys.executable, os.path.join(TOOLS, 'build_game_dll.py'), '--game', a.game, '--out', a.out]
-    if a.jobs:
-        args += ['--jobs', str(a.jobs)]
-    if a.work:
-        args += ['--objs', os.path.join(os.path.abspath(a.work), 'objs')]   # (default: next to the library)
-    p = subprocess.Popen(args, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                         encoding='utf-8', errors='replace')
-    for line in p.stdout:
-        parts = line.split()
-        if len(parts) == 3 and parts[0] == 'progress':
-            progress(first + 1, int(parts[1]), int(parts[2]), "Compiling the game's code")
-        else:
-            print(line, end='', flush=True)
-    if p.wait():
-        return fail("compiling the game's code failed (see the log)")
+    if not b.generate() or not b.compile():
+        return 1
+    if do_probe:
+        changed = b.probe(install, probe_result)
+        if changed is None:
+            return 1
+        if changed:
+            # what it found goes into the code: read and compile again (quick: only what changed)
+            b.steps += 2
+            if not b.generate() or not b.compile():
+                return 1
+    mark_dumps_used(env, work_root)
 
     replace_text(a.status, f"ok Built the game's code in {time.time() - t0:.0f} s\n")
     print(f'build_game_code: done in {time.time() - t0:.0f} s', flush=True)
     return 0
+
+
+class Build:
+    """The build's steps, each reporting its progress (--progress) and, if it fails, the
+    status (--status): every method returns False (or None) when it failed."""
+
+    def __init__(self, a, env):
+        self.a, self.env = a, env
+        self.step, self.steps = 0, 0
+
+    def progress(self, done, total, text):
+        replace_text(self.a.progress, f'{self.step} {self.steps} {done} {total} {text}\n')
+
+    def fail(self, message):
+        print(f'build_game_code: {message}', flush=True)
+        replace_text(self.a.status, f'failed {message}\n')
+        return False
+
+    def run(self, args, what, env=None):
+        """Runs a script (its output goes to this one's, the launcher's log); False if it failed."""
+        print('== ' + ' '.join(os.path.basename(x) if i == 1 else x for i, x in enumerate(args)), flush=True)
+        if subprocess.run(args, cwd=ROOT, env=env or self.env).returncode:
+            return self.fail(f'{what} failed (see the log)')
+        return True
+
+    def make_recipe(self, install):
+        """An experimental game's recipe, from its installed disc (kept: a rebuild reuses it)."""
+        self.step += 1
+        self.progress(0, 0, "Working out the game's recipe")
+        return self.run([sys.executable, os.path.join(TOOLS, 'new_game.py'), install, '--local'],
+                        "working out the game's recipe")
+
+    def generate(self):
+        """The C++ from the disc (no count to show: it reads and analyses the game first)."""
+        self.step += 1
+        self.progress(0, 0, "Reading the game's code")
+        args = [sys.executable, os.path.join(TOOLS, 'build_generated.py')]
+        for m in self.a.mod:
+            args += ['--mod', m]
+        return self.run(args, "reading the game's code", {**self.env, 'RECOMP_GAME': self.a.game})
+
+    def compile(self):
+        """Compiles the C++ into the library (--out), passing its progress on."""
+        self.step += 1
+        self.progress(0, 0, "Compiling the game's code")
+        a = self.a
+        print(f'== tools/build_game_dll.py --game {a.game} --out {a.out}', flush=True)
+        args = [sys.executable, os.path.join(TOOLS, 'build_game_dll.py'), '--game', a.game, '--out', a.out]
+        if a.jobs:
+            args += ['--jobs', str(a.jobs)]
+        if a.work:
+            args += ['--objs', os.path.join(os.path.abspath(a.work), 'objs')]   # (default: next to the library)
+        p = subprocess.Popen(args, cwd=ROOT, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             encoding='utf-8', errors='replace')
+        for line in p.stdout:
+            parts = line.split()
+            if len(parts) == 3 and parts[0] == 'progress':
+                self.progress(int(parts[1]), int(parts[2]), "Compiling the game's code")
+            else:
+                print(line, end='', flush=True)
+        if p.wait():
+            return self.fail("compiling the game's code failed (see the log)")
+        return True
+
+    def probe(self, install, result):
+        """Runs the game for a few seconds with the program, unseen and muted (tools/new_game.py
+        --probe), to find the code it loads while running. True: it found some (build again),
+        False: nothing new, None: the probe itself failed. A crash of the game here is no
+        failure: it leaves a crash report the launcher offers to send."""
+        self.step += 1
+        self.progress(0, 0, 'Trying the game for a few seconds')
+        if not self.run([sys.executable, os.path.join(TOOLS, 'new_game.py'), '--probe', self.a.game,
+                         '--exe', self.a.probe_exe, '--data', install, '--no-regenerate', '--result', result],
+                        'trying the game'):
+            return None
+        with open(result, encoding='utf-8') as f:
+            return f.readline().strip() == 'changed'
+
+
+def mark_dumps_used(env, work_root):
+    """The memory dumps the program saved of code a game loads while running (the hub's
+    module_dump/<ID>/, runtime/cpu/cpu.cpp) that this build turned into a module
+    (out/<ID>/rso_info.json newer than the dump): their pending.txt becomes included.txt, so
+    the launcher stops asking for a build and the probe doesn't count them again."""
+    hub_games = env.get('RECOMP_HUB_GAMES') or (os.path.dirname(os.path.dirname(work_root))
+                                                  if work_root != ROOT else os.path.join(ROOT, 'games'))
+    dumps = os.path.join(os.path.dirname(hub_games), 'module_dump')
+    if not os.path.isdir(dumps):
+        return
+    for gid in os.listdir(dumps):
+        pending = os.path.join(dumps, gid, 'pending.txt')
+        info = os.path.join(work_root, 'out', gid, 'rso_info.json')
+        if not (os.path.exists(pending) and os.path.exists(info)):
+            continue
+        made = [os.path.getmtime(os.path.join(dumps, gid, n)) for n in ('mem1_dump.bin', 'mem2_dump.bin')
+                if os.path.exists(os.path.join(dumps, gid, n))]
+        if made and os.path.getmtime(info) >= max(made):
+            os.replace(pending, os.path.join(dumps, gid, 'included.txt'))
+            print(f'build_game_code: the code {gid} loads while running is in this build now', flush=True)
 
 
 if __name__ == '__main__':

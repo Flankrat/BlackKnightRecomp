@@ -157,9 +157,19 @@ bool GameBuild_Start(const GameInfo& game, std::string& error, const std::vector
     // an experimental game: its recipe is made first, from its installed disc, into
     // games/<game>/recipe/ (tools/new_game.py --local; kept, so a rebuild reuses it)
     if (game.experimental)
+    {
         for (size_t i = 0, n = Release_Count(); i < n; i++)
             if (Release_At(i)->gameInfo == &game)
                 args.insert(args.end(), { "--new-game", Utf8(GameFolder_Of(game) / "game" / Release_At(i)->gameId) });
+        // its first build also tries the game for a few seconds with this program (the probe),
+        // to find the code it loads while running, and builds again with it
+#ifdef _WIN32
+        fs::path self = Platform_ExeDir() / (std::string(AppInfo::kName) + ".exe");
+#else
+        fs::path self = Platform_ExeDir() / AppInfo::kName;
+#endif
+        args.insert(args.end(), { "--probe-exe", Utf8(self) });
+    }
     s_child = Platform_StartChild(python, args, root, log, error);
     if (!s_child) return false;
     LOG_INFO("game code: building {} with {} code mod(s), with {} (log {})", game.id, mods.size(),

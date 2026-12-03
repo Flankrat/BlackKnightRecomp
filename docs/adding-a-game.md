@@ -500,7 +500,14 @@ launcher's **Try building it** runs `tools/build_game_code.py --new-game <instal
 first runs `tools/new_game.py <install> --local`, which writes the recipe to
 `games/<folder>/recipe/` (with `"short"` and `"experimental": true` in recipe.json;
 `tools/recipes.py` finds it there, `RECOMP_HUB_GAMES` when the scripts aren't next to the
-program). It then builds as usual. In `--local` mode nothing is downloaded: the signature
+program). It then builds as usual and, on the first build (`--probe-exe`, the launcher passes
+itself), runs `tools/new_game.py --probe` with the hub's program: about 20 seconds with its
+own log (`--log`), save folder and a TAS that presses A. Code the game loads while running
+that no module covers makes the program save a memory dump (the hub's `module_dump/<ID>/`,
+which `tools/regions.py` reads). The probe reports "changed", and the build reads and compiles
+again, which turns the dump into the module's entry. After any build, a dump turned into a
+module has its `pending.txt` renamed to `included.txt`. The launcher offers **Build it again**
+while a `pending.txt` is there, for code that only turns up later in play. In `--local` mode nothing is downloaded: the signature
 database is the build kit's `tools/data/totaldb.dsy` if it ships one. The references are the
 player's other games built in the hub (`games/<game>/build/out/<id>/functions.json`).
 Required addresses it can't find are commented out rather than stopping the build; an

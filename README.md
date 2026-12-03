@@ -51,7 +51,10 @@ program; see [Playing](#playing)).
 GameCube or Wii disc image. A game that isn't in the table gets its own folder
 (`games/<its title>/`) and is listed as *experimental*. **Try building it** first works out a
 recipe for it on your PC from the installed disc (`games/<title>/recipe/`,
-`tools/new_game.py --local`), then builds its code like any game's. Nobody has checked that
+`tools/new_game.py --local`), then builds its code like any game's. Then it tries the game for
+about 20 seconds, minimized and muted, to find code the game loads while it runs. If it finds
+some, it builds again with that code. If that code only turns up later while you play, the
+launcher offers **Build it again** to add it. Nobody has checked that
 recipe, so the game may not build, may not start, or may crash. If it does, the launcher
 offers to send the [crash report](#crash-reports), with the recipe in it, so the game can be
 added properly. Your other games built in the hub help it find what it needs.

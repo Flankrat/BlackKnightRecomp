@@ -3,7 +3,8 @@
   python tools/new_game.py game/<game ID> [--name SHORT] [--title "TITLE"] [--app-name NAME]
                            [--dsy totaldb.dsy] [--no-download] [--recipe-dir DIR] [--force]
   python tools/new_game.py games/<folder>/game/<game ID> --local
-  python tools/new_game.py --probe <game> [--seconds 20] [--exe <program>]
+  python tools/new_game.py --probe <game> [--seconds 20] [--exe <program>] [--data <install>]
+                           [--no-regenerate] [--result <file>]
   python tools/new_game.py --modules <game> <program log> [--folder files/rel]
   python tools/new_game.py --help
 
@@ -70,7 +71,7 @@ import urllib.request
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
-from recipes import ROOT, WORK, recipe_dirs   # noqa: E402
+from recipes import HUB_GAMES, ROOT, WORK, recipe_dirs   # noqa: E402
 
 DSY_URL = 'https://raw.githubusercontent.com/dolphin-emu/dolphin/master/Data/Sys/totaldb.dsy'
 WII_MAGIC, GC_MAGIC = 0x5D1C9EA3, 0xC2339F3D
@@ -445,7 +446,13 @@ def probe(args):
         next tools/build_generated.py turns into the module's entry (copied to out/module_dump/
         when the program isn't in out/);
       - code it had to interpret, and a crash report if it went down.
-    Then runs tools/build_generated.py when something changed; the program needs a rebuild."""
+    Then runs tools/build_generated.py when something changed; the program needs a rebuild.
+
+    The hub's build of an experimental game (tools/build_game_code.py --probe-exe) runs it as
+    a step of its own, with --exe (the hub), --data (the install in games/<folder>/game/<ID>),
+    --no-regenerate (it builds again itself) and --result <file> ("changed" or "same" on its
+    first line). The run's log goes to its own file (the program's --log), so the launcher's
+    log, open meanwhile, is left alone."""
     game = args[0]
     if game not in recipe_dirs():
         sys.exit(f'no recipe {game}')
@@ -454,8 +461,8 @@ def probe(args):
     exe = find_program(game, args)
     cfg = json.load(open(os.path.join(recipe_dirs()[game], 'recipe.json'), encoding='utf-8'))
     gid = cfg['releases'][0]['game_id']
-    data = os.path.join(ROOT, 'game', gid)
-    work = os.path.join(ROOT, 'out', gid, 'probe')
+    data = os.path.abspath(args[args.index('--data') + 1]) if '--data' in args else os.path.join(ROOT, 'game', gid)
+    work = os.path.join(WORK, 'out', gid, 'probe')
     nand = os.path.join(work, 'nand')
     os.makedirs(nand, exist_ok=True)
     tas = os.path.join(work, 'probe.tas')
@@ -463,31 +470,41 @@ def probe(args):
     with open(tas, 'w', newline='\n') as fp:
         fp.write(PROBE_TAS.format(wait=wait, mash=max(1, seconds - wait)))
     exe_dir = os.path.dirname(exe)
-    log = os.path.join(exe_dir, cfg['app_name'] + '.log')
+    log = os.path.join(work, 'probe.log')
+    if os.path.exists(log):
+        os.remove(log)   # (this run's own log, made again)
     reports_dir = os.path.join(exe_dir, 'crash_reports')
     before = set(os.listdir(reports_dir)) if os.path.isdir(reports_dir) else set()
-    cmd = [exe, '--nobox', '--skip-launcher', '--mute', '--scale', '1', '--nand', nand, '--data', data, '--tas', tas]
-    print(f'running {os.path.relpath(exe, ROOT)} for {seconds} s (minimized, muted, its own empty save folder)')
+    cmd = [exe, '--nobox', '--skip-launcher', '--mute', '--scale', '1', '--nand', nand, '--data', data, '--tas', tas,
+           '--log', log]
+    print(f'running {exe} for {seconds} s (minimized, muted, its own empty save folder)', flush=True)
     kw = {}
     if os.name == 'nt':
         si = subprocess.STARTUPINFO()
         si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         si.wShowWindow = 7   # SW_SHOWMINNOACTIVE: no window in the way, no focus taken
         kw['startupinfo'] = si
+    # the program also prints its log to the console: the log file is read instead
+    p = subprocess.Popen(cmd, cwd=exe_dir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
     try:
-        # the program also prints its log to the console: the log file is read instead
-        code = subprocess.run(cmd, cwd=exe_dir, timeout=seconds + 60, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, **kw).returncode
+        code = p.wait(timeout=seconds + 60)
     except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
         code = None
         print('  it did not quit in time (stopped)')
+        # stopped by us, not a crash: its "still running" marker would read as one at the next
+        # start (runtime/crash_report.h, "unclean")
+        marker = os.path.join(reports_dir, f'{os.path.splitext(os.path.basename(exe))[0]}.{p.pid}.running')
+        if os.path.exists(marker):
+            os.remove(marker)
     text = read_log(log) if os.path.exists(log) else ''
     changed = False
 
     # crash reports written by this run
     new_reports = sorted(set(os.listdir(reports_dir)) - before) if os.path.isdir(reports_dir) else []
     for r in new_reports:
-        print(f'  CRASH REPORT: {os.path.relpath(os.path.join(reports_dir, r), ROOT)}')
+        print(f'  CRASH REPORT: {os.path.join(reports_dir, r)}')
     if code not in (0, None):
         print(f'  the program ended with code {code}')
 
@@ -504,10 +521,14 @@ def probe(args):
 
     # one module: the program saved a memory dump for tools/build_generated.py (not when the
     # modules were just written from the log: the dump is of one of them)
+    # (pending.txt: one not used by a build yet, tools/build_game_code.py marks it used)
     dump_dir = os.path.join(exe_dir, 'module_dump', gid)
-    if os.path.isdir(dump_dir) and not changed:
+    if os.path.exists(os.path.join(dump_dir, 'pending.txt')) and not changed:
+        # tools/regions.py Region.dump looks in out/module_dump/ and the hub's module_dump/
         target = os.path.join(ROOT, 'out', 'module_dump', gid)
-        if os.path.normcase(os.path.abspath(dump_dir)) != os.path.normcase(os.path.abspath(target)):
+        found = [os.path.normcase(os.path.abspath(d)) for d in
+                 (target, os.path.join(os.path.dirname(HUB_GAMES), 'module_dump', gid))]
+        if os.path.normcase(os.path.abspath(dump_dir)) not in found:
             os.makedirs(target, exist_ok=True)
             for n in os.listdir(dump_dir):
                 shutil.copy2(os.path.join(dump_dir, n), target)
@@ -519,7 +540,12 @@ def probe(args):
         print(f'  {len(interp)} log lines about interpreted code, e.g. {interp[0].strip()[:120]}')
     frames = re.findall(r'GX: (\d+) frames', text)
     print(f'  {frames[-1] if frames else 0} frames shown' + ('' if frames else ' (did it start?)'))
-    if changed:
+    if '--result' in args:
+        with open(args[args.index('--result') + 1], 'w', encoding='utf-8') as fp:
+            fp.write(('changed' if changed else 'same') + '\n')
+    if changed and '--no-regenerate' in args:
+        print('  found code it loads while running: building again with it')
+    elif changed:
         run(os.path.join(TOOLS, 'build_generated.py'), env={**os.environ, 'RECOMP_GAME': game})
         print(f'Rebuild the program (-DRECOMP_GAMES={game}), then probe again: python tools/new_game.py --probe {game}')
     elif not new_reports:

@@ -75,7 +75,8 @@ def find_dsy():
     dsy = os.environ.get('BKR_TOTALDB')
     if dsy and os.path.exists(dsy):
         return dsy
-    # downloaded by tools/new_game.py
+    # downloaded by tools/new_game.py (the copy in tools/data/ isn't used here: a recipe's
+    # sdk_names.txt holds the names it gave, so builds stay the same with or without it)
     dsy = os.path.join(ROOT, 'out', 'totaldb.dsy')
     return dsy if os.path.exists(dsy) else None
 

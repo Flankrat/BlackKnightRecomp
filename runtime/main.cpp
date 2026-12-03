@@ -102,7 +102,13 @@ int main(int argc, char** argv)
     // before the log is opened: an earlier session that ended without a clean exit gets its
     // crash report from its log (crash_report.h)
     CrashReport_SessionStart(Platform_UserDir());
-    Log_Open((root + "/" + AppInfo::kName + ".log").c_str());
+    // --log <file>: this run's log goes there instead (a probe run while the launcher is open,
+    // tools/new_game.py --probe, keeps the launcher's log intact); its reports copy that log
+    std::string logPath = root + "/" + AppInfo::kName + ".log";
+    for (int i = 1; i + 1 < argc; i++)
+        if (std::string(argv[i]) == "--log") logPath = argv[i + 1];
+    CrashReport_SetLogPath(logPath);
+    Log_Open(logPath.c_str());
     // the hub: games installed in games/ that have no recipe here play as experimental games
     LocalGames_SetHubDir(Platform_UserDir());
     // test aid: --send-report <report folder> ["note"] sends it as the launcher's Send does
@@ -166,6 +172,7 @@ int main(int argc, char** argv)
         else if (a == "--tas" && i + 1 < argc) { extern void Tas_Load(const char*); Tas_Load(argv[++i]); }
         else if (a == "--telemetry" && i + 1 < argc) { extern void Tas_SetTelemetry(const char*); Tas_SetTelemetry(argv[++i]); }
         else if (a == "--nand" && i + 1 < argc) nandDir = argv[++i];
+        else if (a == "--log" && i + 1 < argc) i++;   // (read before the log was opened)
         else if (a == "--mods" && i + 1 < argc) Mods_SetDirOverride(argv[++i]);
         else if (a == "--mute") { extern bool g_audioMute; g_audioMute = true; }
         else if (a == "--scale" && i + 1 < argc) scaleOverride = std::clamp(atoi(argv[++i]), 1, 8);

@@ -94,7 +94,10 @@ static std::vector<std::string> Lines(const std::string& s)
     return out;
 }
 
-static fs::path LogPath() { return s_userDir / (std::string(AppInfo::kName) + ".log"); }
+static fs::path s_logPath;   // CrashReport_SetLogPath (--log); empty: the usual one
+static fs::path LogPath() { return !s_logPath.empty() ? s_logPath : s_userDir / (std::string(AppInfo::kName) + ".log"); }
+
+void CrashReport_SetLogPath(const fs::path& path) { s_logPath = path; }
 
 // A guest code address with the function it is in, when the recipe's symbols name it
 // (cpu.cpp): "8001a2c4  OSReport+0x1c"

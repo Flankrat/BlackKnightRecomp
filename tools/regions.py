@@ -127,9 +127,13 @@ class Region:
 
     def dump(self, name):
         """A memory dump (mem1_dump.bin / mem2_dump.bin) of this release: out/<id>/ (taken by
-        hand), or out/module_dump/<id>/ (saved by the program itself when it ran code it
-        loads at run time that wasn't recompiled, runtime/cpu/cpu.cpp); None if neither."""
-        for path in (self.out(name), os.path.join(ROOT, 'out', 'module_dump', self.game_id, name)):
+        hand), or out/module_dump/<id>/ or the hub's module_dump/<id>/ (saved by the program
+        itself when it ran code it loads at run time that wasn't recompiled,
+        runtime/cpu/cpu.cpp); None if none."""
+        # (and the hub's own module_dump/, next to the program the player plays: where the
+        # program saves it, runtime/cpu/cpu.cpp SaveModuleDump)
+        for path in (self.out(name), os.path.join(ROOT, 'out', 'module_dump', self.game_id, name),
+                     os.path.join(os.path.dirname(HUB_GAMES), 'module_dump', self.game_id, name)):
             if os.path.exists(path):
                 return path
         return None

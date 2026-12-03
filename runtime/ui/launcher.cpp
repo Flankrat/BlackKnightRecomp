@@ -113,6 +113,7 @@ struct State
     // (runtime/cpu/game_build.cpp) when it is missing, outdated or lacks this release
     bool canBuild = false;
     bool outdated = false;          // it plays, but was made from older scripts (GameDll_Outdated)
+    bool moduleDump = false;        // it plays, but ran code it loads while running in the interpreter
     GameBuildState build;
     std::string buildResult;        // why the last build failed
     std::string setupResult;        // how the last mod release setup (Project+) went
@@ -138,6 +139,7 @@ void Check(State& st)
     st.releaseError.clear();
     st.canBuild = false;
     st.outdated = false;
+    st.moduleDump = false;
     st.cacheGame = nullptr;
     st.cacheBytes = 0;
     if (st.status == DataStatus::Ok)
@@ -162,6 +164,11 @@ void Check(State& st)
             st.canBuild = r && !st.releaseError.empty();
             // it plays, but this program was made from newer scripts, recipes or headers
             st.outdated = r && st.releaseError.empty() && GameDll_Outdated(*r->gameInfo);
+            // it played code it loads while running that isn't built in yet: the program kept
+            // what a build needs (cpu.cpp SaveModuleDump); building again includes it
+            std::error_code ec;
+            st.moduleDump = r && st.releaseError.empty() &&
+                            fs::exists(Platform_UserDir() / "module_dump" / id / "pending.txt", ec);
             st.cacheGame = r ? r->gameInfo : nullptr;
             st.cacheBytes = r ? GameBuild_CacheSize(*r->gameInfo) : 0;
         }
@@ -287,6 +294,13 @@ void DrawBuild(State& st)
         if (ImGui::Button("Cancel")) GameBuild_Cancel();
         ImGui::TextDisabled("This takes a few minutes. The game can be played as soon as it is done.");
     }
+    else if (st.moduleDump && !st.outdated)
+    {
+        // it plays as it is; part of its code ran in the slower interpreter
+        ImGui::TextColored(amber, "Some of this game's code isn't built yet, so parts of it may run slower.");
+        ImGui::TextWrapped("The game loads that code while it runs. What's needed was kept from your last session: "
+                           "building again adds it (a few minutes; nothing is downloaded).");
+    }
     else if (st.outdated)
     {
         // it plays as it is; the newer build has this version's fixes to the game's code
@@ -320,7 +334,7 @@ void DrawBuild(State& st)
         static bool autoBuild = getenv("BKR_UI_BUILD") != nullptr;
         bool start = can && autoBuild && !b.running;
         if (start) autoBuild = false;
-        const char* label = st.outdated                                ? "Build it again"
+        const char* label = st.outdated || st.moduleDump               ? "Build it again"
                             : rel && rel->gameInfo->experimental ? "Try building it (experimental)"
                                                                  : "Build the game's code";
         if (ImGui::Button(label, ImVec2(width * 0.6f, ImGui::GetFontSize() * 2.0f)) || start)
@@ -559,7 +573,7 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     case DataStatus::Missing: ImGui::TextColored(red, "Game data not installed"); break;
     case DataStatus::Corrupt: ImGui::TextColored(red, "Game data damaged: %s", st.problem.c_str()); break;
     }
-    if (st.canBuild || st.outdated) DrawBuild(st);
+    if (st.canBuild || st.outdated || st.moduleDump) DrawBuild(st);
     else if (!st.releaseError.empty()) ImGui::TextColored(red, "%s", st.releaseError.c_str());
     // the files the last build kept (about 1 GB for Brawl): a rebuild (code mods, an update)
     // takes seconds with them, a few minutes without; the player may want the space back
@@ -599,23 +613,8 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
             ImGui::Spacing();
             SettingsUI_DrawVersionPicker();
         }
-        // this release ran code it loads at run time in the interpreter (no module recompiled
-        // in this build, cpu.cpp SaveModuleDump): tell the person how to make it fast
-        std::string id = Release_InstalledId(st.data);
-        if (st.releaseError.empty() && Region_Code().rsoTextBegin == 0 &&
-            fs::exists(Platform_UserDir() / "module_dump" / id / "pending.txt"))
-        {
-            const ImVec4 amber(0.95f, 0.75f, 0.30f, 1);
-            ImGui::Spacing();
-            ImGui::PushTextWrapPos(0);
-            ImGui::TextColored(amber, "Some of this release's code isn't recompiled in this build yet (it is loaded while "
-                                      "the game runs), so parts of the game may run slower.");
-            ImGui::TextWrapped("What's needed to fix it was saved to module_dump/%s. Rebuild the program "
-                               "(tools/build_generated.py, then build) and it is used automatically. The build also writes "
-                               "out/%s/module.json (addresses only, no game data): sharing it with the project adds "
-                               "this release for everyone.", id.c_str(), id.c_str());
-            ImGui::PopTextWrapPos();
-        }
+        // (code it loads while running that isn't built yet: DrawBuild offers to build again,
+        // Check's moduleDump)
     }
     ImGui::Spacing();
 

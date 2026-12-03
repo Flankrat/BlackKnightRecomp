@@ -598,7 +598,8 @@ static void SaveModuleDump(uint8_t* base, uint32_t addr)
     {
         fprintf(f, "Code this release loads while running (at %08x) isn't recompiled in this build, so it\n"
                    "runs in the slower interpreter. This folder holds what the build needs to fix that:\n"
-                   "rebuild (tools/build_generated.py, then build) and it is picked up automatically.\n", addr);
+                   "build the game's code again (the launcher's \"Build it again\"; tools/build_game_code.py)\n"
+                   "and it is picked up automatically (this file then becomes included.txt).\n", addr);
         fclose(f);
     }
     LOG_WARN("code loaded at run time ({:08x}) isn't recompiled for this release; saved {} for the next build "

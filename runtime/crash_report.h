@@ -22,6 +22,8 @@
 // into its report before it is overwritten): reports sessions of this program that ended
 // without a clean exit, then marks this one as running.
 void CrashReport_SessionStart(const std::filesystem::path& userDir);
+// This run's log, when it isn't the usual one next to the program (--log): reports copy it.
+void CrashReport_SetLogPath(const std::filesystem::path& path);
 // The game being played, for the reports (after Region_Select).
 void CrashReport_SetGame(const GameRelease& release, const std::string& dataDir);
 // A clean exit: called by Platform_ExitProcess / Platform_Terminate, and after a report
