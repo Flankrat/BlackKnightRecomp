@@ -138,6 +138,26 @@ PPC_OVERRIDE(OSLoadContext)
 
     GuestThread* target;
     auto it = s_byContext.find(oc);
+    // Inside a game's own exception vector, a context no thread owns whose SRR0 is the
+    // interrupted address: the vector saved the interrupted registers in the OS's current
+    // context and loads them back to return. That context needn't be a thread's: an
+    // interrupt handler makes one on its stack current (OSClearContext, OSSetCurrentContext),
+    // and Call of Duty 2's page-fault vector ran while one was. Taken for a new thread, the
+    // rest of the interrupted function ran on a fiber of its own and the interrupted one
+    // never went on (the main thread was left in the idle loop with interrupts off).
+    if (it == s_byContext.end() && self->irqDepth > 0 && self->irqVecRet[self->irqDepth - 1] &&
+        (Read32(oc + 0x198) | 0x80000000) == self->irqVecRet[self->irqDepth - 1])
+    {
+        static bool logged = false;
+        if (!logged)
+        {
+            logged = true;
+            LOG_INFO("exception: the game's vector returns through context {:08x}, no thread's (to {:08x})", oc,
+                     Read32(oc + 0x198));
+        }
+        PPC_ORIGINAL(OSLoadContext);   // its rfi ends the exception (Threads_VectorReturn)
+        return;
+    }
     if (it != s_byContext.end())
         target = it->second;
     else
