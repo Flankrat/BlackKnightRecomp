@@ -23,8 +23,15 @@ the exe, its shader cache and licences, the installed game data linked from the 
 game\<release id>\ (no second copy), and the saves from out\nand if the folder has none.
 Games that can't be built yet are listed and skipped. Each build's log is in
 build\pkg-<game>\package.log. Exit code 1 if any game failed.
+
+  -Publish  the folders to publish instead, in dist\publish\<program>\ (GameCube / Wii games):
+            the program built WITHOUT any game code (CMake RECOMP_GAME_DLL, in
+            build\pub-<game>\) and the kit the player's PC builds the game's code with from
+            their own disc (tools\stage_build_kit.py: build scripts, runtime sources,
+            recipes, clang, lld, Python, their licences). No game data, saves or generated
+            code go in, and generated\<game>\ isn't needed. Needs Python 3.14+ (py -3).
 #>
-param([string[]]$Games = @(), [switch]$Help)
+param([string[]]$Games = @(), [switch]$Help, [switch]$Publish)
 if ($Help) { Get-Help $MyInvocation.MyCommand.Path -Detailed; exit 0 }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -60,8 +67,9 @@ foreach ($json in Get-ChildItem (Join-Path $root 'recipes\*\*\recipe.json') | So
     $r = Get-Content $json.FullName -Raw | ConvertFrom-Json
     $app = $r.app_name
     # what this game needs before its folder can be made
+    if ($Publish -and $r.core -ne 'core_gc_wii') { "skip $game ($app): -Publish is for GameCube / Wii games"; continue }
     if ($r.core -eq 'core_gc_wii') {
-        if (-not (Test-Path (Join-Path $root "generated\$game\sources.cmake"))) {
+        if (-not $Publish -and -not (Test-Path (Join-Path $root "generated\$game\sources.cmake"))) {
             "skip $game ($app): no recompiled code yet (python tools\build_generated.py with the game installed)"; continue
         }
     } elseif ($r.core -in @('core_x360', 'core_xbox')) {
@@ -70,15 +78,21 @@ foreach ($json in Get-ChildItem (Join-Path $root 'recipes\*\*\recipe.json') | So
         }
     } else { "skip $game ($app): core $($r.core) isn't supported"; continue }
 
-    "== $game -> dist\$app"
-    $bin = Join-Path $root "build\pkg-$game"
+    $bin = Join-Path $root $(if ($Publish) { "build\pub-$game" } else { "build\pkg-$game" })
+    $gameDll = if ($Publish) { '-DRECOMP_GAME_DLL=ON' } else { '' }
+    "== $game -> $(if ($Publish) { 'dist\publish' } else { 'dist' })\$app"
     New-Item -ItemType Directory -Force $bin | Out-Null
     $log = Join-Path $bin 'package.log'
     # cmd does the redirection: the log gets the tools' own bytes, and stderr isn't an error
-    cmd /d /c "cmake -S `"$root`" -B `"$bin`" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo $compiler -DRECOMP_GAMES=$game -DRECOMP_APP_NAME= -DRECOMP_APP_TITLE= `"-DRECOMP_OUT_DIR=$bin\out`" > `"$log`" 2>&1 && cmake --build `"$bin`" >> `"$log`" 2>&1"
+    cmd /d /c "cmake -S `"$root`" -B `"$bin`" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo $compiler $gameDll -DRECOMP_GAMES=$game -DRECOMP_APP_NAME= -DRECOMP_APP_TITLE= `"-DRECOMP_OUT_DIR=$bin\out`" > `"$log`" 2>&1 && cmake --build `"$bin`" >> `"$log`" 2>&1"
     if ($LASTEXITCODE -ne 0) { "   build FAILED (log: $log)"; $failed += $game; continue }
-    & powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'package.ps1') -App $app -From (Join-Path $bin 'out') -LinkGameData -CopySaves
+    $pkg = Join-Path $PSScriptRoot 'package.ps1'
+    if ($Publish) {
+        & powershell -ExecutionPolicy Bypass -File $pkg -App $app -From (Join-Path $bin 'out') -Kit -DistDir (Join-Path $root 'dist\publish')
+    } else {
+        & powershell -ExecutionPolicy Bypass -File $pkg -App $app -From (Join-Path $bin 'out') -LinkGameData -CopySaves
+    }
     if ($LASTEXITCODE -ne 0) { "   packaging FAILED"; $failed += $game }
 }
 if ($failed.Count) { "failed: $($failed -join ', ')"; exit 1 }
-"done: the game folders are in $(Join-Path $root 'dist')"
+"done: the game folders are in $(Join-Path $root $(if ($Publish) { 'dist\publish' } else { 'dist' }))"

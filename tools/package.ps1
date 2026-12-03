@@ -18,7 +18,13 @@
 #                  installed game/<release id> instead of being installed again
 #   -CopySaves     copies out/nand (saves, memory cards) into the folder if it has none yet
 #   -From          the build's output folder (default out; RECOMP_OUT_DIR of the build)
-param([string]$App = "", [switch]$LinkGameData, [switch]$CopySaves, [string]$From = "")
+# For a program built without game code (CMake RECOMP_GAME_DLL, what gets published):
+#   -Kit           adds what the player's PC builds the game's code with: the build scripts,
+#                  runtime sources, recipes, clang, lld and Python with their licences
+#                  (tools/stage_build_kit.py; needs Python 3.14+ here)
+#   -DistDir       the folder the program's folder goes into (default dist), e.g.
+#                  dist\publish, so it never mixes with a folder that holds game data
+param([string]$App = "", [switch]$LinkGameData, [switch]$CopySaves, [string]$From = "", [switch]$Kit, [string]$DistDir = "")
 $root = Split-Path $PSScriptRoot
 $outDir = if ($From) { (Resolve-Path $From).Path } else { Join-Path $root "out" }
 if (-not $App) {
@@ -29,7 +35,7 @@ if (-not $App) {
     if (-not $pick) { throw "build first (cmake --build --preset windows-clang)" }
     $App = $pick.BaseName
 }
-$dist = Join-Path $root "dist\$App"
+$dist = if ($DistDir) { Join-Path $DistDir $App } else { Join-Path $root "dist\$App" }
 $exe = Join-Path $outDir "$App.exe"
 if (-not (Test-Path $exe)) { throw "out\$App.exe does not exist: build it first (RECOMP_GAMES picks the program)" }
 "packaging $App"
@@ -58,6 +64,11 @@ if ($recipe -and $recipe.core -in @("core_x360", "core_xbox")) {
     Get-ChildItem $progDir -Filter *.dll | Copy-Item -Destination $to -Force
     if (Test-Path (Join-Path $progDir "licenses")) { Copy-Item (Join-Path $progDir "licenses") $to -Recurse -Force }
     "  + cores\$console\$App.exe"
+}
+if ($Kit) {
+    & py -3 (Join-Path $PSScriptRoot "stage_build_kit.py") --dest $dist --app $App
+    if ($LASTEXITCODE -ne 0) { throw "staging the build kit failed" }
+    "  + build kit (tools, runtime, recipes, clang, lld, Python)"
 }
 if ($LinkGameData -and $recipe) {
     foreach ($rel in $recipe.releases) {
