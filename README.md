@@ -27,8 +27,10 @@ RecompArch started as a fork of
 [yunophilia's BlackKnightRecomp](https://github.com/yunophilia/BlackKnightRecomp) and is
 now its own project; see [CREDITS.md](CREDITS.md).
 
-**You must own the games.** This repository contains no game code or data, and there are no
-prebuilt game programs: you build them from your own disc images.
+**You must own the games.** This repository contains no game code or data, and neither does
+a program built from it: the game's code is made on your PC from your own disc image (for
+GameCube and Wii games the launcher does it with the build tools that come with the
+program; see [Playing](#playing)).
 
 ## Games
 
@@ -39,6 +41,7 @@ prebuilt game programs: you build them from your own disc images.
 | Super Paper Mario | Wii | USA `R8PE01` | Runs fully recompiled at 60 fps through the opening cutscenes; play-testing in progress |
 | Paper Mario: The Thousand-Year Door | GameCube | USA `G8ME01` | **Plays** from a new file into Rogueport: cutscenes, the stage curtains, the boat flipping around and battles work; play-testing in progress |
 | Super Smash Bros. Melee | GameCube | USA `GALE01` (1.02) | **Plays**: menus, character and stage select, VS. matches. 31 game options from [Slippi](https://slippi.gg) and [Melee Unlocked](https://github.com/Hero88go/melee-unlocked) (UCF, widescreen, unlock all, tournament rules, PAL stock icons, ...), switched while playing; play-testing in progress |
+| Super Smash Bros. Brawl | Wii | USA `RSBE01`; [Project+](#project-brawl) `RSBEPP` (built on the USA disc) | **Plays**: menus, character and stage select, VS. matches, in both; play-testing in progress |
 | Sonic Free Riders | Xbox 360 | USA/Europe (title `5345084D`) | Builds and runs the opening movie and attract mode. **Not playable yet**: the game is Kinect-only; gamepad controls are being added |
 | Sonic Riders | Xbox | USA (title `53450087`) | Recompiled (7,244 functions) and builds; the game code runs, but it stalls before opening its window. Bring-up in progress |
 
@@ -51,7 +54,8 @@ Every game is **its own folder with its own exe**, made by
 
 ```
 dist/
-  BlackKnightRecomp/        BlackKnightRecomp.exe, game/, nand/ (saves), config.ini, mods/, ...
+  BlackKnightRecomp/        BlackKnightRecomp.exe, game/, game_code/, nand/ (saves), config.ini, mods/, ...
+  BrawlRecomp/              BrawlRecomp.exe, ... (USA and Project+)
   ZeroGravityRecomp/        ZeroGravityRecomp.exe, ...
   SuperPaperMarioRecomp/
   ThousandYearDoorRecomp/
@@ -77,15 +81,44 @@ next start and is renamed to `<game ID>_A.raw.converted`.
      `default.xex` of an already extracted game folder.
 2. The launcher installs the game into the folder's `game/<game ID>/` (a minute or two, a
    few GB). The image isn't needed afterwards.
-3. Press **Play**.
+3. GameCube and Wii games: press **Build the game's code**. The launcher makes the game's
+   code from the installed disc and compiles it into `game_code/<game>.dll` (a few minutes,
+   once, with a progress bar; nothing is downloaded or installed), then opens again. After
+   an update of the program it may say the code was built by an older version and offer
+   **Build it again**; the game still plays meanwhile.
+4. Press **Play**.
+
+What the build uses comes with the program, in its folder: `tools/` (the build scripts),
+`runtime/` and `recipes/` (what they read), `tools/llvm/` (the clang compiler and lld
+linker) and `python/` (Python, to run the scripts), with their licences in `licenses/`.
+The build keeps its intermediate files (about 1 GB for Brawl) so that rebuilding, e.g. after
+turning on a code mod, takes seconds; the launcher shows how much that is and can remove
+them.
 
 GameCube and Wii games run inside that exe. An Xbox or Xbox 360 game runs in a program of
 its own in the folder's `cores/` (see [Licence](#licence)): Play starts it with the
 installed game and the launcher's settings. Its own settings overlay (F4 in an Xbox 360
 game) has everything else.
 
-There is also `RecompArch.exe`, the development build in `out/`, which holds every
-GameCube/Wii game in one exe and lists all games in one launcher.
+There is also `RecompArch.exe`, the development build in `out/`, which plays every
+GameCube/Wii game whose code was built and lists all games in one launcher.
+
+### Project+ (Brawl)
+
+[Project+](https://projectplusgame.com) runs as a release of its own, `RSBEPP`, made from
+the installed USA Brawl disc and Project+'s Wii download (its SD card files). The launcher
+will set it up itself; for now it is one command, run in a Command Prompt in the program's
+folder after installing the USA disc:
+
+```
+set RECOMP_GAME=brawl
+python\python.exe tools\mod_release.py RSBEPP <the Project+ Wii .zip you downloaded>
+```
+
+(from a source checkout: `RECOMP_GAME=brawl python tools/mod_release.py RSBEPP <zip>`). It
+makes `game/RSBEPP/` from the USA install (hard links, no second copy) plus Project+'s files
+in `game/RSBEPP/sd/`, the emulated SD card. Pick that install in the launcher, build the
+game's code and play. Running the command again with a newer zip updates Project+.
 
 ### Linux and Steam Deck
 
@@ -94,7 +127,9 @@ Vulkan); data, saves and settings go next to the program, or to
 `~/.local/share/<program>` when it runs from an AppImage. The Windows build also runs
 under Proton or Wine; keep its `shadercache/` folder next to the exe. Requirements, the
 Steam Deck setup and troubleshooting are in [docs/linux.md](docs/linux.md). The Xbox and
-Xbox 360 cores are Windows-only in RecompArch so far.
+Xbox 360 cores are Windows-only in RecompArch so far. Building the game's code (`.so`
+libraries) on Linux is written but not tested yet, and the launcher's build button needs a
+Linux build kit that isn't made yet; for now play the Windows build under Proton.
 
 ## Controls
 

@@ -113,7 +113,8 @@ def main(argv):
         fp.write(rid + '\n')
     if os.path.isdir(sd + '.old'):
         print(f'the previous SD card files are in {sd}.old (delete it when the new ones work)')
-    print(f'done: build it with tools/build_generated.py (RECOMP_GAME set), then build the program')
+    print(f"done: pick {rid}'s install in the launcher and build the game's code there "
+          '(or tools/build_game_code.py --game <game> --out <library>)')
     return 0
 
 
