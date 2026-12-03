@@ -17,7 +17,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from recipes import ROOT, all_games, recipe_dir   # noqa: E402  (recipe discovery, no side effects)
+from recipes import ROOT, all_games, display_path, recipe_dir   # noqa: E402  (recipe discovery, no side effects)
 
 
 # There is no default game: the scripts that work on one game need RECOMP_GAME.
@@ -58,6 +58,6 @@ def load_hooks():
 
 if __name__ == '__main__':
     print(f'game: {GAME} ({CONFIG["title"]}, {CONFIG.get("console", "?")}, {CONFIG.get("core", "?")})')
-    print(f'folder: {os.path.relpath(GAME_DIR, ROOT)}')
+    print(f'folder: {display_path(GAME_DIR)}')
     for r in CONFIG['releases']:
         print(f'  {r["game_id"]}  {r["name"]}')

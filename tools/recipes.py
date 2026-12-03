@@ -31,6 +31,17 @@ WORK = os.environ.get('RECOMP_WORK') or ROOT
 # for a hub somewhere else)
 HUB_GAMES = os.environ.get('RECOMP_HUB_GAMES') or os.path.join(ROOT, 'games')
 
+def display_path(path):
+    """A path for messages and comments: relative to the checkout (or build kit) when it is
+    inside it, else as it is. (os.path.relpath raises on Windows for another drive, such as an
+    experimental game's recipe in a hub on D: while the scripts are on C:.)"""
+    try:
+        rel = os.path.relpath(path, ROOT)
+    except ValueError:
+        return path
+    return path if rel.startswith('..') else rel
+
+
 # cores this checkout can build; recipes naming another core are reported, not built
 SUPPORTED_CORES = ('core_gc_wii',)
 # cores with a build of their own (their own CMake project and toolchain)
@@ -54,8 +65,8 @@ def recipe_dirs():
             if not os.path.exists(os.path.join(gdir, 'recipe.json')):
                 continue
             if game in found:
-                sys.exit(f'two recipes are named {game}: {os.path.relpath(found[game], ROOT)} and '
-                         f'{os.path.relpath(gdir, ROOT)} (game folder names must be unique)')
+                sys.exit(f'two recipes are named {game}: {display_path(found[game])} and '
+                         f'{display_path(gdir)} (game folder names must be unique)')
             found[game] = gdir
     for game, gdir in local_recipe_dirs().items():
         found.setdefault(game, gdir)   # (a recipe in the checkout wins over a local one)
@@ -132,4 +143,4 @@ if __name__ == '__main__':
         core = r.get('core', '?')
         note = ('' if core in SUPPORTED_CORES else f'  (built by {OTHER_CORES[core]})' if core in OTHER_CORES
                 else '  (core not supported by this checkout)')
-        print(f'{game:14} {r.get("console", "?"):6} {core:12} {os.path.relpath(d, ROOT)}{note}')
+        print(f'{game:14} {r.get("console", "?"):6} {core:12} {display_path(d)}{note}')

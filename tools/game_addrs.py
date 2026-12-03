@@ -16,10 +16,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import region_map                               # noqa: E402
 from regions import REFERENCE, REGIONS, ROOT   # noqa: E402
 from game_config import GAME, game_file        # noqa: E402
+from recipes import display_path               # noqa: E402
 
 SRC = game_file('game_addrs.txt')   # written-down addresses of the selected game
 OUT = game_file('game_addrs.inc')   # generated, included by runtime/game_addrs.h and region.cpp
-REL_DIR = os.path.relpath(game_file(), ROOT).replace(os.sep, '/')   # e.g. recipes/wii/blackknight
+REL_DIR = display_path(game_file()).replace(os.sep, '/')   # e.g. recipes/wii/blackknight
 KINDS = {'func': 'FUNC', 'code': 'CODE', 'data': 'DATA'}
 
 
@@ -36,7 +37,7 @@ def read_list():
         parts = ln.split(None, 3)
         if parts[2].startswith('?'):
             # listed so the runtime compiles, but its address is still to be found
-            sys.exit(f'{name_of(parts)}: address not found yet (???????? in {os.path.relpath(SRC, ROOT)})')
+            sys.exit(f'{name_of(parts)}: address not found yet (???????? in {display_path(SRC)})')
         name, kind, addr = parts[0], parts[1], int(parts[2], 16)
         if kind not in KINDS:
             sys.exit(f'{name}: unknown kind {kind}')

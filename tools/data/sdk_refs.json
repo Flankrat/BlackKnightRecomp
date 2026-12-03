@@ -1,0 +1,8707 @@
+{
+ "_comment": "Reference pack for tools/sdk_find.py, made by tools/ref_pack.py from the recipes (function places, sizes, signature names and hashes of normalized code; no game code).",
+ "games": {
+  "blackknight": {
+   "addrs": {
+    "KPADReadCore": [
+     "func",
+     "80574558"
+    ],
+    "OSEnableInterrupts": [
+     "func",
+     "80541740"
+    ],
+    "OSExceptionTable": [
+     "data",
+     "80805028"
+    ],
+    "OSFatal": [
+     "func",
+     "8054024C"
+    ],
+    "OSInitContext": [
+     "func",
+     "8053DC94"
+    ],
+    "OSLoadContext": [
+     "func",
+     "8053DB30"
+    ],
+    "OSPanic": [
+     "func",
+     "8053E10C"
+    ],
+    "OSReport": [
+     "func",
+     "8053E07C"
+    ],
+    "OSSaveContext": [
+     "func",
+     "8053DAB0"
+    ],
+    "VIGetRetraceCount": [
+     "func",
+     "80554C58"
+    ],
+    "WPADCanSendStreamData": [
+     "func",
+     "803D70FC"
+    ],
+    "WPADControlDpd": [
+     "func",
+     "803D7498"
+    ],
+    "WPADControlExtension": [
+     "func",
+     "803D8518"
+    ],
+    "WPADControlMotor": [
+     "func",
+     "803D50C0"
+    ],
+    "WPADControlSpeaker": [
+     "func",
+     "803D5924"
+    ],
+    "WPADDisconnect": [
+     "func",
+     "803D4A0C"
+    ],
+    "WPADEnableMotor": [
+     "func",
+     "803D518C"
+    ],
+    "WPADGetAccGravityUnit": [
+     "func",
+     "803D4910"
+    ],
+    "WPADGetDataFormat": [
+     "func",
+     "803D4D50"
+    ],
+    "WPADGetInfoAsync": [
+     "func",
+     "803D4EA0"
+    ],
+    "WPADGetRadioSensitivity": [
+     "func",
+     "803D37D4"
+    ],
+    "WPADGetSpeakerVolume": [
+     "func",
+     "803D6F40"
+    ],
+    "WPADGetStatus": [
+     "func",
+     "803D37D0"
+    ],
+    "WPADInit": [
+     "func",
+     "803D3750"
+    ],
+    "WPADIsDpdEnabled": [
+     "func",
+     "803D73C4"
+    ],
+    "WPADIsMotorEnabled": [
+     "func",
+     "803D51C0"
+    ],
+    "WPADIsSpeakerEnabled": [
+     "func",
+     "803D58E0"
+    ],
+    "WPADProbe": [
+     "func",
+     "803D4B58"
+    ],
+    "WPADRead": [
+     "func",
+     "803D5488"
+    ],
+    "WPADSendStreamData": [
+     "func",
+     "803D7180"
+    ],
+    "WPADSetConnectCallback": [
+     "func",
+     "803D4C6C"
+    ],
+    "WPADSetDataFormat": [
+     "func",
+     "803D4D94"
+    ],
+    "WPADSetExtensionCallback": [
+     "func",
+     "803D4CF4"
+    ],
+    "WPADSetSamplingCallback": [
+     "func",
+     "803D4BE4"
+    ]
+   },
+   "count": 28819,
+   "funcs": {
+    "803D1808": [
+     17954,
+     48,
+     "JKRSolidHeap::do_getSize(void",
+     "8770161376feaa01"
+    ],
+    "803D1838": [
+     17955,
+     452,
+     "",
+     "1e412aa429b05316"
+    ],
+    "803D19FC": [
+     17956,
+     472,
+     "",
+     "58cb0c40fe12ed29"
+    ],
+    "803D1BD4": [
+     17957,
+     272,
+     "",
+     "0b78716d1ab847d3"
+    ],
+    "803D1CE4": [
+     17958,
+     92,
+     "",
+     "259b0fd8341bf5a1"
+    ],
+    "803D1D40": [
+     17959,
+     2296,
+     "",
+     "239d0e4f0563fb99"
+    ],
+    "803D2638": [
+     17960,
+     188,
+     "",
+     "8c10b658663fde38"
+    ],
+    "803D26F4": [
+     17961,
+     396,
+     "",
+     "6fdc5dcfb974a3ea"
+    ],
+    "803D2880": [
+     17962,
+     2524,
+     "",
+     "43b4defc918aaa1b"
+    ],
+    "803D325C": [
+     17963,
+     32,
+     "",
+     "b2013b95352eeba0"
+    ],
+    "803D327C": [
+     17964,
+     628,
+     "",
+     "bba92b240567f338"
+    ],
+    "803D34F0": [
+     17965,
+     608,
+     "",
+     "f6463d89fba684a8"
+    ],
+    "803D3750": [
+     17966,
+     112,
+     "",
+     "a4447250c95c8555"
+    ],
+    "803D37C0": [
+     17967,
+     4,
+     "WPADStartFastSimpleSync",
+     "a93dddc69f4f9823"
+    ],
+    "803D37C4": [
+     17968,
+     4,
+     "WPADStopSimpleSync",
+     "a93dddc69f4f9823"
+    ],
+    "803D37C8": [
+     17969,
+     4,
+     "WPADSetSimpleSyncCallback",
+     "a93dddc69f4f9823"
+    ],
+    "803D37CC": [
+     17970,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "803D37D0": [
+     17971,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "803D37D4": [
+     17972,
+     68,
+     "WPADGetRadioSensitivity",
+     "c8fee9c2b05e9a69"
+    ],
+    "803D3818": [
+     17973,
+     52,
+     "WPADGetSpeakerVolume",
+     "ca1e130f0e6e465a"
+    ],
+    "803D384C": [
+     17974,
+     204,
+     "",
+     "f5801d54587a3815"
+    ],
+    "803D3918": [
+     17975,
+     232,
+     "",
+     "96ac8afd5a907ed1"
+    ],
+    "803D3A00": [
+     17976,
+     2292,
+     "",
+     "7639757c96fcb47f"
+    ],
+    "803D42F4": [
+     17977,
+     288,
+     "",
+     "bd58c9535a86abdb"
+    ],
+    "803D4414": [
+     17978,
+     1204,
+     "",
+     "501ce567e9f87fbd"
+    ],
+    "803D48C8": [
+     17979,
+     72,
+     "",
+     "8b609622a513fdb1"
+    ],
+    "803D4910": [
+     17980,
+     216,
+     "WPADGetAccGravityUnit",
+     "6e2c3938b16de3aa"
+    ],
+    "803D49E8": [
+     17981,
+     32,
+     "",
+     "b0d3a417dc3541a6"
+    ],
+    "803D4A08": [
+     17982,
+     4,
+     "",
+     "abd524a9450f6136"
+    ],
+    "803D4A0C": [
+     17983,
+     192,
+     "WPADDisconnect",
+     "5f7e91f78aabb040"
+    ],
+    "803D4ACC": [
+     17984,
+     52,
+     "WPADSetSpeakerVolume",
+     "80c83b4cd030597b"
+    ],
+    "803D4B00": [
+     17985,
+     88,
+     "",
+     "3caf4ca477facdbc"
+    ],
+    "803D4B58": [
+     17986,
+     140,
+     "WPADProbe",
+     "fa97df42fcd8d484"
+    ],
+    "803D4BE4": [
+     17987,
+     136,
+     "",
+     "61eabaccf2483e13"
+    ],
+    "803D4C6C": [
+     17988,
+     136,
+     "WPADSetConnectCallback",
+     "61eabaccf2483e13"
+    ],
+    "803D4CF4": [
+     17989,
+     92,
+     "WPADSetExtensionCallback",
+     "1cbe9b8c0a163e80"
+    ],
+    "803D4D50": [
+     17990,
+     68,
+     "WPADIsDpdEnabled",
+     "bf2b193de75829c3"
+    ],
+    "803D4D94": [
+     17991,
+     184,
+     "",
+     "a9bc0526592d853a"
+    ],
+    "803D4E4C": [
+     17992,
+     84,
+     "",
+     "a5de42c84c454978"
+    ],
+    "803D4EA0": [
+     17993,
+     544,
+     "WPADGetInfoAsync",
+     "04f57676259b77b7"
+    ],
+    "803D50C0": [
+     17994,
+     204,
+     "WPADControlMotor",
+     "e20edc5f82a91d55"
+    ],
+    "803D518C": [
+     17995,
+     52,
+     "WPADEnableMotor",
+     "27395156de4c2feb"
+    ],
+    "803D51C0": [
+     17996,
+     52,
+     "WPADIsMotorEnabled",
+     "dea718c4006f7569"
+    ],
+    "803D51F4": [
+     17997,
+     488,
+     "",
+     "d861362f889d286a"
+    ],
+    "803D53DC": [
+     17998,
+     172,
+     "WPADSaveConfig",
+     "74d2750edd47f1e8"
+    ],
+    "803D5488": [
+     17999,
+     224,
+     "",
+     "f445ed6fd7fcd28e"
+    ],
+    "803D5568": [
+     18000,
+     348,
+     "",
+     "1ae93efd72f667c2"
+    ],
+    "803D56C4": [
+     18001,
+     288,
+     "",
+     "364857421cb4e1b9"
+    ],
+    "803D57E4": [
+     18002,
+     252,
+     "",
+     "47737694dc97e138"
+    ],
+    "803D58E0": [
+     18003,
+     68,
+     "WPADIsDpdEnabled",
+     "bf2b193de75829c3"
+    ],
+    "803D5924": [
+     18004,
+     5660,
+     "WPADControlSpeaker",
+     "ce2e81f60b0c9f9a"
+    ],
+    "803D6F40": [
+     18005,
+     52,
+     "WPADGetSpeakerVolume",
+     "ca1e130f0e6e465a"
+    ],
+    "803D6F74": [
+     18006,
+     80,
+     "WPADSetSpeakerVolume",
+     "ac53c45671891601"
+    ],
+    "803D6FC4": [
+     18007,
+     312,
+     "IsBusyStream",
+     "af92cc4c3908d334"
+    ],
+    "803D70FC": [
+     18008,
+     132,
+     "WPADCanSendStreamData",
+     "629fa747ba181579"
+    ],
+    "803D7180": [
+     18009,
+     528,
+     "WPADSendStreamData",
+     "0ad286846e9143bb"
+    ],
+    "803D7390": [
+     18010,
+     52,
+     "WPADGetSpeakerVolume",
+     "ca1e130f0e6e465a"
+    ],
+    "803D73C4": [
+     18011,
+     68,
+     "WPADIsDpdEnabled",
+     "bf2b193de75829c3"
+    ],
+    "803D7408": [
+     18012,
+     88,
+     "",
+     "5c2d3866bbfd214e"
+    ],
+    "803D7460": [
+     18013,
+     56,
+     "",
+     "b09685eb186e1567"
+    ],
+    "803D7498": [
+     18014,
+     4224,
+     "",
+     "215fbd5474405530"
+    ],
+    "803D8518": [
+     18015,
+     532,
+     "",
+     "19857904dc5f14f7"
+    ],
+    "803D872C": [
+     18016,
+     616,
+     "",
+     "55d8cf0806b4b9c3"
+    ],
+    "803D8994": [
+     18017,
+     436,
+     "",
+     "ab28426134116053"
+    ],
+    "803D8B48": [
+     18018,
+     440,
+     "",
+     "24ca44f565627e47"
+    ],
+    "803D8D00": [
+     18019,
+     428,
+     "",
+     "6d46ee4a4efdc4b0"
+    ],
+    "803D8EAC": [
+     18020,
+     136,
+     "",
+     "144daf022506e0c9"
+    ],
+    "803D8F34": [
+     18021,
+     96,
+     "WPADiClearQueue",
+     "fd261497d6373afa"
+    ],
+    "803D8F94": [
+     18022,
+     8,
+     "WPADSetCallbackByKPAD",
+     "23fba6ebe71c3488"
+    ],
+    "803D8F9C": [
+     18023,
+     8,
+     "",
+     "70ceb3cd46b598e3"
+    ],
+    "803D8FA4": [
+     18024,
+     8,
+     "",
+     "bfe4128b7a69644a"
+    ],
+    "803D8FAC": [
+     18025,
+     348,
+     "",
+     "7e38b1b937589f1a"
+    ],
+    "803D9108": [
+     18026,
+     2792,
+     "",
+     "ca22657511103c02"
+    ],
+    "803D9BF0": [
+     18027,
+     1344,
+     "",
+     "023e84577dac4a2c"
+    ],
+    "8053BE14": [
+     24231,
+     640,
+     "OSExceptionInit",
+     "6e50e87a3cc0663e"
+    ],
+    "8053C0BC": [
+     24234,
+     20,
+     "__OSSetInterruptHandler",
+     "1cec51fe1609a705"
+    ],
+    "8053C0D0": [
+     24235,
+     16,
+     "VMBASEGetVirtualAddrFromPageInMRAM",
+     "2c060cdac144f31b"
+    ],
+    "8053D4C8": [
+     24285,
+     44,
+     "DCZeroRange",
+     "b69923f69123621d"
+    ],
+    "8053D4F4": [
+     24286,
+     52,
+     "ICInvalidateRange",
+     "c27afe1c28fbfd40"
+    ],
+    "8053D528": [
+     24287,
+     16,
+     "ICFlashInvalidate",
+     "975ab41d8a5d6ffe"
+    ],
+    "8053D538": [
+     24288,
+     20,
+     "ICEnable",
+     "fc7b3bcf9fbf4895"
+    ],
+    "8053D54C": [
+     24289,
+     40,
+     "LCDisable",
+     "3bf0585f058aa3dd"
+    ],
+    "8053D574": [
+     24290,
+     328,
+     "DMAErrorHandler",
+     "c7e73de5546277c8"
+    ],
+    "8053D6BC": [
+     24291,
+     312,
+     "__OSCacheInit",
+     "0bb7347a7e5212c8"
+    ],
+    "8053D7F4": [
+     24292,
+     292,
+     "__OSLoadFPUContext",
+     "48bc37f1abe4a21b"
+    ],
+    "8053D918": [
+     24293,
+     296,
+     "__OSSaveFPUContext",
+     "ce70f28c8227b7fb"
+    ],
+    "8053DA40": [
+     24294,
+     8,
+     "",
+     "edaf37302bdab6c7"
+    ],
+    "8053DA48": [
+     24295,
+     92,
+     "OSSetCurrentContext",
+     "d865bd06e9ba0e9e"
+    ],
+    "8053DAA4": [
+     24296,
+     12,
+     "",
+     "04354ac6f19c51a6"
+    ],
+    "8053DAB0": [
+     24297,
+     128,
+     "OSSaveContext",
+     "1923a0beeec2413c"
+    ],
+    "8053DB30": [
+     24298,
+     216,
+     "",
+     "44dd07c625df2cff"
+    ],
+    "8053DC08": [
+     24299,
+     8,
+     "OSGetStackPointer",
+     "c4f81a75e70c6aa6"
+    ],
+    "8053DC10": [
+     24300,
+     48,
+     "OSSwitchFiber",
+     "fb2c2005760d81c5"
+    ],
+    "8053DC40": [
+     24301,
+     48,
+     "OSSwitchFiberEx",
+     "2a92e02f32c4f863"
+    ],
+    "8053DC70": [
+     24302,
+     36,
+     "OSClearContext",
+     "ddccedf9e19f8dce"
+    ],
+    "8053DC94": [
+     24303,
+     188,
+     "",
+     "14759a4f52f2b21e"
+    ],
+    "8053DD50": [
+     24304,
+     608,
+     "OSDumpContext",
+     "d38a68d9ea4b75d1"
+    ],
+    "8053DFB0": [
+     24305,
+     132,
+     "",
+     "e27697253e715ac2"
+    ],
+    "8053E034": [
+     24306,
+     72,
+     "__OSContextInit",
+     "b91535a2e965b191"
+    ],
+    "8053E07C": [
+     24307,
+     140,
+     "JUTWarningConsole_f",
+     "dfd608c4abc0f0c9"
+    ],
+    "8053E108": [
+     24308,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "8053E10C": [
+     24309,
+     300,
+     "OSPanic",
+     "1bbdfdc9991348d8"
+    ],
+    "8053E238": [
+     24310,
+     648,
+     "OSSetErrorHandler",
+     "15f01c448fffd122"
+    ],
+    "8053E4C0": [
+     24311,
+     752,
+     "__OSUnhandledException",
+     "bf660ddaddf5811e"
+    ],
+    "8053E7B0": [
+     24312,
+     384,
+     "PackArgs",
+     "d1b927a585b3be8b"
+    ],
+    "8053E930": [
+     24313,
+     344,
+     "",
+     "c964230703c3b5b2"
+    ],
+    "8053EA88": [
+     24314,
+     460,
+     "",
+     "f49d5d1909450b62"
+    ],
+    "8053EC54": [
+     24315,
+     40,
+     "",
+     "f6d2a4798492eb52"
+    ],
+    "8053EC7C": [
+     24316,
+     20,
+     "",
+     "280c1e4dc054853b"
+    ],
+    "8053EC90": [
+     24317,
+     12,
+     "",
+     "d6f43fdb53f9159a"
+    ],
+    "8053EC9C": [
+     24318,
+     36,
+     "__OSGetExecParams",
+     "fa1e3ad4bbfdc753"
+    ],
+    "8053ECC0": [
+     24319,
+     8,
+     "",
+     "23fba6ebe71c3488"
+    ],
+    "8053ECC8": [
+     24320,
+     1644,
+     "",
+     "70cb663aba9e7336"
+    ],
+    "8053F334": [
+     24321,
+     196,
+     "",
+     "cda91d38df54df06"
+    ],
+    "8053F3F8": [
+     24322,
+     2132,
+     "",
+     "68ef0c3defd4a758"
+    ],
+    "8053FC4C": [
+     24323,
+     480,
+     "__OSBootDol",
+     "e7c5ee762515f8d7"
+    ],
+    "8053FE2C": [
+     24324,
+     804,
+     "ScreenReport",
+     "afb14e62a7fd440d"
+    ],
+    "80540150": [
+     24325,
+     252,
+     "ConfigureVideo",
+     "75398806f814cfea"
+    ],
+    "8054024C": [
+     24326,
+     536,
+     "",
+     "47775c5193dedaf2"
+    ],
+    "80540464": [
+     24327,
+     1536,
+     "Halt",
+     "f56537d61ca3a028"
+    ],
+    "80540A64": [
+     24328,
+     308,
+     "GetFontCode",
+     "e9d371cf1521d7a5"
+    ],
+    "80540B98": [
+     24329,
+     420,
+     "Decode",
+     "027dce032e923964"
+    ],
+    "80540D3C": [
+     24330,
+     128,
+     "OSSetFontEncode",
+     "6337907f0c6670aa"
+    ],
+    "80540DBC": [
+     24331,
+     768,
+     "ReadFont",
+     "0785891922fc0a1e"
+    ],
+    "805410BC": [
+     24332,
+     296,
+     "OSLoadFont",
+     "ee097eed5af09fe8"
+    ],
+    "805411E4": [
+     24333,
+     252,
+     "ParseStringS",
+     "4b4a7517ea635133"
+    ],
+    "805412E0": [
+     24334,
+     444,
+     "ParseStringW",
+     "72ae36a5cdf8aa6e"
+    ],
+    "8054149C": [
+     24335,
+     656,
+     "OSGetFontTexel",
+     "b1521fa045684833"
+    ],
+    "8054172C": [
+     24336,
+     20,
+     "OSDisableInterrupts",
+     "45249e6bbba287be"
+    ],
+    "80541740": [
+     24337,
+     20,
+     "OSEnableInterrupts",
+     "1d957a926a03f0c6"
+    ],
+    "80541754": [
+     24338,
+     36,
+     "OSRestoreInterrupts",
+     "410961fb0af12334"
+    ],
+    "80541778": [
+     24339,
+     20,
+     "__OSSetInterruptHandler",
+     "f46d5ad8b7ced9de"
+    ],
+    "8054178C": [
+     24340,
+     16,
+     "VMBASEGetVirtualAddrFromPageInMRAM",
+     "cafaa5a6545ea96a"
+    ],
+    "8054179C": [
+     24341,
+     196,
+     "__OSInterruptInit",
+     "bcac24b036b6b0d1"
+    ],
+    "80541860": [
+     24342,
+     604,
+     "",
+     "4fca6785b8451e69"
+    ],
+    "80541ABC": [
+     24343,
+     128,
+     "__OSMaskInterrupts",
+     "f60271d2a25f6ef4"
+    ],
+    "80541B3C": [
+     24344,
+     128,
+     "__OSUnmaskInterrupts",
+     "b0f14eb4f995cfef"
+    ],
+    "80541BBC": [
+     24345,
+     676,
+     "__OSDispatchInterrupt",
+     "a23c4e51c0f72fa6"
+    ],
+    "80541E60": [
+     24346,
+     80,
+     "",
+     "8ff522c64479c6f8"
+    ],
+    "80541EB0": [
+     24347,
+     24,
+     "__OSModuleInit",
+     "d42d95443dbbaa29"
+    ],
+    "80541EC8": [
+     24348,
+     96,
+     "OSInitMessageQueue",
+     "4c803ba86aee12b2"
+    ],
+    "80541F28": [
+     24349,
+     200,
+     "OSSendMessage",
+     "5d3f34dc633af14f"
+    ],
+    "80553238": [
+     24654,
+     280,
+     "",
+     "1198c0a565efab0b"
+    ],
+    "80553350": [
+     24655,
+     528,
+     "__VIInit",
+     "fee88498f5971421"
+    ],
+    "80553560": [
+     24656,
+     1352,
+     "",
+     "cdee727ee371db30"
+    ],
+    "80553AA8": [
+     24657,
+     84,
+     "VIWaitForRetrace",
+     "715468ead78e6ce0"
+    ],
+    "80553AFC": [
+     24658,
+     696,
+     "",
+     "84f947099bf4193a"
+    ],
+    "80553DB4": [
+     24659,
+     224,
+     "",
+     "ad1256723c6e9e03"
+    ],
+    "80553E94": [
+     24660,
+     404,
+     "",
+     "673019fb6ff24d3d"
+    ],
+    "80554028": [
+     24661,
+     1764,
+     "",
+     "36cc05da0f93dbb3"
+    ],
+    "8055470C": [
+     24662,
+     852,
+     "VIConfigurePan",
+     "8e471bbc0865e12b"
+    ],
+    "80554A60": [
+     24663,
+     276,
+     "VIFlush",
+     "3027b14930f75d21"
+    ],
+    "80554B74": [
+     24664,
+     108,
+     "VISetNextFrameBuffer",
+     "b970709b41053ab3"
+    ],
+    "80554BE0": [
+     24665,
+     120,
+     "VISetBlack",
+     "ddaa1932c3869be5"
+    ],
+    "80554C58": [
+     24666,
+     8,
+     "",
+     "bfe4128b7a69644a"
+    ],
+    "80554C60": [
+     24667,
+     156,
+     "VIGetNextField",
+     "16db9846886b9a6b"
+    ],
+    "80554CFC": [
+     24668,
+     144,
+     "VIGetCurrentLine",
+     "281c919905437063"
+    ],
+    "80554D8C": [
+     24669,
+     96,
+     "VIGetTvFormat",
+     "fbff80b69edbc742"
+    ],
+    "80554DEC": [
+     24670,
+     96,
+     "",
+     "6e5b5da1f2f22819"
+    ],
+    "80554E4C": [
+     24671,
+     60,
+     "VIGetDTVStatus",
+     "0057e16494994ce0"
+    ],
+    "80554E88": [
+     24672,
+     564,
+     "__VIDisplayPositionToXY",
+     "d1d11c82bb573eac"
+    ],
+    "805550BC": [
+     24673,
+     260,
+     "",
+     "2a01c750710287b7"
+    ],
+    "805551C0": [
+     24674,
+     20,
+     "",
+     "bd2b767b30b6efd7"
+    ],
+    "805551D4": [
+     24675,
+     16,
+     "__VIResetSIIdle",
+     "bb1a5b30c2d7f437"
+    ],
+    "805551E4": [
+     24676,
+     136,
+     "",
+     "15b8ede2c24f7c1d"
+    ],
+    "8055526C": [
+     24677,
+     840,
+     "",
+     "a0c750efafac27fa"
+    ],
+    "805555B4": [
+     24678,
+     1332,
+     "",
+     "c6f718e153de3bdd"
+    ],
+    "805721BC": [
+     25194,
+     404,
+     "",
+     "5eb8ec0ef39f44a5"
+    ],
+    "80572350": [
+     25195,
+     292,
+     "",
+     "a897d27470cc8c6f"
+    ],
+    "80572474": [
+     25196,
+     1112,
+     "",
+     "e766c490df0f7011"
+    ],
+    "805728CC": [
+     25197,
+     488,
+     "",
+     "7389553172054c35"
+    ],
+    "80572AB4": [
+     25198,
+     552,
+     "",
+     "78df686ef8bfeb8c"
+    ],
+    "80572CDC": [
+     25199,
+     436,
+     "",
+     "2bcec1266e39c927"
+    ],
+    "80572E90": [
+     25200,
+     372,
+     "select_1obj_continue",
+     "f6afb1ca82cfda8d"
+    ],
+    "80573004": [
+     25201,
+     1484,
+     "",
+     "9db97d8c6a7aed1f"
+    ],
+    "805735D0": [
+     25202,
+     1132,
+     "",
+     "de0452413a0e7f74"
+    ],
+    "80573A3C": [
+     25203,
+     296,
+     "",
+     "5a95f2addcac8cdc"
+    ],
+    "80573B64": [
+     25204,
+     548,
+     "",
+     "6f31ceadb3a0df63"
+    ],
+    "80573D88": [
+     25205,
+     2000,
+     "",
+     "5204b40c3fa58f55"
+    ],
+    "80574558": [
+     25206,
+     2320,
+     "",
+     "66bfc1bfb81b0d33"
+    ],
+    "80574E68": [
+     25207,
+     1104,
+     "",
+     "33a94f75063d8fda"
+    ],
+    "805752B8": [
+     25208,
+     160,
+     "",
+     "7fe4960d14d57964"
+    ],
+    "80575358": [
+     25209,
+     356,
+     "",
+     "4badea1cda491183"
+    ],
+    "805754BC": [
+     25210,
+     24,
+     "",
+     "65a6862b116eb1f4"
+    ],
+    "805754D4": [
+     25211,
+     40,
+     "",
+     "489e8f2d2165d991"
+    ],
+    "805754FC": [
+     25212,
+     40,
+     "",
+     "489e8f2d2165d991"
+    ],
+    "80575524": [
+     25213,
+     28,
+     "",
+     "893d9db2c05b2252"
+    ],
+    "80575540": [
+     25214,
+     28,
+     "",
+     "893d9db2c05b2252"
+    ],
+    "8057555C": [
+     25215,
+     148,
+     "",
+     "cb3e0b4ab88f9b5b"
+    ],
+    "805755F0": [
+     25216,
+     1988,
+     "",
+     "1ddd0f5a9bcb8886"
+    ],
+    "80575DB4": [
+     25217,
+     24,
+     "",
+     "65a6862b116eb1f4"
+    ],
+    "80575DCC": [
+     25218,
+     4,
+     "",
+     "abd524a9450f6136"
+    ]
+   },
+   "game_id": "RENE8P",
+   "key_counts": {
+    "0057e16494994ce0": 1,
+    "023e84577dac4a2c": 1,
+    "027dce032e923964": 1,
+    "04354ac6f19c51a6": 10,
+    "04f57676259b77b7": 1,
+    "0785891922fc0a1e": 1,
+    "0ad286846e9143bb": 1,
+    "0b78716d1ab847d3": 1,
+    "0bb7347a7e5212c8": 1,
+    "1198c0a565efab0b": 1,
+    "144daf022506e0c9": 1,
+    "14759a4f52f2b21e": 1,
+    "15b8ede2c24f7c1d": 1,
+    "15f01c448fffd122": 1,
+    "16db9846886b9a6b": 1,
+    "1923a0beeec2413c": 1,
+    "19857904dc5f14f7": 1,
+    "1ae93efd72f667c2": 1,
+    "1bbdfdc9991348d8": 1,
+    "1cbe9b8c0a163e80": 1,
+    "1cec51fe1609a705": 1,
+    "1d957a926a03f0c6": 1,
+    "1ddd0f5a9bcb8886": 1,
+    "1e412aa429b05316": 1,
+    "215fbd5474405530": 1,
+    "239d0e4f0563fb99": 1,
+    "23fba6ebe71c3488": 30,
+    "24ca44f565627e47": 1,
+    "259b0fd8341bf5a1": 1,
+    "27395156de4c2feb": 1,
+    "280c1e4dc054853b": 1,
+    "281c919905437063": 1,
+    "2a01c750710287b7": 1,
+    "2a92e02f32c4f863": 1,
+    "2bcec1266e39c927": 1,
+    "2c060cdac144f31b": 1,
+    "3027b14930f75d21": 1,
+    "33a94f75063d8fda": 1,
+    "364857421cb4e1b9": 1,
+    "36cc05da0f93dbb3": 1,
+    "3bf0585f058aa3dd": 1,
+    "3caf4ca477facdbc": 1,
+    "410961fb0af12334": 1,
+    "43b4defc918aaa1b": 1,
+    "44dd07c625df2cff": 1,
+    "45249e6bbba287be": 1,
+    "47737694dc97e138": 1,
+    "47775c5193dedaf2": 1,
+    "489e8f2d2165d991": 2,
+    "48bc37f1abe4a21b": 1,
+    "4b4a7517ea635133": 1,
+    "4badea1cda491183": 1,
+    "4c803ba86aee12b2": 1,
+    "4fca6785b8451e69": 1,
+    "501ce567e9f87fbd": 1,
+    "5204b40c3fa58f55": 1,
+    "55d8cf0806b4b9c3": 1,
+    "58cb0c40fe12ed29": 1,
+    "5a95f2addcac8cdc": 1,
+    "5c2d3866bbfd214e": 1,
+    "5d3f34dc633af14f": 1,
+    "5eb8ec0ef39f44a5": 1,
+    "5f7e91f78aabb040": 1,
+    "61eabaccf2483e13": 2,
+    "629fa747ba181579": 1,
+    "6337907f0c6670aa": 1,
+    "65a6862b116eb1f4": 2,
+    "66bfc1bfb81b0d33": 1,
+    "673019fb6ff24d3d": 1,
+    "68ef0c3defd4a758": 1,
+    "6d46ee4a4efdc4b0": 1,
+    "6e2c3938b16de3aa": 1,
+    "6e50e87a3cc0663e": 1,
+    "6e5b5da1f2f22819": 1,
+    "6f31ceadb3a0df63": 1,
+    "6fdc5dcfb974a3ea": 1,
+    "70cb663aba9e7336": 1,
+    "70ceb3cd46b598e3": 10,
+    "715468ead78e6ce0": 1,
+    "72ae36a5cdf8aa6e": 1,
+    "7389553172054c35": 1,
+    "74d2750edd47f1e8": 1,
+    "75398806f814cfea": 1,
+    "7639757c96fcb47f": 1,
+    "78df686ef8bfeb8c": 1,
+    "7e38b1b937589f1a": 1,
+    "7fe4960d14d57964": 1,
+    "80c83b4cd030597b": 1,
+    "84f947099bf4193a": 1,
+    "8770161376feaa01": 3,
+    "893d9db2c05b2252": 2,
+    "8b609622a513fdb1": 1,
+    "8c10b658663fde38": 1,
+    "8e471bbc0865e12b": 1,
+    "8ff522c64479c6f8": 2,
+    "96ac8afd5a907ed1": 1,
+    "975ab41d8a5d6ffe": 1,
+    "9db97d8c6a7aed1f": 1,
+    "a0c750efafac27fa": 1,
+    "a23c4e51c0f72fa6": 1,
+    "a4447250c95c8555": 1,
+    "a5de42c84c454978": 1,
+    "a897d27470cc8c6f": 1,
+    "a93dddc69f4f9823": 483,
+    "a9bc0526592d853a": 1,
+    "ab28426134116053": 1,
+    "abd524a9450f6136": 1456,
+    "ac53c45671891601": 1,
+    "ad1256723c6e9e03": 1,
+    "af92cc4c3908d334": 1,
+    "afb14e62a7fd440d": 1,
+    "b09685eb186e1567": 1,
+    "b0d3a417dc3541a6": 1,
+    "b0f14eb4f995cfef": 1,
+    "b1521fa045684833": 1,
+    "b2013b95352eeba0": 6,
+    "b69923f69123621d": 1,
+    "b91535a2e965b191": 1,
+    "b970709b41053ab3": 1,
+    "bb1a5b30c2d7f437": 2,
+    "bba92b240567f338": 1,
+    "bcac24b036b6b0d1": 1,
+    "bd2b767b30b6efd7": 1,
+    "bd58c9535a86abdb": 1,
+    "bf2b193de75829c3": 3,
+    "bf660ddaddf5811e": 1,
+    "bfe4128b7a69644a": 67,
+    "c27afe1c28fbfd40": 1,
+    "c4f81a75e70c6aa6": 1,
+    "c6f718e153de3bdd": 1,
+    "c7e73de5546277c8": 1,
+    "c8fee9c2b05e9a69": 1,
+    "c964230703c3b5b2": 1,
+    "ca1e130f0e6e465a": 3,
+    "ca22657511103c02": 1,
+    "cafaa5a6545ea96a": 1,
+    "cb3e0b4ab88f9b5b": 1,
+    "cda91d38df54df06": 1,
+    "cdee727ee371db30": 1,
+    "ce2e81f60b0c9f9a": 1,
+    "ce70f28c8227b7fb": 1,
+    "d1b927a585b3be8b": 2,
+    "d1d11c82bb573eac": 1,
+    "d38a68d9ea4b75d1": 1,
+    "d42d95443dbbaa29": 1,
+    "d6f43fdb53f9159a": 39,
+    "d861362f889d286a": 1,
+    "d865bd06e9ba0e9e": 1,
+    "ddaa1932c3869be5": 1,
+    "ddccedf9e19f8dce": 1,
+    "de0452413a0e7f74": 1,
+    "dea718c4006f7569": 1,
+    "dfd608c4abc0f0c9": 1,
+    "e20edc5f82a91d55": 1,
+    "e27697253e715ac2": 1,
+    "e766c490df0f7011": 1,
+    "e7c5ee762515f8d7": 1,
+    "e9d371cf1521d7a5": 1,
+    "edaf37302bdab6c7": 1,
+    "ee097eed5af09fe8": 1,
+    "f445ed6fd7fcd28e": 1,
+    "f46d5ad8b7ced9de": 1,
+    "f49d5d1909450b62": 1,
+    "f56537d61ca3a028": 1,
+    "f5801d54587a3815": 1,
+    "f60271d2a25f6ef4": 1,
+    "f6463d89fba684a8": 1,
+    "f6afb1ca82cfda8d": 1,
+    "f6d2a4798492eb52": 1,
+    "fa1e3ad4bbfdc753": 1,
+    "fa97df42fcd8d484": 1,
+    "fb2c2005760d81c5": 1,
+    "fbff80b69edbc742": 1,
+    "fc7b3bcf9fbf4895": 1,
+    "fd261497d6373afa": 1,
+    "fee88498f5971421": 1
+   },
+   "r13": 2155898560,
+   "readers": {
+    "funcs": [
+     [
+      "8053BE14",
+      [
+       119,
+       123,
+       125,
+       127,
+       129,
+       131,
+       133,
+       135,
+       137,
+       139,
+       141,
+       143,
+       145,
+       147,
+       149
+      ]
+     ],
+     [
+      "8053C0BC",
+      [
+       0
+      ]
+     ],
+     [
+      "8053C0D0",
+      [
+       0
+      ]
+     ]
+    ],
+    "off": -5784
+   },
+   "sig_counts": {
+    "ConfigureVideo": 1,
+    "DCZeroRange": 1,
+    "DMAErrorHandler": 1,
+    "Decode": 1,
+    "GetFontCode": 1,
+    "Halt": 1,
+    "ICEnable": 1,
+    "ICFlashInvalidate": 1,
+    "ICInvalidateRange": 1,
+    "IsBusyStream": 1,
+    "JKRSolidHeap::do_getSize(void": 3,
+    "JUTWarningConsole_f": 1,
+    "LCDisable": 1,
+    "OSClearContext": 1,
+    "OSDisableInterrupts": 1,
+    "OSDumpContext": 1,
+    "OSEnableInterrupts": 1,
+    "OSExceptionInit": 1,
+    "OSGetFontTexel": 1,
+    "OSGetStackPointer": 1,
+    "OSInitMessageQueue": 1,
+    "OSLoadFont": 1,
+    "OSPanic": 1,
+    "OSRestoreInterrupts": 1,
+    "OSSaveContext": 1,
+    "OSSendMessage": 1,
+    "OSSetCurrentContext": 1,
+    "OSSetErrorHandler": 1,
+    "OSSetFontEncode": 1,
+    "OSSwitchFiber": 1,
+    "OSSwitchFiberEx": 1,
+    "PackArgs": 2,
+    "ParseStringS": 1,
+    "ParseStringW": 1,
+    "ReadFont": 1,
+    "ScreenReport": 1,
+    "VIConfigurePan": 1,
+    "VIFlush": 1,
+    "VIGetCurrentLine": 1,
+    "VIGetDTVStatus": 1,
+    "VIGetNextField": 1,
+    "VIGetTvFormat": 1,
+    "VISetBlack": 1,
+    "VISetNextFrameBuffer": 1,
+    "VIWaitForRetrace": 1,
+    "VMBASEGetVirtualAddrFromPageInMRAM": 2,
+    "WPADCanSendStreamData": 1,
+    "WPADControlMotor": 1,
+    "WPADControlSpeaker": 1,
+    "WPADDisconnect": 1,
+    "WPADEnableMotor": 1,
+    "WPADGetAccGravityUnit": 1,
+    "WPADGetInfoAsync": 1,
+    "WPADGetRadioSensitivity": 1,
+    "WPADGetSpeakerVolume": 3,
+    "WPADIsDpdEnabled": 3,
+    "WPADIsMotorEnabled": 1,
+    "WPADProbe": 1,
+    "WPADSaveConfig": 1,
+    "WPADSendStreamData": 1,
+    "WPADSetCallbackByKPAD": 1,
+    "WPADSetConnectCallback": 1,
+    "WPADSetExtensionCallback": 1,
+    "WPADSetSimpleSyncCallback": 1,
+    "WPADSetSpeakerVolume": 2,
+    "WPADStartFastSimpleSync": 1,
+    "WPADStopSimpleSync": 1,
+    "WPADiClearQueue": 1,
+    "__OSBootDol": 1,
+    "__OSCacheInit": 1,
+    "__OSContextInit": 1,
+    "__OSDispatchInterrupt": 1,
+    "__OSGetExecParams": 1,
+    "__OSInterruptInit": 1,
+    "__OSLoadFPUContext": 1,
+    "__OSMaskInterrupts": 1,
+    "__OSModuleInit": 1,
+    "__OSSaveFPUContext": 1,
+    "__OSSetInterruptHandler": 2,
+    "__OSUnhandledException": 1,
+    "__OSUnmaskInterrupts": 1,
+    "__VIDisplayPositionToXY": 1,
+    "__VIInit": 1,
+    "__VIResetSIIdle": 2,
+    "select_1obj_continue": 1
+   }
+  },
+  "brawl": {
+   "addrs": {
+    "KPADReadCore": [
+     "func",
+     "80227728"
+    ],
+    "OSEnableInterrupts": [
+     "func",
+     "801DCF24"
+    ],
+    "OSExceptionTable": [
+     "data",
+     "805A0640"
+    ],
+    "OSFatal": [
+     "func",
+     "801DB7E8"
+    ],
+    "OSInitContext": [
+     "func",
+     "801D8218"
+    ],
+    "OSLoadContext": [
+     "func",
+     "801D80B4"
+    ],
+    "OSPanic": [
+     "func",
+     "801D8690"
+    ],
+    "OSReport": [
+     "func",
+     "801D8600"
+    ],
+    "OSSaveContext": [
+     "func",
+     "801D8034"
+    ],
+    "PADControlMotor": [
+     "func",
+     "802162A4"
+    ],
+    "PADInit": [
+     "func",
+     "80215E68"
+    ],
+    "PADRead": [
+     "func",
+     "80215FC4"
+    ],
+    "PADRecalibrate": [
+     "func",
+     "80215D5C"
+    ],
+    "PADReset": [
+     "func",
+     "80215C54"
+    ],
+    "VIGetRetraceCount": [
+     "func",
+     "801E9AA8"
+    ],
+    "WPADCanSendStreamData": [
+     "func",
+     "8021C69C"
+    ],
+    "WPADControlDpd": [
+     "func",
+     "8021C9AC"
+    ],
+    "WPADControlMotor": [
+     "func",
+     "8021A558"
+    ],
+    "WPADControlSpeaker": [
+     "func",
+     "8021AEC4"
+    ],
+    "WPADEnableMotor": [
+     "func",
+     "8021A624"
+    ],
+    "WPADGetAccGravityUnit": [
+     "func",
+     "80219E64"
+    ],
+    "WPADGetDataFormat": [
+     "func",
+     "8021A1E8"
+    ],
+    "WPADGetInfoAsync": [
+     "func",
+     "8021A338"
+    ],
+    "WPADGetRadioSensitivity": [
+     "func",
+     "80218D6C"
+    ],
+    "WPADGetSpeakerVolume": [
+     "func",
+     "8021C4E0"
+    ],
+    "WPADGetStatus": [
+     "func",
+     "80218D68"
+    ],
+    "WPADInit": [
+     "func",
+     "80218D00"
+    ],
+    "WPADIsDpdEnabled": [
+     "func",
+     "8021C938"
+    ],
+    "WPADIsMotorEnabled": [
+     "func",
+     "8021A658"
+    ],
+    "WPADIsSpeakerEnabled": [
+     "func",
+     "8021AE80"
+    ],
+    "WPADProbe": [
+     "func",
+     "8021A024"
+    ],
+    "WPADRead": [
+     "func",
+     "8021A920"
+    ],
+    "WPADSendStreamData": [
+     "func",
+     "8021C720"
+    ],
+    "WPADSetConnectCallback": [
+     "func",
+     "8021A118"
+    ],
+    "WPADSetDataFormat": [
+     "func",
+     "8021A230"
+    ],
+    "WPADSetExtensionCallback": [
+     "func",
+     "8021A180"
+    ],
+    "WPADSetSamplingCallback": [
+     "func",
+     "8021A0B0"
+    ]
+   },
+   "count": 14535,
+   "funcs": {
+    "801D6168": [
+     6761,
+     640,
+     "OSExceptionInit",
+     "6e50e87a3cc0663e"
+    ],
+    "801D6410": [
+     6764,
+     20,
+     "__OSSetInterruptHandler",
+     "1cec51fe1609a705"
+    ],
+    "801D6424": [
+     6765,
+     16,
+     "VMBASEGetVirtualAddrFromPageInMRAM",
+     "2c060cdac144f31b"
+    ],
+    "801D7974": [
+     6823,
+     36,
+     "LCStoreBlocks",
+     "b8c346d5a1fb1dfe"
+    ],
+    "801D7998": [
+     6824,
+     160,
+     "LCStoreData",
+     "a6483db2c3ee34aa"
+    ],
+    "801D7A38": [
+     6825,
+     160,
+     "LCStoreData",
+     "a6483db2c3ee34aa"
+    ],
+    "801D7AD8": [
+     6826,
+     12,
+     "",
+     "b15927f0e057bf68"
+    ],
+    "801D7AE4": [
+     6827,
+     20,
+     "LCQueueWait",
+     "e1276c2216d043b2"
+    ],
+    "801D7AF8": [
+     6828,
+     328,
+     "DMAErrorHandler",
+     "c7e73de5546277c8"
+    ],
+    "801D7C40": [
+     6829,
+     312,
+     "__OSCacheInit",
+     "0bb7347a7e5212c8"
+    ],
+    "801D7D78": [
+     6830,
+     292,
+     "__OSLoadFPUContext",
+     "48bc37f1abe4a21b"
+    ],
+    "801D7E9C": [
+     6831,
+     296,
+     "__OSSaveFPUContext",
+     "ce70f28c8227b7fb"
+    ],
+    "801D7FC4": [
+     6832,
+     8,
+     "",
+     "edaf37302bdab6c7"
+    ],
+    "801D7FCC": [
+     6833,
+     92,
+     "OSSetCurrentContext",
+     "d865bd06e9ba0e9e"
+    ],
+    "801D8028": [
+     6834,
+     12,
+     "",
+     "04354ac6f19c51a6"
+    ],
+    "801D8034": [
+     6835,
+     128,
+     "OSSaveContext",
+     "1923a0beeec2413c"
+    ],
+    "801D80B4": [
+     6836,
+     216,
+     "",
+     "44dd07c625df2cff"
+    ],
+    "801D818C": [
+     6837,
+     8,
+     "",
+     "c4f81a75e70c6aa6"
+    ],
+    "801D8194": [
+     6838,
+     48,
+     "OSSwitchFiber",
+     "fb2c2005760d81c5"
+    ],
+    "801D81C4": [
+     6839,
+     48,
+     "OSSwitchFiberEx",
+     "2a92e02f32c4f863"
+    ],
+    "801D81F4": [
+     6840,
+     36,
+     "OSClearContext",
+     "ddccedf9e19f8dce"
+    ],
+    "801D8218": [
+     6841,
+     188,
+     "",
+     "14759a4f52f2b21e"
+    ],
+    "801D82D4": [
+     6842,
+     608,
+     "OSDumpContext",
+     "d38a68d9ea4b75d1"
+    ],
+    "801D8534": [
+     6843,
+     132,
+     "",
+     "e27697253e715ac2"
+    ],
+    "801D85B8": [
+     6844,
+     72,
+     "__OSContextInit",
+     "b91535a2e965b191"
+    ],
+    "801D8600": [
+     6845,
+     140,
+     "JUTWarningConsole_f",
+     "dfd608c4abc0f0c9"
+    ],
+    "801D868C": [
+     6846,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "801D8690": [
+     6847,
+     300,
+     "OSPanic",
+     "1bbdfdc9991348d8"
+    ],
+    "801D87BC": [
+     6848,
+     648,
+     "OSSetErrorHandler",
+     "15f01c448fffd122"
+    ],
+    "801D8A44": [
+     6849,
+     752,
+     "__OSUnhandledException",
+     "bf660ddaddf5811e"
+    ],
+    "801D8D34": [
+     6850,
+     384,
+     "PackArgs",
+     "d1b927a585b3be8b"
+    ],
+    "801D8EB4": [
+     6851,
+     344,
+     "",
+     "c964230703c3b5b2"
+    ],
+    "801D900C": [
+     6852,
+     460,
+     "",
+     "f49d5d1909450b62"
+    ],
+    "801D91D8": [
+     6853,
+     40,
+     "",
+     "f6d2a4798492eb52"
+    ],
+    "801D9200": [
+     6854,
+     20,
+     "",
+     "280c1e4dc054853b"
+    ],
+    "801D9214": [
+     6855,
+     12,
+     "",
+     "d6f43fdb53f9159a"
+    ],
+    "801D9220": [
+     6856,
+     36,
+     "__OSGetExecParams",
+     "fa1e3ad4bbfdc753"
+    ],
+    "801D9244": [
+     6857,
+     8,
+     "",
+     "23fba6ebe71c3488"
+    ],
+    "801D924C": [
+     6858,
+     1644,
+     "",
+     "70cb663aba9e7336"
+    ],
+    "801D98B8": [
+     6859,
+     196,
+     "",
+     "cda91d38df54df06"
+    ],
+    "801D997C": [
+     6860,
+     276,
+     "",
+     "491ad873c3600631"
+    ],
+    "801D9A90": [
+     6861,
+     496,
+     "",
+     "44560ff6545e5032"
+    ],
+    "801D9C80": [
+     6862,
+     400,
+     "",
+     "7df48e5faf909684"
+    ],
+    "801D9E10": [
+     6863,
+     284,
+     "",
+     "f004e9581ad43b49"
+    ],
+    "801D9F2C": [
+     6864,
+     1192,
+     "",
+     "a62e6d87326da572"
+    ],
+    "801DA3D4": [
+     6865,
+     264,
+     "",
+     "1d6712b636d9d58e"
+    ],
+    "801DA4DC": [
+     6866,
+     2120,
+     "",
+     "0b22d49390be7cca"
+    ],
+    "801DAD24": [
+     6867,
+     480,
+     "__OSBootDol",
+     "e7c5ee762515f8d7"
+    ],
+    "801DAF04": [
+     6868,
+     948,
+     "",
+     "c93e54aa98ccbf04"
+    ],
+    "801DB2B8": [
+     6869,
+     272,
+     "",
+     "f1c3758bc4f6c03e"
+    ],
+    "801DB3C8": [
+     6870,
+     804,
+     "ScreenReport",
+     "afb14e62a7fd440d"
+    ],
+    "801DB6EC": [
+     6871,
+     252,
+     "ConfigureVideo",
+     "75398806f814cfea"
+    ],
+    "801DB7E8": [
+     6872,
+     516,
+     "OSFatal",
+     "ed226ae57c70d551"
+    ],
+    "801DB9EC": [
+     6873,
+     1536,
+     "Halt",
+     "f56537d61ca3a028"
+    ],
+    "801DBFEC": [
+     6874,
+     308,
+     "GetFontCode",
+     "e9d371cf1521d7a5"
+    ],
+    "801DC120": [
+     6875,
+     420,
+     "Decode",
+     "027dce032e923964"
+    ],
+    "801DC2C4": [
+     6876,
+     84,
+     "OSGetFontEncode",
+     "bbd60e5b7c725b52"
+    ],
+    "801DC318": [
+     6877,
+     128,
+     "OSSetFontEncode",
+     "6337907f0c6670aa"
+    ],
+    "801DC398": [
+     6878,
+     768,
+     "ReadFont",
+     "0785891922fc0a1e"
+    ],
+    "801DC698": [
+     6879,
+     296,
+     "OSLoadFont",
+     "ee097eed5af09fe8"
+    ],
+    "801DC7C0": [
+     6880,
+     252,
+     "ParseStringS",
+     "4b4a7517ea635133"
+    ],
+    "801DC8BC": [
+     6881,
+     444,
+     "ParseStringW",
+     "72ae36a5cdf8aa6e"
+    ],
+    "801DCA78": [
+     6882,
+     656,
+     "OSGetFontTexel",
+     "b1521fa045684833"
+    ],
+    "801DCD08": [
+     6883,
+     336,
+     "",
+     "468dcc927b83199b"
+    ],
+    "801DCE58": [
+     6884,
+     184,
+     "",
+     "0d2122a2521e06da"
+    ],
+    "801DCF10": [
+     6885,
+     20,
+     "OSDisableInterrupts",
+     "45249e6bbba287be"
+    ],
+    "801DCF24": [
+     6886,
+     20,
+     "OSEnableInterrupts",
+     "1d957a926a03f0c6"
+    ],
+    "801DCF38": [
+     6887,
+     36,
+     "OSRestoreInterrupts",
+     "410961fb0af12334"
+    ],
+    "801DCF5C": [
+     6888,
+     20,
+     "__OSSetInterruptHandler",
+     "f46d5ad8b7ced9de"
+    ],
+    "801DCF70": [
+     6889,
+     16,
+     "VMBASEGetVirtualAddrFromPageInMRAM",
+     "cafaa5a6545ea96a"
+    ],
+    "801DCF80": [
+     6890,
+     196,
+     "__OSInterruptInit",
+     "bcac24b036b6b0d1"
+    ],
+    "801DD044": [
+     6891,
+     604,
+     "",
+     "4fca6785b8451e69"
+    ],
+    "801DD2A0": [
+     6892,
+     128,
+     "__OSMaskInterrupts",
+     "f60271d2a25f6ef4"
+    ],
+    "801DD320": [
+     6893,
+     128,
+     "__OSUnmaskInterrupts",
+     "b0f14eb4f995cfef"
+    ],
+    "801DD3A0": [
+     6894,
+     676,
+     "__OSDispatchInterrupt",
+     "a23c4e51c0f72fa6"
+    ],
+    "801DD644": [
+     6895,
+     80,
+     "",
+     "8ff522c64479c6f8"
+    ],
+    "801DD694": [
+     6896,
+     4,
+     "",
+     "abd524a9450f6136"
+    ],
+    "801DD698": [
+     6897,
+     4,
+     "",
+     "abd524a9450f6136"
+    ],
+    "801DD69C": [
+     6898,
+     4,
+     "",
+     "abd524a9450f6136"
+    ],
+    "801E8078": [
+     7095,
+     68,
+     "AIRegisterDMACallback",
+     "87adc41e03d32470"
+    ],
+    "801E80BC": [
+     7096,
+     280,
+     "",
+     "be625129f2a00eab"
+    ],
+    "801E81D4": [
+     7097,
+     528,
+     "__VIInit",
+     "fee88498f5971421"
+    ],
+    "801E83E4": [
+     7098,
+     1352,
+     "",
+     "84148de18013b9c7"
+    ],
+    "801E892C": [
+     7099,
+     84,
+     "VIWaitForRetrace",
+     "715468ead78e6ce0"
+    ],
+    "801E8980": [
+     7100,
+     696,
+     "",
+     "84f947099bf4193a"
+    ],
+    "801E8C38": [
+     7101,
+     400,
+     "",
+     "bf366aaae2bf8cc0"
+    ],
+    "801E8DC8": [
+     7102,
+     1940,
+     "VIConfigure",
+     "3f761fe058e849dd"
+    ],
+    "801E955C": [
+     7103,
+     852,
+     "VIConfigurePan",
+     "8e471bbc0865e12b"
+    ],
+    "801E98B0": [
+     7104,
+     276,
+     "VIFlush",
+     "3027b14930f75d21"
+    ],
+    "801E99C4": [
+     7105,
+     108,
+     "VISetNextFrameBuffer",
+     "b970709b41053ab3"
+    ],
+    "801E9A30": [
+     7106,
+     120,
+     "VISetBlack",
+     "ddaa1932c3869be5"
+    ],
+    "801E9AA8": [
+     7107,
+     8,
+     "",
+     "bfe4128b7a69644a"
+    ],
+    "801E9AB0": [
+     7108,
+     156,
+     "VIGetNextField",
+     "16db9846886b9a6b"
+    ],
+    "801E9B4C": [
+     7109,
+     144,
+     "VIGetCurrentLine",
+     "281c919905437063"
+    ],
+    "801E9BDC": [
+     7110,
+     96,
+     "VIGetTvFormat",
+     "55450b61a68dfecb"
+    ],
+    "801E9C3C": [
+     7111,
+     96,
+     "",
+     "6e5b5da1f2f22819"
+    ],
+    "801E9C9C": [
+     7112,
+     60,
+     "VIGetDTVStatus",
+     "0057e16494994ce0"
+    ],
+    "801E9CD8": [
+     7113,
+     564,
+     "__VIDisplayPositionToXY",
+     "d1d11c82bb573eac"
+    ],
+    "801E9F0C": [
+     7114,
+     84,
+     "VIEnableDimming",
+     "3556a97c86f7c29d"
+    ],
+    "801E9F60": [
+     7115,
+     260,
+     "",
+     "1dd80eacb7481497"
+    ],
+    "801EA064": [
+     7116,
+     20,
+     "",
+     "bd2b767b30b6efd7"
+    ],
+    "801EA078": [
+     7117,
+     16,
+     "__VIResetSIIdle",
+     "bb1a5b30c2d7f437"
+    ],
+    "801EA088": [
+     7118,
+     16,
+     "__VIResetSIIdle",
+     "bb1a5b30c2d7f437"
+    ],
+    "801EA098": [
+     7119,
+     152,
+     "WaitMicroTime",
+     "ed7628ee22cd1d5b"
+    ],
+    "8021521C": [
+     7913,
+     28,
+     "",
+     "15f02f20373352f5"
+    ],
+    "80215238": [
+     7914,
+     4,
+     "",
+     "abd524a9450f6136"
+    ],
+    "8021523C": [
+     7915,
+     164,
+     "ISFS_WriteAsync",
+     "1c8071a49ad69a15"
+    ],
+    "802152E0": [
+     7916,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "802152E4": [
+     7917,
+     132,
+     "ISFS_CloseAsync",
+     "59d9a349923de64d"
+    ],
+    "80215368": [
+     7918,
+     144,
+     "",
+     "ed35a8ad2e9ef540"
+    ],
+    "802153F8": [
+     7919,
+     420,
+     "UpdateOrigin",
+     "7e72f3d6be7c514b"
+    ],
+    "8021559C": [
+     7920,
+     192,
+     "PADOriginCallback",
+     "050d40c96f52d462"
+    ],
+    "8021565C": [
+     7921,
+     200,
+     "PADOriginUpdateCallback",
+     "3b79cc5cbe2e6a31"
+    ],
+    "80215724": [
+     7922,
+     212,
+     "PADProbeCallback",
+     "8655b25037f1285e"
+    ],
+    "802157F8": [
+     7923,
+     800,
+     "PADTypeAndStatusCallback",
+     "a92df432c9dbdb7a"
+    ],
+    "80215B18": [
+     7924,
+     316,
+     "PADReceiveCheckCallback",
+     "88d3382fe85cf4b5"
+    ],
+    "80215C54": [
+     7925,
+     264,
+     "PADReset",
+     "ff54f63ec3443e33"
+    ],
+    "80215D5C": [
+     7926,
+     268,
+     "PADRecalibrate",
+     "d1c485ec0e73ca81"
+    ],
+    "80215E68": [
+     7927,
+     348,
+     "",
+     "f77d26a9d0e0ccbd"
+    ],
+    "80215FC4": [
+     7928,
+     736,
+     "PADRead",
+     "2f9dd7f63131056e"
+    ],
+    "802162A4": [
+     7929,
+     184,
+     "PADControlMotor",
+     "2f541a9dde54d0db"
+    ],
+    "8021635C": [
+     7930,
+     280,
+     "SPEC1_MakeStatus",
+     "58432dee0f76b39b"
+    ],
+    "80216474": [
+     7931,
+     280,
+     "SPEC1_MakeStatus",
+     "4bfbf659e284c09d"
+    ],
+    "8021658C": [
+     7932,
+     1408,
+     "SPEC2_MakeStatus",
+     "73561ae5459dda15"
+    ],
+    "80216B0C": [
+     7933,
+     200,
+     "OnShutdown",
+     "fe36dd32e830a1b3"
+    ],
+    "80216BD4": [
+     7934,
+     96,
+     "SamplingHandler",
+     "78e05a42b0a8ba85"
+    ],
+    "80216C34": [
+     7935,
+     92,
+     "__PADDisableRecalibration",
+     "31a99f2e2f7156be"
+    ],
+    "80216C90": [
+     7936,
+     48,
+     "JKRSolidHeap::do_getSize(void",
+     "8770161376feaa01"
+    ],
+    "80216CC0": [
+     7937,
+     48,
+     "JKRSolidHeap::do_getSize(void",
+     "8770161376feaa01"
+    ],
+    "80216CF0": [
+     7938,
+     808,
+     "",
+     "fe4e7252d60f4665"
+    ],
+    "80217018": [
+     7939,
+     476,
+     "",
+     "97e282834fa1815e"
+    ],
+    "802171F4": [
+     7940,
+     260,
+     "WPADiRadioSensitivity",
+     "bd964f13f3fdf8a1"
+    ],
+    "802172F8": [
+     7941,
+     2988,
+     "IsControllerDataChanged",
+     "d4f7db6828141812"
+    ],
+    "80217EA4": [
+     7942,
+     268,
+     "",
+     "2b8c6e3dd1399b3a"
+    ],
+    "80217FB0": [
+     7943,
+     388,
+     "",
+     "1b08f3a2fe2e4513"
+    ],
+    "80218134": [
+     7944,
+     1832,
+     "",
+     "79109cc6cfb701cf"
+    ],
+    "8021885C": [
+     7945,
+     32,
+     "",
+     "b2013b95352eeba0"
+    ],
+    "8021887C": [
+     7946,
+     628,
+     "",
+     "ff24f171a92da3d6"
+    ],
+    "80218AF0": [
+     7947,
+     528,
+     "",
+     "a7ab162ad5eee5e5"
+    ],
+    "80218D00": [
+     7948,
+     84,
+     "",
+     "0a8758d3e7b12711"
+    ],
+    "80218D54": [
+     7949,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "80218D58": [
+     7950,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "80218D5C": [
+     7951,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "80218D60": [
+     7952,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "80218D64": [
+     7953,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "80218D68": [
+     7954,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "80218D6C": [
+     7955,
+     68,
+     "WPADGetRadioSensitivity",
+     "c8fee9c2b05e9a69"
+    ],
+    "80218DB0": [
+     7956,
+     52,
+     "WPADGetSpeakerVolume",
+     "ca1e130f0e6e465a"
+    ],
+    "80218DE4": [
+     7957,
+     212,
+     "",
+     "ccc829c95c6ba0b6"
+    ],
+    "80218EB8": [
+     7958,
+     228,
+     "",
+     "a5e78ece681d6ab9"
+    ],
+    "80218F9C": [
+     7959,
+     2280,
+     "",
+     "8b2eef97bad9e5a8"
+    ],
+    "80219884": [
+     7960,
+     256,
+     "WPADiRetrieveChannel",
+     "028abbc53499c54e"
+    ],
+    "80219984": [
+     7961,
+     1140,
+     "",
+     "56acc7df6f717b59"
+    ],
+    "80219DF8": [
+     7962,
+     108,
+     "WPADiRecvCallback",
+     "4588583dd0fc2003"
+    ],
+    "80219E64": [
+     7963,
+     216,
+     "WPADGetAccGravityUnit",
+     "6e2c3938b16de3aa"
+    ],
+    "80219F3C": [
+     7964,
+     32,
+     "",
+     "b0d3a417dc3541a6"
+    ],
+    "80219F5C": [
+     7965,
+     4,
+     "",
+     "abd524a9450f6136"
+    ],
+    "80219F60": [
+     7966,
+     196,
+     "",
+     "5d5870c6198533c6"
+    ],
+    "8021A024": [
+     7967,
+     140,
+     "WPADProbe",
+     "fa97df42fcd8d484"
+    ],
+    "8021A0B0": [
+     7968,
+     104,
+     "WPADSetExtensionCallback",
+     "05e04fbbe782a028"
+    ],
+    "8021A118": [
+     7969,
+     104,
+     "WPADSetExtensionCallback",
+     "05e04fbbe782a028"
+    ],
+    "8021A180": [
+     7970,
+     104,
+     "WPADSetExtensionCallback",
+     "05e04fbbe782a028"
+    ],
+    "8021A1E8": [
+     7971,
+     72,
+     "",
+     "59675bbef8c0bee3"
+    ],
+    "8021A230": [
+     7972,
+     180,
+     "",
+     "396b4125e52c29da"
+    ],
+    "8021A2E4": [
+     7973,
+     84,
+     "",
+     "a5de42c84c454978"
+    ],
+    "8021A338": [
+     7974,
+     544,
+     "",
+     "04f57676259b77b7"
+    ],
+    "8021A558": [
+     7975,
+     204,
+     "WPADControlMotor",
+     "e20edc5f82a91d55"
+    ],
+    "8021A624": [
+     7976,
+     52,
+     "WPADEnableMotor",
+     "27395156de4c2feb"
+    ],
+    "8021A658": [
+     7977,
+     52,
+     "WPADIsMotorEnabled",
+     "dea718c4006f7569"
+    ],
+    "8021A68C": [
+     7978,
+     488,
+     "",
+     "d861362f889d286a"
+    ],
+    "8021A874": [
+     7979,
+     172,
+     "WPADSaveConfig",
+     "74d2750edd47f1e8"
+    ],
+    "8021A920": [
+     7980,
+     416,
+     "",
+     "9086a92fa82f311e"
+    ],
+    "8021AAC0": [
+     7981,
+     380,
+     "WPADSetAutoSamplingBuf",
+     "bfe98183fd310014"
+    ],
+    "8021AC3C": [
+     7982,
+     196,
+     "WPADiExcludeButton",
+     "48fea4a244b9d595"
+    ],
+    "8021AD00": [
+     7983,
+     384,
+     "",
+     "77cb3dff0e5e21c9"
+    ],
+    "8021AE80": [
+     7984,
+     68,
+     "WPADIsDpdEnabled",
+     "bf2b193de75829c3"
+    ],
+    "8021AEC4": [
+     7985,
+     5660,
+     "",
+     "ce2e81f60b0c9f9a"
+    ],
+    "8021C4E0": [
+     7986,
+     52,
+     "WPADGetSpeakerVolume",
+     "ca1e130f0e6e465a"
+    ],
+    "8021C514": [
+     7987,
+     80,
+     "",
+     "ac53c45671891601"
+    ],
+    "8021C564": [
+     7988,
+     312,
+     "IsBusyStream",
+     "af92cc4c3908d334"
+    ],
+    "8021C69C": [
+     7989,
+     132,
+     "WPADCanSendStreamData",
+     "629fa747ba181579"
+    ],
+    "8021C720": [
+     7990,
+     528,
+     "",
+     "0ad286846e9143bb"
+    ],
+    "8021C930": [
+     7991,
+     8,
+     "",
+     "70ceb3cd46b598e3"
+    ],
+    "8021C938": [
+     7992,
+     68,
+     "WPADIsDpdEnabled",
+     "bf2b193de75829c3"
+    ],
+    "8021C97C": [
+     7993,
+     48,
+     "",
+     "dfefcdc8071b1c96"
+    ],
+    "8021C9AC": [
+     7994,
+     4220,
+     "",
+     "7c21e62d948c8ced"
+    ],
+    "8021DA28": [
+     7995,
+     564,
+     "",
+     "2d213d04fa2689c9"
+    ],
+    "8021DC5C": [
+     7996,
+     544,
+     "",
+     "3bbe6d610cc7276e"
+    ],
+    "8021DE7C": [
+     7997,
+     436,
+     "",
+     "ab28426134116053"
+    ],
+    "8021E030": [
+     7998,
+     440,
+     "",
+     "24ca44f565627e47"
+    ],
+    "8021E1E8": [
+     7999,
+     428,
+     "",
+     "6d46ee4a4efdc4b0"
+    ],
+    "8021E394": [
+     8000,
+     136,
+     "",
+     "144daf022506e0c9"
+    ],
+    "8021E41C": [
+     8001,
+     96,
+     "WPADiClearQueue",
+     "fd261497d6373afa"
+    ],
+    "8021E47C": [
+     8002,
+     336,
+     "",
+     "45c3da4785daabfc"
+    ],
+    "8021E5CC": [
+     8003,
+     2792,
+     "",
+     "ca22657511103c02"
+    ],
+    "8021F0B4": [
+     8004,
+     1260,
+     "",
+     "e74b8b3348a27772"
+    ],
+    "8021F5A0": [
+     8005,
+     752,
+     "",
+     "26ca1a1d5cda4a47"
+    ],
+    "8021F890": [
+     8006,
+     400,
+     "getGameInfo",
+     "0fbc694fc604d9f0"
+    ],
+    "802258F4": [
+     8044,
+     404,
+     "",
+     "5eb8ec0ef39f44a5"
+    ],
+    "80225A88": [
+     8045,
+     292,
+     "",
+     "a897d27470cc8c6f"
+    ],
+    "80225BAC": [
+     8046,
+     1600,
+     "",
+     "a8b1e46e0679fdb1"
+    ],
+    "802261EC": [
+     8047,
+     488,
+     "",
+     "7389553172054c35"
+    ],
+    "802263D4": [
+     8048,
+     552,
+     "",
+     "78df686ef8bfeb8c"
+    ],
+    "802265FC": [
+     8049,
+     436,
+     "",
+     "2bcec1266e39c927"
+    ],
+    "802267B0": [
+     8050,
+     372,
+     "select_1obj_continue",
+     "f6afb1ca82cfda8d"
+    ],
+    "80226924": [
+     8051,
+     1000,
+     "",
+     "03f6ddabafb1b81b"
+    ],
+    "80226D0C": [
+     8052,
+     1112,
+     "",
+     "814665c4ea6c525b"
+    ],
+    "80227164": [
+     8053,
+     296,
+     "",
+     "5a95f2addcac8cdc"
+    ],
+    "8022728C": [
+     8054,
+     548,
+     "",
+     "6f31ceadb3a0df63"
+    ],
+    "802274B0": [
+     8055,
+     632,
+     "",
+     "836ca642e985d26a"
+    ],
+    "80227728": [
+     8056,
+     1836,
+     "",
+     "8c2d8b53fbb1d30a"
+    ],
+    "80227E54": [
+     8057,
+     740,
+     "",
+     "f3a6a028518ee8d5"
+    ],
+    "80228138": [
+     8058,
+     28,
+     "",
+     "47808b2ea73ee502"
+    ],
+    "80228154": [
+     8059,
+     28,
+     "",
+     "47808b2ea73ee502"
+    ],
+    "80228170": [
+     8060,
+     728,
+     "",
+     "67e53209909173e3"
+    ],
+    "80228448": [
+     8061,
+     124,
+     "",
+     "100e6b376447a8b3"
+    ],
+    "802284C4": [
+     8062,
+     252,
+     "EUARTInit",
+     "8dc2ddddc263f9cc"
+    ],
+    "802285C0": [
+     8063,
+     72,
+     "InitializeUART",
+     "fe45c1299c670722"
+    ],
+    "80228608": [
+     8064,
+     556,
+     "WriteUARTN",
+     "509f01bddf7e3565"
+    ],
+    "80228834": [
+     8065,
+     168,
+     "USB_LOG",
+     "1d36fe0979ca3e36"
+    ],
+    "802288DC": [
+     8066,
+     172,
+     "USB_ERR",
+     "8003b8c5e50356be"
+    ],
+    "80228988": [
+     8067,
+     248,
+     "IUSB_OpenLib",
+     "42c89c40c3cf1ee5"
+    ],
+    "80228A80": [
+     8068,
+     8,
+     "",
+     "645c68e38cf61855"
+    ]
+   },
+   "game_id": "RSBE01",
+   "key_counts": {
+    "0057e16494994ce0": 1,
+    "027dce032e923964": 1,
+    "028abbc53499c54e": 1,
+    "03f6ddabafb1b81b": 1,
+    "04354ac6f19c51a6": 9,
+    "04f57676259b77b7": 1,
+    "050d40c96f52d462": 1,
+    "05e04fbbe782a028": 3,
+    "0785891922fc0a1e": 1,
+    "0a8758d3e7b12711": 1,
+    "0ad286846e9143bb": 1,
+    "0b22d49390be7cca": 1,
+    "0bb7347a7e5212c8": 1,
+    "0d2122a2521e06da": 1,
+    "0fbc694fc604d9f0": 1,
+    "100e6b376447a8b3": 1,
+    "144daf022506e0c9": 1,
+    "14759a4f52f2b21e": 1,
+    "15f01c448fffd122": 1,
+    "15f02f20373352f5": 2,
+    "16db9846886b9a6b": 1,
+    "1923a0beeec2413c": 1,
+    "1b08f3a2fe2e4513": 1,
+    "1bbdfdc9991348d8": 1,
+    "1c8071a49ad69a15": 2,
+    "1cec51fe1609a705": 1,
+    "1d36fe0979ca3e36": 1,
+    "1d6712b636d9d58e": 1,
+    "1d957a926a03f0c6": 1,
+    "1dd80eacb7481497": 1,
+    "23fba6ebe71c3488": 17,
+    "24ca44f565627e47": 1,
+    "26ca1a1d5cda4a47": 1,
+    "27395156de4c2feb": 1,
+    "280c1e4dc054853b": 1,
+    "281c919905437063": 1,
+    "2a92e02f32c4f863": 1,
+    "2b8c6e3dd1399b3a": 1,
+    "2bcec1266e39c927": 1,
+    "2c060cdac144f31b": 1,
+    "2d213d04fa2689c9": 1,
+    "2f541a9dde54d0db": 1,
+    "2f9dd7f63131056e": 1,
+    "3027b14930f75d21": 1,
+    "31a99f2e2f7156be": 1,
+    "3556a97c86f7c29d": 1,
+    "396b4125e52c29da": 1,
+    "3b79cc5cbe2e6a31": 1,
+    "3bbe6d610cc7276e": 1,
+    "3f761fe058e849dd": 1,
+    "410961fb0af12334": 1,
+    "42c89c40c3cf1ee5": 1,
+    "44560ff6545e5032": 1,
+    "44dd07c625df2cff": 1,
+    "45249e6bbba287be": 1,
+    "4588583dd0fc2003": 1,
+    "45c3da4785daabfc": 1,
+    "468dcc927b83199b": 1,
+    "47808b2ea73ee502": 2,
+    "48bc37f1abe4a21b": 1,
+    "48fea4a244b9d595": 1,
+    "491ad873c3600631": 1,
+    "4b4a7517ea635133": 1,
+    "4bfbf659e284c09d": 1,
+    "4fca6785b8451e69": 1,
+    "509f01bddf7e3565": 1,
+    "55450b61a68dfecb": 1,
+    "56acc7df6f717b59": 1,
+    "58432dee0f76b39b": 1,
+    "59675bbef8c0bee3": 1,
+    "59d9a349923de64d": 1,
+    "5a95f2addcac8cdc": 1,
+    "5d5870c6198533c6": 1,
+    "5eb8ec0ef39f44a5": 1,
+    "629fa747ba181579": 1,
+    "6337907f0c6670aa": 1,
+    "645c68e38cf61855": 204,
+    "67e53209909173e3": 1,
+    "6d46ee4a4efdc4b0": 1,
+    "6e2c3938b16de3aa": 1,
+    "6e50e87a3cc0663e": 1,
+    "6e5b5da1f2f22819": 1,
+    "6f31ceadb3a0df63": 1,
+    "70cb663aba9e7336": 1,
+    "70ceb3cd46b598e3": 7,
+    "715468ead78e6ce0": 1,
+    "72ae36a5cdf8aa6e": 1,
+    "73561ae5459dda15": 1,
+    "7389553172054c35": 1,
+    "74d2750edd47f1e8": 1,
+    "75398806f814cfea": 1,
+    "77cb3dff0e5e21c9": 1,
+    "78df686ef8bfeb8c": 1,
+    "78e05a42b0a8ba85": 1,
+    "79109cc6cfb701cf": 1,
+    "7c21e62d948c8ced": 1,
+    "7df48e5faf909684": 1,
+    "7e72f3d6be7c514b": 1,
+    "8003b8c5e50356be": 1,
+    "814665c4ea6c525b": 1,
+    "836ca642e985d26a": 1,
+    "84148de18013b9c7": 1,
+    "84f947099bf4193a": 1,
+    "8655b25037f1285e": 1,
+    "8770161376feaa01": 3,
+    "87adc41e03d32470": 7,
+    "88d3382fe85cf4b5": 1,
+    "8b2eef97bad9e5a8": 1,
+    "8c2d8b53fbb1d30a": 1,
+    "8dc2ddddc263f9cc": 1,
+    "8e471bbc0865e12b": 1,
+    "8ff522c64479c6f8": 2,
+    "9086a92fa82f311e": 1,
+    "97e282834fa1815e": 1,
+    "a23c4e51c0f72fa6": 1,
+    "a5de42c84c454978": 1,
+    "a5e78ece681d6ab9": 1,
+    "a62e6d87326da572": 1,
+    "a6483db2c3ee34aa": 2,
+    "a7ab162ad5eee5e5": 1,
+    "a897d27470cc8c6f": 1,
+    "a8b1e46e0679fdb1": 1,
+    "a92df432c9dbdb7a": 1,
+    "a93dddc69f4f9823": 115,
+    "ab28426134116053": 1,
+    "abd524a9450f6136": 541,
+    "ac53c45671891601": 1,
+    "af92cc4c3908d334": 1,
+    "afb14e62a7fd440d": 1,
+    "b0d3a417dc3541a6": 1,
+    "b0f14eb4f995cfef": 1,
+    "b1521fa045684833": 1,
+    "b15927f0e057bf68": 1,
+    "b2013b95352eeba0": 6,
+    "b8c346d5a1fb1dfe": 1,
+    "b91535a2e965b191": 1,
+    "b970709b41053ab3": 1,
+    "bb1a5b30c2d7f437": 4,
+    "bbd60e5b7c725b52": 1,
+    "bcac24b036b6b0d1": 1,
+    "bd2b767b30b6efd7": 1,
+    "bd964f13f3fdf8a1": 1,
+    "be625129f2a00eab": 1,
+    "bf2b193de75829c3": 2,
+    "bf366aaae2bf8cc0": 1,
+    "bf660ddaddf5811e": 1,
+    "bfe4128b7a69644a": 49,
+    "bfe98183fd310014": 1,
+    "c4f81a75e70c6aa6": 1,
+    "c7e73de5546277c8": 1,
+    "c8fee9c2b05e9a69": 1,
+    "c93e54aa98ccbf04": 1,
+    "c964230703c3b5b2": 1,
+    "ca1e130f0e6e465a": 2,
+    "ca22657511103c02": 1,
+    "cafaa5a6545ea96a": 1,
+    "ccc829c95c6ba0b6": 1,
+    "cda91d38df54df06": 1,
+    "ce2e81f60b0c9f9a": 1,
+    "ce70f28c8227b7fb": 1,
+    "d1b927a585b3be8b": 1,
+    "d1c485ec0e73ca81": 1,
+    "d1d11c82bb573eac": 1,
+    "d38a68d9ea4b75d1": 1,
+    "d4f7db6828141812": 1,
+    "d6f43fdb53f9159a": 15,
+    "d861362f889d286a": 1,
+    "d865bd06e9ba0e9e": 1,
+    "ddaa1932c3869be5": 1,
+    "ddccedf9e19f8dce": 1,
+    "dea718c4006f7569": 1,
+    "dfd608c4abc0f0c9": 1,
+    "dfefcdc8071b1c96": 1,
+    "e1276c2216d043b2": 1,
+    "e20edc5f82a91d55": 1,
+    "e27697253e715ac2": 1,
+    "e74b8b3348a27772": 1,
+    "e7c5ee762515f8d7": 1,
+    "e9d371cf1521d7a5": 1,
+    "ed226ae57c70d551": 1,
+    "ed35a8ad2e9ef540": 1,
+    "ed7628ee22cd1d5b": 1,
+    "edaf37302bdab6c7": 1,
+    "ee097eed5af09fe8": 1,
+    "f004e9581ad43b49": 1,
+    "f1c3758bc4f6c03e": 1,
+    "f3a6a028518ee8d5": 1,
+    "f46d5ad8b7ced9de": 1,
+    "f49d5d1909450b62": 1,
+    "f56537d61ca3a028": 1,
+    "f60271d2a25f6ef4": 1,
+    "f6afb1ca82cfda8d": 1,
+    "f6d2a4798492eb52": 1,
+    "f77d26a9d0e0ccbd": 1,
+    "fa1e3ad4bbfdc753": 1,
+    "fa97df42fcd8d484": 1,
+    "fb2c2005760d81c5": 1,
+    "fd261497d6373afa": 1,
+    "fe36dd32e830a1b3": 1,
+    "fe45c1299c670722": 1,
+    "fe4e7252d60f4665": 1,
+    "fee88498f5971421": 1,
+    "ff24f171a92da3d6": 1,
+    "ff54f63ec3443e33": 1
+   },
+   "r13": 2153399328,
+   "readers": {
+    "funcs": [
+     [
+      "801D6168",
+      [
+       119,
+       123,
+       125,
+       127,
+       129,
+       131,
+       133,
+       135,
+       137,
+       139,
+       141,
+       143,
+       145,
+       147,
+       149
+      ]
+     ],
+     [
+      "801D6410",
+      [
+       0
+      ]
+     ],
+     [
+      "801D6424",
+      [
+       0
+      ]
+     ]
+    ],
+    "off": -15840
+   },
+   "sig_counts": {
+    "AIRegisterDMACallback": 7,
+    "ConfigureVideo": 1,
+    "DMAErrorHandler": 1,
+    "Decode": 1,
+    "EUARTInit": 1,
+    "GetFontCode": 1,
+    "Halt": 1,
+    "ISFS_CloseAsync": 1,
+    "ISFS_WriteAsync": 2,
+    "IUSB_OpenLib": 1,
+    "InitializeUART": 1,
+    "IsBusyStream": 1,
+    "IsControllerDataChanged": 1,
+    "JKRSolidHeap::do_getSize(void": 3,
+    "JUTWarningConsole_f": 1,
+    "LCQueueWait": 1,
+    "LCStoreBlocks": 2,
+    "LCStoreData": 2,
+    "OSClearContext": 1,
+    "OSDisableInterrupts": 1,
+    "OSDumpContext": 1,
+    "OSEnableInterrupts": 1,
+    "OSExceptionInit": 1,
+    "OSFatal": 1,
+    "OSGetFontEncode": 1,
+    "OSGetFontTexel": 1,
+    "OSLoadFont": 1,
+    "OSPanic": 1,
+    "OSRestoreInterrupts": 1,
+    "OSSaveContext": 1,
+    "OSSetCurrentContext": 1,
+    "OSSetErrorHandler": 1,
+    "OSSetFontEncode": 1,
+    "OSSwitchFiber": 1,
+    "OSSwitchFiberEx": 1,
+    "OnShutdown": 3,
+    "PADControlMotor": 1,
+    "PADOriginCallback": 1,
+    "PADOriginUpdateCallback": 1,
+    "PADProbeCallback": 1,
+    "PADRead": 1,
+    "PADRecalibrate": 1,
+    "PADReceiveCheckCallback": 1,
+    "PADReset": 1,
+    "PADTypeAndStatusCallback": 1,
+    "PackArgs": 1,
+    "ParseStringS": 1,
+    "ParseStringW": 1,
+    "ReadFont": 1,
+    "SPEC1_MakeStatus": 2,
+    "SPEC2_MakeStatus": 1,
+    "SamplingHandler": 1,
+    "ScreenReport": 1,
+    "USB_ERR": 1,
+    "USB_LOG": 1,
+    "UpdateOrigin": 1,
+    "VIConfigure": 1,
+    "VIConfigurePan": 1,
+    "VIEnableDimming": 1,
+    "VIFlush": 1,
+    "VIGetCurrentLine": 1,
+    "VIGetDTVStatus": 1,
+    "VIGetNextField": 1,
+    "VIGetTvFormat": 1,
+    "VISetBlack": 1,
+    "VISetNextFrameBuffer": 1,
+    "VIWaitForRetrace": 1,
+    "VMBASEGetVirtualAddrFromPageInMRAM": 2,
+    "WPADCanSendStreamData": 1,
+    "WPADControlMotor": 1,
+    "WPADEnableMotor": 1,
+    "WPADGetAccGravityUnit": 1,
+    "WPADGetRadioSensitivity": 1,
+    "WPADGetSpeakerVolume": 2,
+    "WPADIsDpdEnabled": 2,
+    "WPADIsMotorEnabled": 1,
+    "WPADProbe": 1,
+    "WPADSaveConfig": 1,
+    "WPADSetAutoSamplingBuf": 1,
+    "WPADSetExtensionCallback": 3,
+    "WPADiClearQueue": 1,
+    "WPADiExcludeButton": 1,
+    "WPADiRadioSensitivity": 1,
+    "WPADiRecvCallback": 1,
+    "WPADiRetrieveChannel": 1,
+    "WaitMicroTime": 1,
+    "WriteUARTN": 1,
+    "__OSBootDol": 1,
+    "__OSCacheInit": 1,
+    "__OSContextInit": 1,
+    "__OSDispatchInterrupt": 1,
+    "__OSGetExecParams": 1,
+    "__OSInterruptInit": 1,
+    "__OSLoadFPUContext": 1,
+    "__OSMaskInterrupts": 1,
+    "__OSSaveFPUContext": 1,
+    "__OSSetInterruptHandler": 2,
+    "__OSUnhandledException": 1,
+    "__OSUnmaskInterrupts": 1,
+    "__PADDisableRecalibration": 1,
+    "__VIDisplayPositionToXY": 1,
+    "__VIInit": 1,
+    "__VIResetSIIdle": 4,
+    "getGameInfo": 1,
+    "select_1obj_continue": 1
+   }
+  },
+  "melee": {
+   "addrs": {
+    "OSEnableInterrupts": [
+     "func",
+     "80347378"
+    ],
+    "OSExceptionTable": [
+     "data",
+     "804D7348"
+    ],
+    "OSInitContext": [
+     "func",
+     "80345278"
+    ],
+    "OSLoadContext": [
+     "func",
+     "80345174"
+    ],
+    "OSPanic": [
+     "func",
+     "80345728"
+    ],
+    "OSReport": [
+     "func",
+     "803456A8"
+    ],
+    "OSSaveContext": [
+     "func",
+     "803450F4"
+    ],
+    "PADControlMotor": [
+     "func",
+     "8034DEBC"
+    ],
+    "PADInit": [
+     "func",
+     "8034D7EC"
+    ],
+    "PADRead": [
+     "func",
+     "8034DA00"
+    ],
+    "PADRecalibrate": [
+     "func",
+     "8034D6E8"
+    ],
+    "PADReset": [
+     "func",
+     "8034D5E8"
+    ],
+    "VIGetRetraceCount": [
+     "func",
+     "8035017C"
+    ]
+   },
+   "count": 19960,
+   "funcs": {
+    "8034330C": [
+     18409,
+     640,
+     "OSExceptionInit",
+     "8d215c6a301e3b20"
+    ],
+    "803435B4": [
+     18412,
+     28,
+     "__OSSetExceptionHandler",
+     "acc2dbbed448a757"
+    ],
+    "803435D0": [
+     18413,
+     20,
+     "__OSGetExceptionHandler",
+     "bcf1853b2226969a"
+    ],
+    "80344A5C": [
+     18454,
+     36,
+     "LCStoreBlocks",
+     "0b1a53a5ebe11cf3"
+    ],
+    "80344A80": [
+     18455,
+     172,
+     "",
+     "60436faaf5b0b3d0"
+    ],
+    "80344B2C": [
+     18456,
+     24,
+     "",
+     "dc527e47b3e88bdc"
+    ],
+    "80344B44": [
+     18457,
+     152,
+     "L2GlobalInvalidate",
+     "14ceea97914bd4b1"
+    ],
+    "80344BDC": [
+     18458,
+     352,
+     "",
+     "aa76e01335582a6b"
+    ],
+    "80344D3C": [
+     18459,
+     244,
+     "",
+     "b5fba23fcc570b27"
+    ],
+    "80344E30": [
+     18460,
+     292,
+     "__OSLoadFPUContext",
+     "48bc37f1abe4a21b"
+    ],
+    "80344F54": [
+     18461,
+     296,
+     "__OSSaveFPUContext",
+     "ce70f28c8227b7fb"
+    ],
+    "8034507C": [
+     18462,
+     8,
+     "",
+     "515fcf9f257322d5"
+    ],
+    "80345084": [
+     18463,
+     8,
+     "",
+     "edaf37302bdab6c7"
+    ],
+    "8034508C": [
+     18464,
+     92,
+     "OSSetCurrentContext",
+     "d865bd06e9ba0e9e"
+    ],
+    "803450E8": [
+     18465,
+     12,
+     "",
+     "04354ac6f19c51a6"
+    ],
+    "803450F4": [
+     18466,
+     128,
+     "OSSaveContext",
+     "1923a0beeec2413c"
+    ],
+    "80345174": [
+     18467,
+     216,
+     "",
+     "0d3322176e61f364"
+    ],
+    "8034524C": [
+     18468,
+     8,
+     "",
+     "c4f81a75e70c6aa6"
+    ],
+    "80345254": [
+     18469,
+     36,
+     "OSClearContext",
+     "57ce14b3e49ee5ca"
+    ],
+    "80345278": [
+     18470,
+     188,
+     "",
+     "14759a4f52f2b21e"
+    ],
+    "80345334": [
+     18471,
+     680,
+     "OSDumpContext",
+     "6aa98d73fbc0fb73"
+    ],
+    "803455DC": [
+     18472,
+     132,
+     "",
+     "e27697253e715ac2"
+    ],
+    "80345660": [
+     18473,
+     72,
+     "__OSContextInit",
+     "c357f8b526adf10b"
+    ],
+    "803456A8": [
+     18474,
+     128,
+     "OSReport",
+     "0feaeb0966716580"
+    ],
+    "80345728": [
+     18475,
+     300,
+     "",
+     "ca91dde2f273c02d"
+    ],
+    "80345854": [
+     18476,
+     28,
+     "",
+     "68c4ca0b68a48024"
+    ],
+    "80345870": [
+     18477,
+     512,
+     "",
+     "8402fe71ec3e3776"
+    ],
+    "80345A70": [
+     18478,
+     244,
+     "",
+     "fe636985a7c37eb0"
+    ],
+    "80345B64": [
+     18479,
+     604,
+     "",
+     "8b4e48b689f3a09e"
+    ],
+    "80345DC0": [
+     18480,
+     160,
+     "",
+     "89fc4e3bc7d77f5a"
+    ],
+    "80345E60": [
+     18481,
+     236,
+     "",
+     "06163589cebdb383"
+    ],
+    "80345F4C": [
+     18482,
+     520,
+     "",
+     "38e65aaf51f7f215"
+    ],
+    "80346154": [
+     18483,
+     72,
+     "EXIClearInterrupts",
+     "b0515657ae81a260"
+    ],
+    "8034619C": [
+     18484,
+     124,
+     "",
+     "9575a5e2418b5edd"
+    ],
+    "80346218": [
+     18485,
+     372,
+     "",
+     "53f45a100f30cedf"
+    ],
+    "8034638C": [
+     18486,
+     128,
+     "",
+     "8a4d9c719c4ce960"
+    ],
+    "8034640C": [
+     18487,
+     180,
+     "",
+     "ae5bf7d90f63e9f6"
+    ],
+    "803467B4": [
+     18491,
+     272,
+     "",
+     "1fc8a2501019c0db"
+    ],
+    "803468C4": [
+     18492,
+     200,
+     "",
+     "b40c149a74220750"
+    ],
+    "8034698C": [
+     18493,
+     536,
+     "",
+     "4b0836ff66875114"
+    ],
+    "80346BA4": [
+     18494,
+     200,
+     "",
+     "39aa09d931e89df9"
+    ],
+    "80346C6C": [
+     18495,
+     276,
+     "",
+     "12acee0a7adde42d"
+    ],
+    "80346D80": [
+     18496,
+     244,
+     "",
+     "be59aad3d0b55551"
+    ],
+    "80346E74": [
+     18497,
+     220,
+     "",
+     "29b23c0c2f963f9c"
+    ],
+    "80346F50": [
+     18498,
+     24,
+     "",
+     "aa44fc1741ffcbd9"
+    ],
+    "80346F68": [
+     18499,
+     40,
+     "",
+     "60e2caf4a4633d26"
+    ],
+    "80346F90": [
+     18500,
+     892,
+     "",
+     "0b493da546f90422"
+    ],
+    "8034730C": [
+     18501,
+     88,
+     "OSGetFontEncode",
+     "401949d9ba0760b3"
+    ],
+    "80347364": [
+     18502,
+     20,
+     "OSDisableInterrupts",
+     "45249e6bbba287be"
+    ],
+    "80347378": [
+     18503,
+     20,
+     "OSEnableInterrupts",
+     "1d957a926a03f0c6"
+    ],
+    "8034738C": [
+     18504,
+     36,
+     "OSRestoreInterrupts",
+     "9e3ea0c11a1ebaef"
+    ],
+    "803473B0": [
+     18505,
+     28,
+     "__OSSetInterruptHandler",
+     "1b2e95d0899d1844"
+    ],
+    "803473CC": [
+     18506,
+     20,
+     "__OSGetInterruptHandler",
+     "7f666e4573475713"
+    ],
+    "803473E0": [
+     18507,
+     116,
+     "__OSInterruptInit",
+     "c0087eae6ac578cb"
+    ],
+    "80347454": [
+     18508,
+     728,
+     "SetInterruptMask",
+     "729c6c0bcbb4a230"
+    ],
+    "8034772C": [
+     18509,
+     136,
+     "",
+     "0c935f55f37bbdbc"
+    ],
+    "803477B4": [
+     18510,
+     136,
+     "",
+     "15cbb263a7c801b7"
+    ],
+    "8034783C": [
+     18511,
+     836,
+     "",
+     "a0de5a7103bfde73"
+    ],
+    "80347B80": [
+     18512,
+     76,
+     "",
+     "7dbc2c8daa133768"
+    ],
+    "80347BCC": [
+     18513,
+     24,
+     "__OSModuleInit",
+     "251abb325e0e6e96"
+    ],
+    "80347BE4": [
+     18514,
+     12,
+     "",
+     "04354ac6f19c51a6"
+    ],
+    "80347BF0": [
+     18515,
+     12,
+     "",
+     "04354ac6f19c51a6"
+    ],
+    "8034C8BC": [
+     18605,
+     512,
+     "",
+     "0efe4f2c7ecbc730"
+    ],
+    "8034CABC": [
+     18606,
+     32,
+     "IFFifoAlloc",
+     "1707cab3fa83e199"
+    ],
+    "8034CADC": [
+     18607,
+     84,
+     "__init_cpp",
+     "75802f3b798f641e"
+    ],
+    "8034CB30": [
+     18608,
+     32,
+     "IFFifoAlloc",
+     "1707cab3fa83e199"
+    ],
+    "8034CB50": [
+     18609,
+     304,
+     "",
+     "843d1ac3dba1fc10"
+    ],
+    "8034CC80": [
+     18610,
+     264,
+     "",
+     "0cc6bba002835f6b"
+    ],
+    "8034CD88": [
+     18611,
+     420,
+     "UpdateOrigin",
+     "b1d3b7be5a28b576"
+    ],
+    "8034CF2C": [
+     18612,
+     196,
+     "PADOriginCallback",
+     "49d002a92e5bb893"
+    ],
+    "8034CFF0": [
+     18613,
+     192,
+     "",
+     "0e8dcd62d737c705"
+    ],
+    "8034D0B0": [
+     18614,
+     216,
+     "PADProbeCallback",
+     "eb11400f0efb0017"
+    ],
+    "8034D188": [
+     18615,
+     812,
+     "PADTypeAndStatusCallback",
+     "a254db6b3a3b1a4c"
+    ],
+    "8034D4B4": [
+     18616,
+     308,
+     "",
+     "00514ea4c3c72b77"
+    ],
+    "8034D5E8": [
+     18617,
+     256,
+     "",
+     "3af3508dcb077a97"
+    ],
+    "8034D6E8": [
+     18618,
+     260,
+     "",
+     "c04faa4bcb9907a5"
+    ],
+    "8034D7EC": [
+     18619,
+     532,
+     "",
+     "014da9fd95d2f690"
+    ],
+    "8034DA00": [
+     18620,
+     940,
+     "",
+     "939985645354d8b2"
+    ],
+    "8034DDAC": [
+     18621,
+     236,
+     "",
+     "babf504aeeacfbcd"
+    ],
+    "8034DE98": [
+     18622,
+     36,
+     "SIRefreshSamplingRate",
+     "c12ce6cb3635074c"
+    ],
+    "8034DEBC": [
+     18623,
+     164,
+     "",
+     "24608abfb66f49bf"
+    ],
+    "8034DF60": [
+     18624,
+     96,
+     "PADSetSpec",
+     "e26ca60e9a79bb68"
+    ],
+    "8034DFC0": [
+     18625,
+     372,
+     "SPEC0_MakeStatus",
+     "e3026b08ff1b27a6"
+    ],
+    "8034E134": [
+     18626,
+     372,
+     "SPEC0_MakeStatus",
+     "7c5d08e642619d51"
+    ],
+    "8034E2A8": [
+     18627,
+     1016,
+     "",
+     "55a712775e591f52"
+    ],
+    "8034E6A0": [
+     18628,
+     404,
+     "",
+     "fef13189fad17b27"
+    ],
+    "8034E834": [
+     18629,
+     96,
+     "SamplingHandler",
+     "c4e9137354eab869"
+    ],
+    "8034E894": [
+     18630,
+     84,
+     "PADSetSamplingCallback",
+     "c00f3084f0c01d1f"
+    ],
+    "8034E8E8": [
+     18631,
+     124,
+     "",
+     "3e76df6dde22b3e1"
+    ],
+    "8034E964": [
+     18632,
+     552,
+     "",
+     "562f52be9c0e8582"
+    ],
+    "8034EB8C": [
+     18633,
+     68,
+     "",
+     "9756e7bb9077873b"
+    ],
+    "8034EBD0": [
+     18634,
+     68,
+     "",
+     "9756e7bb9077873b"
+    ],
+    "8034EC14": [
+     18635,
+     144,
+     "",
+     "3ae3229e52e2b91a"
+    ],
+    "8034ECA4": [
+     18636,
+     504,
+     "",
+     "1f9e374ec60f582c"
+    ],
+    "8034EE9C": [
+     18637,
+     1144,
+     "",
+     "142010a4e813ca8f"
+    ],
+    "8034F314": [
+     18638,
+     84,
+     "",
+     "8e7297a1df2dfeae"
+    ],
+    "8034F368": [
+     18639,
+     724,
+     "setFbbRegs",
+     "6e1bc47662faaa6b"
+    ],
+    "8034F63C": [
+     18640,
+     416,
+     "",
+     "46659342dc32a997"
+    ],
+    "8034F7DC": [
+     18641,
+     1948,
+     "",
+     "2caaa72293f188da"
+    ],
+    "8034FF78": [
+     18642,
+     284,
+     "",
+     "588b6b210b466b54"
+    ],
+    "80350094": [
+     18643,
+     108,
+     "",
+     "0e37927c686f9ff0"
+    ],
+    "80350100": [
+     18644,
+     124,
+     "",
+     "6d935df3067c89ac"
+    ],
+    "8035017C": [
+     18645,
+     8,
+     "",
+     "bfe4128b7a69644a"
+    ],
+    "80350184": [
+     18646,
+     104,
+     "getCurrentFieldEvenOdd",
+     "00731a7a0a1e468c"
+    ],
+    "803501EC": [
+     18647,
+     168,
+     "",
+     "47372fada689c697"
+    ],
+    "80350294": [
+     18648,
+     152,
+     "",
+     "e8c05dee98c98139"
+    ],
+    "8035032C": [
+     18649,
+     124,
+     "",
+     "859b71197981d16b"
+    ],
+    "803503A8": [
+     18650,
+     60,
+     "",
+     "15489c1465d0643a"
+    ],
+    "803503E4": [
+     18651,
+     68,
+     "",
+     "9756e7bb9077873b"
+    ],
+    "80350428": [
+     18652,
+     136,
+     "",
+     "464df184a05f9342"
+    ],
+    "803504B0": [
+     18653,
+     24,
+     "AIStartDMA",
+     "9e744e901ca00233"
+    ],
+    "803504C8": [
+     18654,
+     216,
+     "",
+     "7fb1edffe58c7d34"
+    ],
+    "803505A0": [
+     18655,
+     16,
+     "AIGetStreamPlayState",
+     "cababc09d82a70a9"
+    ],
+    "803505B0": [
+     18656,
+     224,
+     "AISetDSPSampleRate",
+     "df84c9efd4323822"
+    ],
+    "80350690": [
+     18657,
+     20,
+     "AIGetDSPSampleRate",
+     "725834c2f93714f6"
+    ]
+   },
+   "game_id": "GALE01",
+   "key_counts": {
+    "00514ea4c3c72b77": 1,
+    "00731a7a0a1e468c": 1,
+    "014da9fd95d2f690": 1,
+    "04354ac6f19c51a6": 4,
+    "06163589cebdb383": 1,
+    "0b1a53a5ebe11cf3": 1,
+    "0b493da546f90422": 1,
+    "0c935f55f37bbdbc": 1,
+    "0cc6bba002835f6b": 1,
+    "0d3322176e61f364": 1,
+    "0e37927c686f9ff0": 1,
+    "0e8dcd62d737c705": 1,
+    "0efe4f2c7ecbc730": 1,
+    "0feaeb0966716580": 1,
+    "12acee0a7adde42d": 1,
+    "142010a4e813ca8f": 1,
+    "14759a4f52f2b21e": 1,
+    "14ceea97914bd4b1": 1,
+    "15489c1465d0643a": 1,
+    "15cbb263a7c801b7": 1,
+    "1707cab3fa83e199": 1223,
+    "1923a0beeec2413c": 1,
+    "1b2e95d0899d1844": 1,
+    "1d957a926a03f0c6": 1,
+    "1f9e374ec60f582c": 1,
+    "1fc8a2501019c0db": 1,
+    "24608abfb66f49bf": 1,
+    "251abb325e0e6e96": 1,
+    "29b23c0c2f963f9c": 1,
+    "2caaa72293f188da": 1,
+    "38e65aaf51f7f215": 1,
+    "39aa09d931e89df9": 1,
+    "3ae3229e52e2b91a": 1,
+    "3af3508dcb077a97": 1,
+    "3e76df6dde22b3e1": 1,
+    "401949d9ba0760b3": 1,
+    "45249e6bbba287be": 1,
+    "464df184a05f9342": 1,
+    "46659342dc32a997": 1,
+    "47372fada689c697": 1,
+    "48bc37f1abe4a21b": 1,
+    "49d002a92e5bb893": 1,
+    "4b0836ff66875114": 1,
+    "515fcf9f257322d5": 1,
+    "53f45a100f30cedf": 1,
+    "55a712775e591f52": 1,
+    "562f52be9c0e8582": 1,
+    "57ce14b3e49ee5ca": 1,
+    "588b6b210b466b54": 1,
+    "60436faaf5b0b3d0": 1,
+    "60e2caf4a4633d26": 1,
+    "68c4ca0b68a48024": 1,
+    "6aa98d73fbc0fb73": 1,
+    "6d935df3067c89ac": 1,
+    "6e1bc47662faaa6b": 1,
+    "725834c2f93714f6": 1,
+    "729c6c0bcbb4a230": 1,
+    "75802f3b798f641e": 1,
+    "7c5d08e642619d51": 1,
+    "7dbc2c8daa133768": 2,
+    "7f666e4573475713": 1,
+    "7fb1edffe58c7d34": 1,
+    "8402fe71ec3e3776": 1,
+    "843d1ac3dba1fc10": 1,
+    "859b71197981d16b": 1,
+    "89fc4e3bc7d77f5a": 1,
+    "8a4d9c719c4ce960": 1,
+    "8b4e48b689f3a09e": 1,
+    "8d215c6a301e3b20": 1,
+    "8e7297a1df2dfeae": 1,
+    "939985645354d8b2": 1,
+    "9575a5e2418b5edd": 1,
+    "9756e7bb9077873b": 5,
+    "9e3ea0c11a1ebaef": 1,
+    "9e744e901ca00233": 1,
+    "a0de5a7103bfde73": 1,
+    "a254db6b3a3b1a4c": 1,
+    "aa44fc1741ffcbd9": 1,
+    "aa76e01335582a6b": 1,
+    "acc2dbbed448a757": 1,
+    "ae5bf7d90f63e9f6": 1,
+    "b0515657ae81a260": 1,
+    "b1d3b7be5a28b576": 1,
+    "b40c149a74220750": 1,
+    "b5fba23fcc570b27": 1,
+    "babf504aeeacfbcd": 1,
+    "bcf1853b2226969a": 1,
+    "be59aad3d0b55551": 1,
+    "bfe4128b7a69644a": 33,
+    "c0087eae6ac578cb": 1,
+    "c00f3084f0c01d1f": 1,
+    "c04faa4bcb9907a5": 1,
+    "c12ce6cb3635074c": 2,
+    "c357f8b526adf10b": 1,
+    "c4e9137354eab869": 1,
+    "c4f81a75e70c6aa6": 1,
+    "ca91dde2f273c02d": 1,
+    "cababc09d82a70a9": 1,
+    "ce70f28c8227b7fb": 1,
+    "d865bd06e9ba0e9e": 1,
+    "dc527e47b3e88bdc": 1,
+    "df84c9efd4323822": 1,
+    "e26ca60e9a79bb68": 1,
+    "e27697253e715ac2": 1,
+    "e3026b08ff1b27a6": 1,
+    "e8c05dee98c98139": 1,
+    "eb11400f0efb0017": 1,
+    "edaf37302bdab6c7": 1,
+    "fe636985a7c37eb0": 1,
+    "fef13189fad17b27": 1
+   },
+   "r13": 2152576672,
+   "readers": {
+    "funcs": [
+     [
+      "8034330C",
+      [
+       137
+      ]
+     ],
+     [
+      "803435B4",
+      [
+       1
+      ]
+     ],
+     [
+      "803435D0",
+      [
+       1
+      ]
+     ]
+    ],
+    "off": -17240
+   },
+   "sig_counts": {
+    "AIGetDSPSampleRate": 1,
+    "AIGetStreamPlayState": 4,
+    "AISetDSPSampleRate": 1,
+    "AIStartDMA": 1,
+    "EXIClearInterrupts": 1,
+    "IFFifoAlloc": 1223,
+    "L2GlobalInvalidate": 1,
+    "LCStoreBlocks": 1,
+    "OSClearContext": 1,
+    "OSDisableInterrupts": 1,
+    "OSDumpContext": 1,
+    "OSEnableInterrupts": 1,
+    "OSExceptionInit": 1,
+    "OSGetFontEncode": 1,
+    "OSReport": 1,
+    "OSRestoreInterrupts": 1,
+    "OSSaveContext": 1,
+    "OSSetCurrentContext": 1,
+    "PADOriginCallback": 1,
+    "PADProbeCallback": 1,
+    "PADSetSamplingCallback": 1,
+    "PADSetSpec": 1,
+    "PADTypeAndStatusCallback": 1,
+    "SIRefreshSamplingRate": 2,
+    "SPEC0_MakeStatus": 2,
+    "SamplingHandler": 1,
+    "SetInterruptMask": 1,
+    "UpdateOrigin": 1,
+    "__OSContextInit": 1,
+    "__OSGetExceptionHandler": 1,
+    "__OSGetInterruptHandler": 1,
+    "__OSInterruptInit": 1,
+    "__OSLoadFPUContext": 1,
+    "__OSModuleInit": 1,
+    "__OSSaveFPUContext": 1,
+    "__OSSetExceptionHandler": 1,
+    "__OSSetInterruptHandler": 1,
+    "__init_cpp": 1,
+    "getCurrentFieldEvenOdd": 1,
+    "setFbbRegs": 1
+   }
+  },
+  "superpapermario": {
+   "addrs": {
+    "KPADReadCore": [
+     "func",
+     "802DE7B4"
+    ],
+    "OSEnableInterrupts": [
+     "func",
+     "802716CC"
+    ],
+    "OSExceptionTable": [
+     "data",
+     "8056DAF8"
+    ],
+    "OSFatal": [
+     "func",
+     "80270198"
+    ],
+    "OSInitContext": [
+     "func",
+     "8026E058"
+    ],
+    "OSLoadContext": [
+     "func",
+     "8026DEF4"
+    ],
+    "OSReport": [
+     "func",
+     "8026E440"
+    ],
+    "OSSaveContext": [
+     "func",
+     "8026DE74"
+    ],
+    "VIGetRetraceCount": [
+     "func",
+     "80281F88"
+    ],
+    "WPADCanSendStreamData": [
+     "func",
+     "802D05E0"
+    ],
+    "WPADControlDpd": [
+     "func",
+     "802D08DC"
+    ],
+    "WPADControlMotor": [
+     "func",
+     "802CE684"
+    ],
+    "WPADControlSpeaker": [
+     "func",
+     "802CEE08"
+    ],
+    "WPADDisconnect": [
+     "func",
+     "802CE124"
+    ],
+    "WPADEnableMotor": [
+     "func",
+     "802CE750"
+    ],
+    "WPADGetAccGravityUnit": [
+     "func",
+     "802CE04C"
+    ],
+    "WPADGetDataFormat": [
+     "func",
+     "802CE3CC"
+    ],
+    "WPADGetInfoAsync": [
+     "func",
+     "802CE4C4"
+    ],
+    "WPADGetRadioSensitivity": [
+     "func",
+     "802CCBB8"
+    ],
+    "WPADGetSpeakerVolume": [
+     "func",
+     "802D0424"
+    ],
+    "WPADGetStatus": [
+     "func",
+     "802CCBB4"
+    ],
+    "WPADInit": [
+     "func",
+     "802CC950"
+    ],
+    "WPADIsDpdEnabled": [
+     "func",
+     "802D087C"
+    ],
+    "WPADIsMotorEnabled": [
+     "func",
+     "802CE784"
+    ],
+    "WPADIsSpeakerEnabled": [
+     "func",
+     "802CEDC4"
+    ],
+    "WPADProbe": [
+     "func",
+     "802CE208"
+    ],
+    "WPADRead": [
+     "func",
+     "802CE864"
+    ],
+    "WPADSendStreamData": [
+     "func",
+     "802D0664"
+    ],
+    "WPADSetConnectCallback": [
+     "func",
+     "802CE2FC"
+    ],
+    "WPADSetDataFormat": [
+     "func",
+     "802CE414"
+    ],
+    "WPADSetExtensionCallback": [
+     "func",
+     "802CE364"
+    ],
+    "WPADSetSamplingCallback": [
+     "func",
+     "802CE294"
+    ]
+   },
+   "count": 9321,
+   "funcs": {
+    "8026C3E0": [
+     6336,
+     640,
+     "OSExceptionInit",
+     "6e50e87a3cc0663e"
+    ],
+    "8026C688": [
+     6339,
+     20,
+     "__OSSetInterruptHandler",
+     "1cec51fe1609a705"
+    ],
+    "8026C69C": [
+     6340,
+     16,
+     "VMBASEGetVirtualAddrFromPageInMRAM",
+     "2c060cdac144f31b"
+    ],
+    "8026D88C": [
+     6384,
+     44,
+     "DCZeroRange",
+     "b69923f69123621d"
+    ],
+    "8026D8B8": [
+     6385,
+     52,
+     "ICInvalidateRange",
+     "c27afe1c28fbfd40"
+    ],
+    "8026D8EC": [
+     6386,
+     16,
+     "ICFlashInvalidate",
+     "975ab41d8a5d6ffe"
+    ],
+    "8026D8FC": [
+     6387,
+     20,
+     "ICEnable",
+     "fc7b3bcf9fbf4895"
+    ],
+    "8026D910": [
+     6388,
+     40,
+     "LCDisable",
+     "3bf0585f058aa3dd"
+    ],
+    "8026D938": [
+     6389,
+     328,
+     "DMAErrorHandler",
+     "c7e73de5546277c8"
+    ],
+    "8026DA80": [
+     6390,
+     312,
+     "__OSCacheInit",
+     "0bb7347a7e5212c8"
+    ],
+    "8026DBB8": [
+     6391,
+     292,
+     "__OSLoadFPUContext",
+     "48bc37f1abe4a21b"
+    ],
+    "8026DCDC": [
+     6392,
+     296,
+     "__OSSaveFPUContext",
+     "ce70f28c8227b7fb"
+    ],
+    "8026DE04": [
+     6393,
+     8,
+     "",
+     "edaf37302bdab6c7"
+    ],
+    "8026DE0C": [
+     6394,
+     92,
+     "OSSetCurrentContext",
+     "d865bd06e9ba0e9e"
+    ],
+    "8026DE68": [
+     6395,
+     12,
+     "",
+     "04354ac6f19c51a6"
+    ],
+    "8026DE74": [
+     6396,
+     128,
+     "OSSaveContext",
+     "1923a0beeec2413c"
+    ],
+    "8026DEF4": [
+     6397,
+     216,
+     "",
+     "44dd07c625df2cff"
+    ],
+    "8026DFCC": [
+     6398,
+     8,
+     "",
+     "c4f81a75e70c6aa6"
+    ],
+    "8026DFD4": [
+     6399,
+     48,
+     "OSSwitchFiber",
+     "fb2c2005760d81c5"
+    ],
+    "8026E004": [
+     6400,
+     48,
+     "OSSwitchFiberEx",
+     "2a92e02f32c4f863"
+    ],
+    "8026E034": [
+     6401,
+     36,
+     "OSClearContext",
+     "ddccedf9e19f8dce"
+    ],
+    "8026E058": [
+     6402,
+     188,
+     "",
+     "14759a4f52f2b21e"
+    ],
+    "8026E114": [
+     6403,
+     608,
+     "OSDumpContext",
+     "d38a68d9ea4b75d1"
+    ],
+    "8026E374": [
+     6404,
+     132,
+     "",
+     "e27697253e715ac2"
+    ],
+    "8026E3F8": [
+     6405,
+     72,
+     "__OSContextInit",
+     "b91535a2e965b191"
+    ],
+    "8026E440": [
+     6406,
+     140,
+     "JUTWarningConsole_f",
+     "dfd608c4abc0f0c9"
+    ],
+    "8026E4CC": [
+     6407,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "8026E4D0": [
+     6408,
+     648,
+     "OSSetErrorHandler",
+     "15f01c448fffd122"
+    ],
+    "8026E758": [
+     6409,
+     752,
+     "__OSUnhandledException",
+     "bf660ddaddf5811e"
+    ],
+    "8026EA48": [
+     6410,
+     384,
+     "PackArgs",
+     "d1b927a585b3be8b"
+    ],
+    "8026EBC8": [
+     6411,
+     40,
+     "",
+     "f6d2a4798492eb52"
+    ],
+    "8026EBF0": [
+     6412,
+     20,
+     "",
+     "280c1e4dc054853b"
+    ],
+    "8026EC04": [
+     6413,
+     12,
+     "",
+     "d6f43fdb53f9159a"
+    ],
+    "8026EC10": [
+     6414,
+     36,
+     "__OSGetExecParams",
+     "fa1e3ad4bbfdc753"
+    ],
+    "8026EC34": [
+     6415,
+     8,
+     "",
+     "23fba6ebe71c3488"
+    ],
+    "8026EC3C": [
+     6416,
+     1272,
+     "",
+     "6dbea6365057b357"
+    ],
+    "8026F134": [
+     6417,
+     252,
+     "",
+     "d21fa3d02915cd2d"
+    ],
+    "8026F230": [
+     6418,
+     332,
+     "",
+     "c08beec2a4e66afb"
+    ],
+    "8026F37C": [
+     6419,
+     1644,
+     "",
+     "87708c7eef97e6ee"
+    ],
+    "8026F9E8": [
+     6420,
+     480,
+     "__OSBootDol",
+     "e7c5ee762515f8d7"
+    ],
+    "8026FBC8": [
+     6421,
+     288,
+     "_ES_GetTicketViews",
+     "4ab852275749e72d"
+    ],
+    "8026FCE8": [
+     6422,
+     144,
+     "_ES_LaunchTitle",
+     "9a3b223397da76ce"
+    ],
+    "8026FD78": [
+     6423,
+     804,
+     "ScreenReport",
+     "afb14e62a7fd440d"
+    ],
+    "8027009C": [
+     6424,
+     252,
+     "ConfigureVideo",
+     "75398806f814cfea"
+    ],
+    "80270198": [
+     6425,
+     516,
+     "OSFatal",
+     "ed226ae57c70d551"
+    ],
+    "8027039C": [
+     6426,
+     1536,
+     "Halt",
+     "f56537d61ca3a028"
+    ],
+    "8027099C": [
+     6427,
+     308,
+     "GetFontCode",
+     "e9d371cf1521d7a5"
+    ],
+    "80270AD0": [
+     6428,
+     420,
+     "Decode",
+     "027dce032e923964"
+    ],
+    "80270C74": [
+     6429,
+     84,
+     "OSGetFontEncode",
+     "bbd60e5b7c725b52"
+    ],
+    "80270CC8": [
+     6430,
+     128,
+     "OSSetFontEncode",
+     "6337907f0c6670aa"
+    ],
+    "80270D48": [
+     6431,
+     768,
+     "ReadFont",
+     "0785891922fc0a1e"
+    ],
+    "80271048": [
+     6432,
+     296,
+     "OSLoadFont",
+     "ee097eed5af09fe8"
+    ],
+    "80271170": [
+     6433,
+     252,
+     "ParseStringS",
+     "4b4a7517ea635133"
+    ],
+    "8027126C": [
+     6434,
+     444,
+     "ParseStringW",
+     "72ae36a5cdf8aa6e"
+    ],
+    "80271428": [
+     6435,
+     656,
+     "OSGetFontTexel",
+     "b1521fa045684833"
+    ],
+    "802716B8": [
+     6436,
+     20,
+     "OSDisableInterrupts",
+     "45249e6bbba287be"
+    ],
+    "802716CC": [
+     6437,
+     20,
+     "OSEnableInterrupts",
+     "1d957a926a03f0c6"
+    ],
+    "802716E0": [
+     6438,
+     36,
+     "OSRestoreInterrupts",
+     "410961fb0af12334"
+    ],
+    "80271704": [
+     6439,
+     20,
+     "__OSSetInterruptHandler",
+     "f46d5ad8b7ced9de"
+    ],
+    "80271718": [
+     6440,
+     16,
+     "VMBASEGetVirtualAddrFromPageInMRAM",
+     "cafaa5a6545ea96a"
+    ],
+    "80271728": [
+     6441,
+     196,
+     "__OSInterruptInit",
+     "bcac24b036b6b0d1"
+    ],
+    "802717EC": [
+     6442,
+     604,
+     "",
+     "4fca6785b8451e69"
+    ],
+    "80271A48": [
+     6443,
+     128,
+     "__OSMaskInterrupts",
+     "f60271d2a25f6ef4"
+    ],
+    "80271AC8": [
+     6444,
+     128,
+     "__OSUnmaskInterrupts",
+     "b0f14eb4f995cfef"
+    ],
+    "80271B48": [
+     6445,
+     676,
+     "__OSDispatchInterrupt",
+     "a23c4e51c0f72fa6"
+    ],
+    "80271DEC": [
+     6446,
+     80,
+     "",
+     "8ff522c64479c6f8"
+    ],
+    "80271E3C": [
+     6447,
+     4,
+     "",
+     "abd524a9450f6136"
+    ],
+    "80271E40": [
+     6448,
+     4,
+     "",
+     "abd524a9450f6136"
+    ],
+    "80271E44": [
+     6449,
+     680,
+     "Relocate",
+     "2fa521a2b2e24dfc"
+    ],
+    "80280568": [
+     6715,
+     68,
+     "AIRegisterDMACallback",
+     "87adc41e03d32470"
+    ],
+    "802805AC": [
+     6716,
+     264,
+     "getTiming",
+     "cdd9ca325bf8ad08"
+    ],
+    "802806B4": [
+     6717,
+     528,
+     "__VIInit",
+     "fee88498f5971421"
+    ],
+    "802808C4": [
+     6718,
+     1352,
+     "",
+     "84148de18013b9c7"
+    ],
+    "80280E0C": [
+     6719,
+     84,
+     "VIWaitForRetrace",
+     "715468ead78e6ce0"
+    ],
+    "80280E60": [
+     6720,
+     696,
+     "",
+     "84f947099bf4193a"
+    ],
+    "80281118": [
+     6721,
+     400,
+     "",
+     "bf366aaae2bf8cc0"
+    ],
+    "802812A8": [
+     6722,
+     1940,
+     "VIConfigure",
+     "3f761fe058e849dd"
+    ],
+    "80281A3C": [
+     6723,
+     852,
+     "VIConfigurePan",
+     "8e471bbc0865e12b"
+    ],
+    "80281D90": [
+     6724,
+     276,
+     "VIFlush",
+     "3027b14930f75d21"
+    ],
+    "80281EA4": [
+     6725,
+     108,
+     "VISetNextFrameBuffer",
+     "b970709b41053ab3"
+    ],
+    "80281F10": [
+     6726,
+     120,
+     "VISetBlack",
+     "ddaa1932c3869be5"
+    ],
+    "80281F88": [
+     6727,
+     8,
+     "",
+     "bfe4128b7a69644a"
+    ],
+    "80281F90": [
+     6728,
+     156,
+     "VIGetNextField",
+     "16db9846886b9a6b"
+    ],
+    "8028202C": [
+     6729,
+     144,
+     "VIGetCurrentLine",
+     "281c919905437063"
+    ],
+    "802820BC": [
+     6730,
+     96,
+     "VIGetTvFormat",
+     "55450b61a68dfecb"
+    ],
+    "8028211C": [
+     6731,
+     96,
+     "",
+     "6e5b5da1f2f22819"
+    ],
+    "8028217C": [
+     6732,
+     60,
+     "VIGetDTVStatus",
+     "0057e16494994ce0"
+    ],
+    "802821B8": [
+     6733,
+     564,
+     "__VIDisplayPositionToXY",
+     "d1d11c82bb573eac"
+    ],
+    "802823EC": [
+     6734,
+     20,
+     "",
+     "2ca5523500c0dcb4"
+    ],
+    "80282400": [
+     6735,
+     260,
+     "",
+     "1dd80eacb7481497"
+    ],
+    "80282504": [
+     6736,
+     16,
+     "__VIResetSIIdle",
+     "bb1a5b30c2d7f437"
+    ],
+    "80282514": [
+     6737,
+     16,
+     "__VIResetSIIdle",
+     "bb1a5b30c2d7f437"
+    ],
+    "80282524": [
+     6738,
+     152,
+     "WaitMicroTime",
+     "ed7628ee22cd1d5b"
+    ],
+    "802825BC": [
+     6739,
+     948,
+     "sendSlaveAddr",
+     "e18d01b72649c97a"
+    ],
+    "802CA6FC": [
+     8010,
+     116,
+     "IUSB_WriteBlkMsgAsync",
+     "1502058c2fca566e"
+    ],
+    "802CA770": [
+     8011,
+     116,
+     "IUSB_WriteBlkMsgAsync",
+     "1502058c2fca566e"
+    ],
+    "802CA7E4": [
+     8012,
+     1428,
+     "__CtrlMsgInt",
+     "517e8dadd9c54c48"
+    ],
+    "802CAD78": [
+     8013,
+     140,
+     "IUSB_WriteCtrlMsgAsync",
+     "58e8999af83e646b"
+    ],
+    "802CAE04": [
+     8014,
+     412,
+     "",
+     "372cbff07e7db622"
+    ],
+    "802CAFA0": [
+     8015,
+     440,
+     "WPADiSendData",
+     "337119e97cedc2d0"
+    ],
+    "802CB158": [
+     8016,
+     260,
+     "WPADiRadioSensitivity",
+     "bd964f13f3fdf8a1"
+    ],
+    "802CB25C": [
+     8017,
+     2988,
+     "IsControllerDataChanged",
+     "d4f7db6828141812"
+    ],
+    "802CBE08": [
+     8018,
+     508,
+     "WPADiCheckContInputs",
+     "e00ea01f55487a83"
+    ],
+    "802CC004": [
+     8019,
+     1728,
+     "",
+     "323b3df69fd2b341"
+    ],
+    "802CC6C4": [
+     8020,
+     32,
+     "",
+     "b2013b95352eeba0"
+    ],
+    "802CC6E4": [
+     8021,
+     620,
+     "",
+     "a95c123c57c73251"
+    ],
+    "802CC950": [
+     8022,
+     596,
+     "",
+     "a167752677d0b862"
+    ],
+    "802CCBA4": [
+     8023,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "802CCBA8": [
+     8024,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "802CCBAC": [
+     8025,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "802CCBB0": [
+     8026,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "802CCBB4": [
+     8027,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "802CCBB8": [
+     8028,
+     68,
+     "WPADGetRadioSensitivity",
+     "c8fee9c2b05e9a69"
+    ],
+    "802CCBFC": [
+     8029,
+     52,
+     "WPADGetSpeakerVolume",
+     "ca1e130f0e6e465a"
+    ],
+    "802CCC30": [
+     8030,
+     524,
+     "",
+     "677535312db95d52"
+    ],
+    "802CCE3C": [
+     8031,
+     456,
+     "",
+     "0d853263390addd3"
+    ],
+    "802CD004": [
+     8032,
+     456,
+     "",
+     "0d853263390addd3"
+    ],
+    "802CD1CC": [
+     8033,
+     2256,
+     "",
+     "c9f1ac4d063de0a0"
+    ],
+    "802CDA9C": [
+     8034,
+     256,
+     "WPADiRetrieveChannel",
+     "028abbc53499c54e"
+    ],
+    "802CDB9C": [
+     8035,
+     1092,
+     "",
+     "83aa84028765ee23"
+    ],
+    "802CDFE0": [
+     8036,
+     108,
+     "WPADiRecvCallback",
+     "4588583dd0fc2003"
+    ],
+    "802CE04C": [
+     8037,
+     216,
+     "WPADGetAccGravityUnit",
+     "6e2c3938b16de3aa"
+    ],
+    "802CE124": [
+     8038,
+     176,
+     "WPADDisconnect",
+     "554cb9153d764b35"
+    ],
+    "802CE1D4": [
+     8039,
+     52,
+     "WPADSetSpeakerVolume",
+     "80c83b4cd030597b"
+    ],
+    "802CE208": [
+     8040,
+     140,
+     "WPADProbe",
+     "fa97df42fcd8d484"
+    ],
+    "802CE294": [
+     8041,
+     104,
+     "WPADSetExtensionCallback",
+     "05e04fbbe782a028"
+    ],
+    "802CE2FC": [
+     8042,
+     104,
+     "WPADSetExtensionCallback",
+     "05e04fbbe782a028"
+    ],
+    "802CE364": [
+     8043,
+     104,
+     "WPADSetExtensionCallback",
+     "05e04fbbe782a028"
+    ],
+    "802CE3CC": [
+     8044,
+     72,
+     "",
+     "59675bbef8c0bee3"
+    ],
+    "802CE414": [
+     8045,
+     176,
+     "WPADSetDataFormat",
+     "b2faa5dc07045d5b"
+    ],
+    "802CE4C4": [
+     8046,
+     448,
+     "",
+     "4537fc8d7e918804"
+    ],
+    "802CE684": [
+     8047,
+     204,
+     "WPADControlMotor",
+     "e20edc5f82a91d55"
+    ],
+    "802CE750": [
+     8048,
+     52,
+     "WPADEnableMotor",
+     "27395156de4c2feb"
+    ],
+    "802CE784": [
+     8049,
+     52,
+     "WPADIsMotorEnabled",
+     "dea718c4006f7569"
+    ],
+    "802CE7B8": [
+     8050,
+     172,
+     "WPADSaveConfig",
+     "74d2750edd47f1e8"
+    ],
+    "802CE864": [
+     8051,
+     416,
+     "",
+     "9086a92fa82f311e"
+    ],
+    "802CEA04": [
+     8052,
+     380,
+     "WPADSetAutoSamplingBuf",
+     "bfe98183fd310014"
+    ],
+    "802CEB80": [
+     8053,
+     196,
+     "WPADiExcludeButton",
+     "48fea4a244b9d595"
+    ],
+    "802CEC44": [
+     8054,
+     384,
+     "",
+     "77cb3dff0e5e21c9"
+    ],
+    "802CEDC4": [
+     8055,
+     68,
+     "WPADIsDpdEnabled",
+     "bf2b193de75829c3"
+    ],
+    "802CEE08": [
+     8056,
+     5660,
+     "",
+     "ce2e81f60b0c9f9a"
+    ],
+    "802D0424": [
+     8057,
+     52,
+     "WPADGetSpeakerVolume",
+     "ca1e130f0e6e465a"
+    ],
+    "802D0458": [
+     8058,
+     80,
+     "",
+     "ac53c45671891601"
+    ],
+    "802D04A8": [
+     8059,
+     312,
+     "IsBusyStream",
+     "af92cc4c3908d334"
+    ],
+    "802D05E0": [
+     8060,
+     132,
+     "WPADCanSendStreamData",
+     "629fa747ba181579"
+    ],
+    "802D0664": [
+     8061,
+     528,
+     "",
+     "0ad286846e9143bb"
+    ],
+    "802D0874": [
+     8062,
+     8,
+     "",
+     "70ceb3cd46b598e3"
+    ],
+    "802D087C": [
+     8063,
+     68,
+     "WPADIsDpdEnabled",
+     "bf2b193de75829c3"
+    ],
+    "802D08C0": [
+     8064,
+     28,
+     "",
+     "88418709d7631341"
+    ],
+    "802D08DC": [
+     8065,
+     4220,
+     "",
+     "7c21e62d948c8ced"
+    ],
+    "802D1958": [
+     8066,
+     576,
+     "__SendData",
+     "f04c7c1732181a2c"
+    ],
+    "802D1B98": [
+     8067,
+     528,
+     "",
+     "f4f7d4624d9b2a6e"
+    ],
+    "802D1DA8": [
+     8068,
+     436,
+     "",
+     "ab28426134116053"
+    ],
+    "802D1F5C": [
+     8069,
+     440,
+     "",
+     "24ca44f565627e47"
+    ],
+    "802D2114": [
+     8070,
+     428,
+     "",
+     "6d46ee4a4efdc4b0"
+    ],
+    "802D22C0": [
+     8071,
+     96,
+     "WPADiClearQueue",
+     "fd261497d6373afa"
+    ],
+    "802D2320": [
+     8072,
+     156,
+     "abortInitExtension",
+     "a70c5198a8153a6b"
+    ],
+    "802D23BC": [
+     8073,
+     1604,
+     "",
+     "18b70695ab79e206"
+    ],
+    "802D2A00": [
+     8074,
+     1280,
+     "",
+     "0f4ba0742db8a49d"
+    ],
+    "802D2F00": [
+     8075,
+     624,
+     "",
+     "5aa446cc5b8e7340"
+    ],
+    "802D3170": [
+     8076,
+     400,
+     "getGameInfo",
+     "0fbc694fc604d9f0"
+    ],
+    "802D3300": [
+     8077,
+     176,
+     "WPADiHIDParser",
+     "876125d762dfc0e6"
+    ],
+    "802DC9B8": [
+     8177,
+     404,
+     "",
+     "5eb8ec0ef39f44a5"
+    ],
+    "802DCB4C": [
+     8178,
+     292,
+     "",
+     "a897d27470cc8c6f"
+    ],
+    "802DCC70": [
+     8179,
+     1544,
+     "",
+     "656c16a60459e7d4"
+    ],
+    "802DD278": [
+     8180,
+     488,
+     "",
+     "7389553172054c35"
+    ],
+    "802DD460": [
+     8181,
+     552,
+     "",
+     "78df686ef8bfeb8c"
+    ],
+    "802DD688": [
+     8182,
+     436,
+     "",
+     "2bcec1266e39c927"
+    ],
+    "802DD83C": [
+     8183,
+     372,
+     "select_1obj_continue",
+     "f6afb1ca82cfda8d"
+    ],
+    "802DD9B0": [
+     8184,
+     1000,
+     "",
+     "03f6ddabafb1b81b"
+    ],
+    "802DDD98": [
+     8185,
+     1112,
+     "",
+     "814665c4ea6c525b"
+    ],
+    "802DE1F0": [
+     8186,
+     296,
+     "",
+     "5a95f2addcac8cdc"
+    ],
+    "802DE318": [
+     8187,
+     548,
+     "",
+     "6f31ceadb3a0df63"
+    ],
+    "802DE53C": [
+     8188,
+     632,
+     "",
+     "836ca642e985d26a"
+    ],
+    "802DE7B4": [
+     8189,
+     1808,
+     "",
+     "3a86c82a97cddf77"
+    ],
+    "802DEEC4": [
+     8190,
+     584,
+     "",
+     "9188a812c9248636"
+    ],
+    "802DF10C": [
+     8191,
+     28,
+     "",
+     "63d84efa676584eb"
+    ],
+    "802DF128": [
+     8192,
+     28,
+     "",
+     "63d84efa676584eb"
+    ],
+    "802DF144": [
+     8193,
+     504,
+     "",
+     "3b97a437ec5b8da2"
+    ],
+    "802DF33C": [
+     8194,
+     124,
+     "",
+     "043e2a8974dcdbc7"
+    ],
+    "802DF3B8": [
+     8195,
+     728,
+     "WENCGetEncodeData",
+     "a46fd995f018cf1a"
+    ],
+    "802DF690": [
+     8196,
+     64,
+     "",
+     "31c02bef3598c31a"
+    ],
+    "802DF6D0": [
+     8197,
+     308,
+     "",
+     "62d919f7350ae516"
+    ],
+    "802DF804": [
+     8198,
+     104,
+     "",
+     "3227bf86f704eab1"
+    ],
+    "802DF86C": [
+     8199,
+     160,
+     "ARCInitHandle",
+     "08bd7a03e005a65f"
+    ],
+    "802DF90C": [
+     8200,
+     676,
+     "",
+     "49cbdfd57ace48c0"
+    ],
+    "802DFBB0": [
+     8201,
+     80,
+     "ARCFastOpen",
+     "1ef436ca91f0e37b"
+    ]
+   },
+   "game_id": "R8PE01",
+   "key_counts": {
+    "0057e16494994ce0": 1,
+    "027dce032e923964": 1,
+    "028abbc53499c54e": 1,
+    "03f6ddabafb1b81b": 1,
+    "04354ac6f19c51a6": 7,
+    "043e2a8974dcdbc7": 1,
+    "05e04fbbe782a028": 3,
+    "0785891922fc0a1e": 1,
+    "08bd7a03e005a65f": 1,
+    "0ad286846e9143bb": 1,
+    "0bb7347a7e5212c8": 1,
+    "0d853263390addd3": 2,
+    "0f4ba0742db8a49d": 1,
+    "0fbc694fc604d9f0": 1,
+    "14759a4f52f2b21e": 1,
+    "1502058c2fca566e": 3,
+    "15f01c448fffd122": 1,
+    "16db9846886b9a6b": 1,
+    "18b70695ab79e206": 1,
+    "1923a0beeec2413c": 1,
+    "1cec51fe1609a705": 1,
+    "1d957a926a03f0c6": 1,
+    "1dd80eacb7481497": 1,
+    "1ef436ca91f0e37b": 1,
+    "23fba6ebe71c3488": 13,
+    "24ca44f565627e47": 1,
+    "27395156de4c2feb": 1,
+    "280c1e4dc054853b": 1,
+    "281c919905437063": 1,
+    "2a92e02f32c4f863": 1,
+    "2bcec1266e39c927": 1,
+    "2c060cdac144f31b": 1,
+    "2ca5523500c0dcb4": 1,
+    "2fa521a2b2e24dfc": 1,
+    "3027b14930f75d21": 1,
+    "31c02bef3598c31a": 1,
+    "3227bf86f704eab1": 1,
+    "323b3df69fd2b341": 1,
+    "337119e97cedc2d0": 1,
+    "372cbff07e7db622": 1,
+    "3a86c82a97cddf77": 1,
+    "3b97a437ec5b8da2": 1,
+    "3bf0585f058aa3dd": 1,
+    "3f761fe058e849dd": 1,
+    "410961fb0af12334": 1,
+    "44dd07c625df2cff": 1,
+    "45249e6bbba287be": 1,
+    "4537fc8d7e918804": 1,
+    "4588583dd0fc2003": 1,
+    "48bc37f1abe4a21b": 1,
+    "48fea4a244b9d595": 1,
+    "49cbdfd57ace48c0": 1,
+    "4ab852275749e72d": 1,
+    "4b4a7517ea635133": 1,
+    "4fca6785b8451e69": 1,
+    "517e8dadd9c54c48": 1,
+    "55450b61a68dfecb": 1,
+    "554cb9153d764b35": 1,
+    "58e8999af83e646b": 1,
+    "59675bbef8c0bee3": 1,
+    "5a95f2addcac8cdc": 1,
+    "5aa446cc5b8e7340": 1,
+    "5eb8ec0ef39f44a5": 1,
+    "629fa747ba181579": 1,
+    "62d919f7350ae516": 1,
+    "6337907f0c6670aa": 1,
+    "63d84efa676584eb": 2,
+    "656c16a60459e7d4": 1,
+    "677535312db95d52": 1,
+    "6d46ee4a4efdc4b0": 1,
+    "6dbea6365057b357": 1,
+    "6e2c3938b16de3aa": 1,
+    "6e50e87a3cc0663e": 1,
+    "6e5b5da1f2f22819": 1,
+    "6f31ceadb3a0df63": 1,
+    "70ceb3cd46b598e3": 4,
+    "715468ead78e6ce0": 1,
+    "72ae36a5cdf8aa6e": 1,
+    "7389553172054c35": 1,
+    "74d2750edd47f1e8": 1,
+    "75398806f814cfea": 1,
+    "77cb3dff0e5e21c9": 1,
+    "78df686ef8bfeb8c": 1,
+    "7c21e62d948c8ced": 1,
+    "80c83b4cd030597b": 1,
+    "814665c4ea6c525b": 1,
+    "836ca642e985d26a": 1,
+    "83aa84028765ee23": 1,
+    "84148de18013b9c7": 1,
+    "84f947099bf4193a": 1,
+    "876125d762dfc0e6": 1,
+    "87708c7eef97e6ee": 1,
+    "87adc41e03d32470": 7,
+    "88418709d7631341": 1,
+    "8e471bbc0865e12b": 1,
+    "8ff522c64479c6f8": 2,
+    "9086a92fa82f311e": 1,
+    "9188a812c9248636": 1,
+    "975ab41d8a5d6ffe": 1,
+    "9a3b223397da76ce": 1,
+    "a167752677d0b862": 1,
+    "a23c4e51c0f72fa6": 1,
+    "a46fd995f018cf1a": 1,
+    "a70c5198a8153a6b": 1,
+    "a897d27470cc8c6f": 1,
+    "a93dddc69f4f9823": 76,
+    "a95c123c57c73251": 1,
+    "ab28426134116053": 1,
+    "abd524a9450f6136": 195,
+    "ac53c45671891601": 1,
+    "af92cc4c3908d334": 1,
+    "afb14e62a7fd440d": 1,
+    "b0f14eb4f995cfef": 1,
+    "b1521fa045684833": 1,
+    "b2013b95352eeba0": 6,
+    "b2faa5dc07045d5b": 1,
+    "b69923f69123621d": 1,
+    "b91535a2e965b191": 1,
+    "b970709b41053ab3": 1,
+    "bb1a5b30c2d7f437": 3,
+    "bbd60e5b7c725b52": 1,
+    "bcac24b036b6b0d1": 1,
+    "bd964f13f3fdf8a1": 1,
+    "bf2b193de75829c3": 2,
+    "bf366aaae2bf8cc0": 1,
+    "bf660ddaddf5811e": 1,
+    "bfe4128b7a69644a": 27,
+    "bfe98183fd310014": 1,
+    "c08beec2a4e66afb": 1,
+    "c27afe1c28fbfd40": 1,
+    "c4f81a75e70c6aa6": 1,
+    "c7e73de5546277c8": 1,
+    "c8fee9c2b05e9a69": 1,
+    "c9f1ac4d063de0a0": 1,
+    "ca1e130f0e6e465a": 2,
+    "cafaa5a6545ea96a": 1,
+    "cdd9ca325bf8ad08": 1,
+    "ce2e81f60b0c9f9a": 1,
+    "ce70f28c8227b7fb": 1,
+    "d1b927a585b3be8b": 1,
+    "d1d11c82bb573eac": 1,
+    "d21fa3d02915cd2d": 1,
+    "d38a68d9ea4b75d1": 1,
+    "d4f7db6828141812": 1,
+    "d6f43fdb53f9159a": 8,
+    "d865bd06e9ba0e9e": 1,
+    "ddaa1932c3869be5": 1,
+    "ddccedf9e19f8dce": 1,
+    "dea718c4006f7569": 1,
+    "dfd608c4abc0f0c9": 1,
+    "e00ea01f55487a83": 1,
+    "e18d01b72649c97a": 1,
+    "e20edc5f82a91d55": 1,
+    "e27697253e715ac2": 1,
+    "e7c5ee762515f8d7": 1,
+    "e9d371cf1521d7a5": 1,
+    "ed226ae57c70d551": 1,
+    "ed7628ee22cd1d5b": 1,
+    "edaf37302bdab6c7": 1,
+    "ee097eed5af09fe8": 1,
+    "f04c7c1732181a2c": 1,
+    "f46d5ad8b7ced9de": 1,
+    "f4f7d4624d9b2a6e": 1,
+    "f56537d61ca3a028": 1,
+    "f60271d2a25f6ef4": 1,
+    "f6afb1ca82cfda8d": 1,
+    "f6d2a4798492eb52": 1,
+    "fa1e3ad4bbfdc753": 1,
+    "fa97df42fcd8d484": 1,
+    "fb2c2005760d81c5": 1,
+    "fc7b3bcf9fbf4895": 1,
+    "fd261497d6373afa": 1,
+    "fee88498f5971421": 1
+   },
+   "r13": 2153205536,
+   "readers": {
+    "funcs": [
+     [
+      "8026C3E0",
+      [
+       119,
+       123,
+       125,
+       127,
+       129,
+       131,
+       133,
+       135,
+       137,
+       139,
+       141,
+       143,
+       145,
+       147,
+       149
+      ]
+     ],
+     [
+      "8026C688",
+      [
+       0
+      ]
+     ],
+     [
+      "8026C69C",
+      [
+       0
+      ]
+     ]
+    ],
+    "off": -29736
+   },
+   "sig_counts": {
+    "AIRegisterDMACallback": 7,
+    "ARCFastOpen": 1,
+    "ARCInitHandle": 1,
+    "ConfigureVideo": 1,
+    "DCZeroRange": 1,
+    "DMAErrorHandler": 1,
+    "Decode": 1,
+    "GetFontCode": 1,
+    "Halt": 1,
+    "ICEnable": 1,
+    "ICFlashInvalidate": 1,
+    "ICInvalidateRange": 1,
+    "IUSB_WriteBlkMsgAsync": 3,
+    "IUSB_WriteCtrlMsgAsync": 1,
+    "IsBusyStream": 1,
+    "IsControllerDataChanged": 1,
+    "JUTWarningConsole_f": 1,
+    "LCDisable": 1,
+    "OSClearContext": 1,
+    "OSDisableInterrupts": 1,
+    "OSDumpContext": 1,
+    "OSEnableInterrupts": 1,
+    "OSExceptionInit": 1,
+    "OSFatal": 1,
+    "OSGetFontEncode": 1,
+    "OSGetFontTexel": 1,
+    "OSLoadFont": 1,
+    "OSRestoreInterrupts": 1,
+    "OSSaveContext": 1,
+    "OSSetCurrentContext": 1,
+    "OSSetErrorHandler": 1,
+    "OSSetFontEncode": 1,
+    "OSSwitchFiber": 1,
+    "OSSwitchFiberEx": 1,
+    "PackArgs": 1,
+    "ParseStringS": 1,
+    "ParseStringW": 1,
+    "ReadFont": 1,
+    "Relocate": 1,
+    "ScreenReport": 1,
+    "VIConfigure": 1,
+    "VIConfigurePan": 1,
+    "VIFlush": 1,
+    "VIGetCurrentLine": 1,
+    "VIGetDTVStatus": 1,
+    "VIGetNextField": 1,
+    "VIGetTvFormat": 1,
+    "VISetBlack": 1,
+    "VISetNextFrameBuffer": 1,
+    "VIWaitForRetrace": 1,
+    "VMBASEGetVirtualAddrFromPageInMRAM": 2,
+    "WENCGetEncodeData": 1,
+    "WPADCanSendStreamData": 1,
+    "WPADControlMotor": 1,
+    "WPADDisconnect": 1,
+    "WPADEnableMotor": 1,
+    "WPADGetAccGravityUnit": 1,
+    "WPADGetRadioSensitivity": 1,
+    "WPADGetSpeakerVolume": 2,
+    "WPADIsDpdEnabled": 2,
+    "WPADIsMotorEnabled": 1,
+    "WPADProbe": 1,
+    "WPADSaveConfig": 1,
+    "WPADSetAutoSamplingBuf": 1,
+    "WPADSetDataFormat": 1,
+    "WPADSetExtensionCallback": 3,
+    "WPADSetSpeakerVolume": 1,
+    "WPADiCheckContInputs": 1,
+    "WPADiClearQueue": 1,
+    "WPADiExcludeButton": 1,
+    "WPADiHIDParser": 1,
+    "WPADiRadioSensitivity": 1,
+    "WPADiRecvCallback": 1,
+    "WPADiRetrieveChannel": 1,
+    "WPADiSendData": 1,
+    "WaitMicroTime": 1,
+    "_ES_GetTicketViews": 1,
+    "_ES_LaunchTitle": 1,
+    "__CtrlMsgInt": 1,
+    "__OSBootDol": 1,
+    "__OSCacheInit": 1,
+    "__OSContextInit": 1,
+    "__OSDispatchInterrupt": 1,
+    "__OSGetExecParams": 1,
+    "__OSInterruptInit": 1,
+    "__OSLoadFPUContext": 1,
+    "__OSMaskInterrupts": 1,
+    "__OSSaveFPUContext": 1,
+    "__OSSetInterruptHandler": 2,
+    "__OSUnhandledException": 1,
+    "__OSUnmaskInterrupts": 1,
+    "__SendData": 1,
+    "__VIDisplayPositionToXY": 1,
+    "__VIInit": 1,
+    "__VIResetSIIdle": 3,
+    "abortInitExtension": 1,
+    "getGameInfo": 1,
+    "getTiming": 1,
+    "select_1obj_continue": 1,
+    "sendSlaveAddr": 1
+   }
+  },
+  "thousandyeardoor": {
+   "addrs": {
+    "OSEnableInterrupts": [
+     "func",
+     "80299AE8"
+    ],
+    "OSExceptionTable": [
+     "data",
+     "8041F054"
+    ],
+    "OSInitContext": [
+     "func",
+     "802972B8"
+    ],
+    "OSLoadContext": [
+     "func",
+     "802971B4"
+    ],
+    "OSPanic": [
+     "func",
+     "80297894"
+    ],
+    "OSReport": [
+     "func",
+     "80297814"
+    ],
+    "OSSaveContext": [
+     "func",
+     "80297134"
+    ],
+    "PADControlMotor": [
+     "func",
+     "802A77F8"
+    ],
+    "PADInit": [
+     "func",
+     "802A73A8"
+    ],
+    "PADRead": [
+     "func",
+     "802A74F8"
+    ],
+    "PADRecalibrate": [
+     "func",
+     "802A7294"
+    ],
+    "PADReset": [
+     "func",
+     "802A7184"
+    ],
+    "VIGetRetraceCount": [
+     "func",
+     "802A4E40"
+    ]
+   },
+   "count": 7031,
+   "funcs": {
+    "80295844": [
+     6284,
+     640,
+     "OSExceptionInit",
+     "8d215c6a301e3b20"
+    ],
+    "80295AEC": [
+     6287,
+     28,
+     "__OSSetExceptionHandler",
+     "acc2dbbed448a757"
+    ],
+    "80295B08": [
+     6288,
+     20,
+     "__OSGetExceptionHandler",
+     "bcf1853b2226969a"
+    ],
+    "80296B0C": [
+     6322,
+     52,
+     "ICInvalidateRange",
+     "c27afe1c28fbfd40"
+    ],
+    "80296B40": [
+     6323,
+     16,
+     "ICFlashInvalidate",
+     "975ab41d8a5d6ffe"
+    ],
+    "80296B50": [
+     6324,
+     20,
+     "ICEnable",
+     "fc7b3bcf9fbf4895"
+    ],
+    "80296B64": [
+     6325,
+     40,
+     "LCDisable",
+     "3bf0585f058aa3dd"
+    ],
+    "80296B8C": [
+     6326,
+     152,
+     "L2GlobalInvalidate",
+     "14ceea97914bd4b1"
+    ],
+    "80296C24": [
+     6327,
+     352,
+     "DMAErrorHandler",
+     "dbf7ce7acfdc66d6"
+    ],
+    "80296D84": [
+     6328,
+     244,
+     "__OSCacheInit",
+     "6bbd1ed7037b4bec"
+    ],
+    "80296E78": [
+     6329,
+     292,
+     "__OSLoadFPUContext",
+     "48bc37f1abe4a21b"
+    ],
+    "80296F9C": [
+     6330,
+     296,
+     "__OSSaveFPUContext",
+     "ce70f28c8227b7fb"
+    ],
+    "802970C4": [
+     6331,
+     8,
+     "",
+     "edaf37302bdab6c7"
+    ],
+    "802970CC": [
+     6332,
+     92,
+     "OSSetCurrentContext",
+     "d865bd06e9ba0e9e"
+    ],
+    "80297128": [
+     6333,
+     12,
+     "",
+     "04354ac6f19c51a6"
+    ],
+    "80297134": [
+     6334,
+     128,
+     "OSSaveContext",
+     "1923a0beeec2413c"
+    ],
+    "802971B4": [
+     6335,
+     216,
+     "",
+     "44dd07c625df2cff"
+    ],
+    "8029728C": [
+     6336,
+     8,
+     "",
+     "c4f81a75e70c6aa6"
+    ],
+    "80297294": [
+     6337,
+     36,
+     "OSClearContext",
+     "57ce14b3e49ee5ca"
+    ],
+    "802972B8": [
+     6338,
+     188,
+     "",
+     "14759a4f52f2b21e"
+    ],
+    "80297374": [
+     6339,
+     680,
+     "OSDumpContext",
+     "6aa98d73fbc0fb73"
+    ],
+    "8029761C": [
+     6340,
+     132,
+     "",
+     "e27697253e715ac2"
+    ],
+    "802976A0": [
+     6341,
+     72,
+     "__OSContextInit",
+     "c357f8b526adf10b"
+    ],
+    "802976E8": [
+     6342,
+     300,
+     "OSFillFPUContext",
+     "261256ceb36f47c8"
+    ],
+    "80297814": [
+     6343,
+     128,
+     "OSReport",
+     "0feaeb0966716580"
+    ],
+    "80297894": [
+     6344,
+     300,
+     "OSPanic",
+     "cced318f70c56e98"
+    ],
+    "802979C0": [
+     6345,
+     536,
+     "OSSetErrorHandler",
+     "cf068999c2ecfe44"
+    ],
+    "80297BD8": [
+     6346,
+     744,
+     "__OSUnhandledException",
+     "5a5e27a1bc308ba1"
+    ],
+    "80297EC0": [
+     6347,
+     392,
+     "",
+     "2e50bcfb15ef1093"
+    ],
+    "80298048": [
+     6348,
+     40,
+     "",
+     "85f78f608af36e61"
+    ],
+    "80298070": [
+     6349,
+     20,
+     "",
+     "a5c462161ba6124b"
+    ],
+    "80298084": [
+     6350,
+     108,
+     "",
+     "c96b983c70a82191"
+    ],
+    "802980F0": [
+     6351,
+     12,
+     "",
+     "d6f43fdb53f9159a"
+    ],
+    "802980FC": [
+     6352,
+     64,
+     "",
+     "7055e0009100c980"
+    ],
+    "8029813C": [
+     6353,
+     196,
+     "",
+     "2fd2f1bf45587195"
+    ],
+    "80298200": [
+     6354,
+     1156,
+     "",
+     "f582a887c9798419"
+    ],
+    "80298684": [
+     6355,
+     412,
+     "",
+     "c0843a350ed287b7"
+    ],
+    "80298820": [
+     6356,
+     372,
+     "",
+     "f58c1c78d123e8c7"
+    ],
+    "80298994": [
+     6357,
+     372,
+     "",
+     "3b2ce600f4bcc9e9"
+    ],
+    "80298B08": [
+     6358,
+     100,
+     "",
+     "2b77b12e79e99221"
+    ],
+    "80298B6C": [
+     6359,
+     804,
+     "",
+     "9023e5652d00de23"
+    ],
+    "80298E90": [
+     6360,
+     320,
+     "",
+     "18a52c2b2986b770"
+    ],
+    "80298FD0": [
+     6361,
+     316,
+     "",
+     "df7ebc98b61f417f"
+    ],
+    "8029910C": [
+     6362,
+     672,
+     "",
+     "1a3b6596c1221802"
+    ],
+    "802993AC": [
+     6363,
+     940,
+     "",
+     "d51a006530ae71d2"
+    ],
+    "80299758": [
+     6364,
+     524,
+     "",
+     "ac7463a319c42863"
+    ],
+    "80299964": [
+     6365,
+     368,
+     "",
+     "a0803852cc5cf01f"
+    ],
+    "80299AD4": [
+     6366,
+     20,
+     "OSDisableInterrupts",
+     "45249e6bbba287be"
+    ],
+    "80299AE8": [
+     6367,
+     20,
+     "OSEnableInterrupts",
+     "1d957a926a03f0c6"
+    ],
+    "80299AFC": [
+     6368,
+     36,
+     "OSRestoreInterrupts",
+     "410961fb0af12334"
+    ],
+    "80299B20": [
+     6369,
+     28,
+     "__OSSetInterruptHandler",
+     "1b2e95d0899d1844"
+    ],
+    "80299B3C": [
+     6370,
+     20,
+     "__OSGetInterruptHandler",
+     "7f666e4573475713"
+    ],
+    "80299B50": [
+     6371,
+     116,
+     "__OSInterruptInit",
+     "c0087eae6ac578cb"
+    ],
+    "80299BC4": [
+     6372,
+     728,
+     "SetInterruptMask",
+     "729c6c0bcbb4a230"
+    ],
+    "80299E9C": [
+     6373,
+     136,
+     "__OSMaskInterrupts",
+     "7021e621a4c92bc4"
+    ],
+    "80299F24": [
+     6374,
+     136,
+     "__OSUnmaskInterrupts",
+     "61baf62381d80e3f"
+    ],
+    "80299FAC": [
+     6375,
+     836,
+     "__OSDispatchInterrupt",
+     "426f3cdaaec54214"
+    ],
+    "8029A2F0": [
+     6376,
+     80,
+     "",
+     "8ff522c64479c6f8"
+    ],
+    "8029A340": [
+     6377,
+     4,
+     "",
+     "abd524a9450f6136"
+    ],
+    "8029A344": [
+     6378,
+     4,
+     "",
+     "abd524a9450f6136"
+    ],
+    "8029A348": [
+     6379,
+     700,
+     "",
+     "0f019eeed40a7d5f"
+    ],
+    "802A3774": [
+     6582,
+     68,
+     "AIRegisterDMACallback",
+     "2a1dcc02a81b5161"
+    ],
+    "802A37B8": [
+     6583,
+     68,
+     "AIRegisterDMACallback",
+     "2a1dcc02a81b5161"
+    ],
+    "802A37FC": [
+     6584,
+     168,
+     "",
+     "1caad15389748e57"
+    ],
+    "802A38A4": [
+     6585,
+     516,
+     "",
+     "cfc86127a2472119"
+    ],
+    "802A3AA8": [
+     6586,
+     1200,
+     "VIInit",
+     "b8adbab91fec75e1"
+    ],
+    "802A3F58": [
+     6587,
+     84,
+     "VIWaitForRetrace",
+     "51f9febf7acda64f"
+    ],
+    "802A3FAC": [
+     6588,
+     724,
+     "setFbbRegs",
+     "6e1bc47662faaa6b"
+    ],
+    "802A4280": [
+     6589,
+     416,
+     "setVerticalRegs",
+     "f65922bbda7806be"
+    ],
+    "802A4420": [
+     6590,
+     2056,
+     "",
+     "ca34c748e67c8afa"
+    ],
+    "802A4C28": [
+     6591,
+     304,
+     "VIFlush",
+     "77a73b548a65752f"
+    ],
+    "802A4D58": [
+     6592,
+     108,
+     "VISetNextFrameBuffer",
+     "b9721e171a565c92"
+    ],
+    "802A4DC4": [
+     6593,
+     124,
+     "VISetBlack",
+     "d2300d83b5d4eb52"
+    ],
+    "802A4E40": [
+     6594,
+     8,
+     "",
+     "bfe4128b7a69644a"
+    ],
+    "802A4E48": [
+     6595,
+     60,
+     "",
+     "e11ab746e67f109c"
+    ],
+    "802A4E84": [
+     6596,
+     104,
+     "getCurrentFieldEvenOdd",
+     "00731a7a0a1e468c"
+    ],
+    "802A4EEC": [
+     6597,
+     156,
+     "",
+     "66712a1468999c7a"
+    ],
+    "802A4F88": [
+     6598,
+     152,
+     "VIGetCurrentLine",
+     "1aa9a0157dfae857"
+    ],
+    "802A5020": [
+     6599,
+     104,
+     "VIGetTvFormat",
+     "fce0601b8cc0da5a"
+    ],
+    "802A5088": [
+     6600,
+     60,
+     "VIGetDTVStatus",
+     "febe1738e13af45e"
+    ],
+    "802A50C4": [
+     6601,
+     540,
+     "__VIDisplayPositionToXY",
+     "1d17814b1f81c943"
+    ],
+    "802A52E0": [
+     6602,
+     96,
+     "__VIGetCurrentPosition",
+     "dc84b3740b42aaf4"
+    ],
+    "802A5340": [
+     6603,
+     604,
+     "",
+     "045514fa7fe7c457"
+    ],
+    "802A559C": [
+     6604,
+     784,
+     "",
+     "f23aca1b913bd657"
+    ],
+    "802A58AC": [
+     6605,
+     196,
+     "",
+     "f499a815282b2fd8"
+    ],
+    "802A5970": [
+     6606,
+     916,
+     "",
+     "6131edb56a43db23"
+    ],
+    "802A5D04": [
+     6607,
+     88,
+     "",
+     "28262246a1092103"
+    ],
+    "802A5D5C": [
+     6608,
+     2412,
+     "",
+     "8b67d2974b243ccb"
+    ],
+    "802A66C8": [
+     6609,
+     304,
+     "",
+     "843d1ac3dba1fc10"
+    ],
+    "802A67F8": [
+     6610,
+     276,
+     "",
+     "fb2feab6a3c6b86b"
+    ],
+    "802A690C": [
+     6611,
+     420,
+     "UpdateOrigin",
+     "b1d3b7be5a28b576"
+    ],
+    "802A6AB0": [
+     6612,
+     196,
+     "PADOriginCallback",
+     "49d002a92e5bb893"
+    ],
+    "802A6B74": [
+     6613,
+     204,
+     "PADOriginUpdateCallback",
+     "d2eb7f90e30df410"
+    ],
+    "802A6C40": [
+     6614,
+     216,
+     "PADProbeCallback",
+     "eb11400f0efb0017"
+    ],
+    "802A6D18": [
+     6615,
+     812,
+     "PADTypeAndStatusCallback",
+     "a254db6b3a3b1a4c"
+    ],
+    "802A7044": [
+     6616,
+     320,
+     "PADReceiveCheckCallback",
+     "ea1ba78d35a72814"
+    ],
+    "802A7184": [
+     6617,
+     272,
+     "PADReset",
+     "debc2c1223686779"
+    ],
+    "802A7294": [
+     6618,
+     276,
+     "PADRecalibrate",
+     "601db822b9f7a2f8"
+    ],
+    "802A73A8": [
+     6619,
+     336,
+     "PADInit",
+     "9085500613316150"
+    ],
+    "802A74F8": [
+     6620,
+     768,
+     "PADRead",
+     "b56545ca76521eac"
+    ],
+    "802A77F8": [
+     6621,
+     184,
+     "PADControlMotor",
+     "1d542d1b90fed723"
+    ],
+    "802A78B0": [
+     6622,
+     96,
+     "PADSetSpec",
+     "e26ca60e9a79bb68"
+    ],
+    "802A7910": [
+     6623,
+     372,
+     "SPEC0_MakeStatus",
+     "e3026b08ff1b27a6"
+    ],
+    "802A7A84": [
+     6624,
+     372,
+     "SPEC0_MakeStatus",
+     "7c5d08e642619d51"
+    ],
+    "802A7BF8": [
+     6625,
+     1136,
+     "SPEC2_MakeStatus",
+     "2c061b0dd455d8f9"
+    ],
+    "802A8068": [
+     6626,
+     188,
+     "OnReset",
+     "838ac3e99e318713"
+    ],
+    "802A8124": [
+     6627,
+     96,
+     "SamplingHandler",
+     "c4e9137354eab869"
+    ],
+    "802A8184": [
+     6628,
+     84,
+     "PADSetSamplingCallback",
+     "c00f3084f0c01d1f"
+    ],
+    "802A81D8": [
+     6629,
+     124,
+     "__PADDisableRecalibration",
+     "9ce0284032c12d0f"
+    ],
+    "802A8254": [
+     6630,
+     68,
+     "AIRegisterDMACallback",
+     "2a1dcc02a81b5161"
+    ],
+    "802A8298": [
+     6631,
+     136,
+     "AIInitDMA",
+     "4f46448e190a8087"
+    ],
+    "802A8320": [
+     6632,
+     24,
+     "AIStartDMA",
+     "9e744e901ca00233"
+    ],
+    "802A8338": [
+     6633,
+     28,
+     "AIGetDMAStartAddr",
+     "7fb60a693ae85a6b"
+    ]
+   },
+   "game_id": "G8ME01",
+   "key_counts": {
+    "00731a7a0a1e468c": 1,
+    "04354ac6f19c51a6": 2,
+    "045514fa7fe7c457": 1,
+    "0f019eeed40a7d5f": 1,
+    "0feaeb0966716580": 1,
+    "14759a4f52f2b21e": 1,
+    "14ceea97914bd4b1": 1,
+    "18a52c2b2986b770": 1,
+    "1923a0beeec2413c": 1,
+    "1a3b6596c1221802": 1,
+    "1aa9a0157dfae857": 1,
+    "1b2e95d0899d1844": 1,
+    "1caad15389748e57": 1,
+    "1d17814b1f81c943": 1,
+    "1d542d1b90fed723": 1,
+    "1d957a926a03f0c6": 1,
+    "261256ceb36f47c8": 1,
+    "28262246a1092103": 1,
+    "2a1dcc02a81b5161": 7,
+    "2b77b12e79e99221": 1,
+    "2c061b0dd455d8f9": 1,
+    "2e50bcfb15ef1093": 1,
+    "2fd2f1bf45587195": 1,
+    "3b2ce600f4bcc9e9": 1,
+    "3bf0585f058aa3dd": 1,
+    "410961fb0af12334": 1,
+    "426f3cdaaec54214": 1,
+    "44dd07c625df2cff": 1,
+    "45249e6bbba287be": 1,
+    "48bc37f1abe4a21b": 1,
+    "49d002a92e5bb893": 1,
+    "4f46448e190a8087": 1,
+    "51f9febf7acda64f": 1,
+    "57ce14b3e49ee5ca": 1,
+    "5a5e27a1bc308ba1": 1,
+    "601db822b9f7a2f8": 1,
+    "6131edb56a43db23": 1,
+    "61baf62381d80e3f": 1,
+    "66712a1468999c7a": 1,
+    "6aa98d73fbc0fb73": 1,
+    "6bbd1ed7037b4bec": 1,
+    "6e1bc47662faaa6b": 1,
+    "7021e621a4c92bc4": 1,
+    "7055e0009100c980": 1,
+    "729c6c0bcbb4a230": 1,
+    "77a73b548a65752f": 1,
+    "7c5d08e642619d51": 1,
+    "7f666e4573475713": 1,
+    "7fb60a693ae85a6b": 1,
+    "838ac3e99e318713": 1,
+    "843d1ac3dba1fc10": 1,
+    "85f78f608af36e61": 1,
+    "8b67d2974b243ccb": 1,
+    "8d215c6a301e3b20": 1,
+    "8ff522c64479c6f8": 2,
+    "9023e5652d00de23": 1,
+    "9085500613316150": 1,
+    "975ab41d8a5d6ffe": 1,
+    "9ce0284032c12d0f": 1,
+    "9e744e901ca00233": 1,
+    "a0803852cc5cf01f": 1,
+    "a254db6b3a3b1a4c": 1,
+    "a5c462161ba6124b": 1,
+    "abd524a9450f6136": 75,
+    "ac7463a319c42863": 1,
+    "acc2dbbed448a757": 1,
+    "b1d3b7be5a28b576": 1,
+    "b56545ca76521eac": 1,
+    "b8adbab91fec75e1": 1,
+    "b9721e171a565c92": 1,
+    "bcf1853b2226969a": 1,
+    "bfe4128b7a69644a": 28,
+    "c0087eae6ac578cb": 1,
+    "c00f3084f0c01d1f": 1,
+    "c0843a350ed287b7": 1,
+    "c27afe1c28fbfd40": 1,
+    "c357f8b526adf10b": 1,
+    "c4e9137354eab869": 1,
+    "c4f81a75e70c6aa6": 1,
+    "c96b983c70a82191": 1,
+    "ca34c748e67c8afa": 1,
+    "cced318f70c56e98": 1,
+    "ce70f28c8227b7fb": 1,
+    "cf068999c2ecfe44": 1,
+    "cfc86127a2472119": 1,
+    "d2300d83b5d4eb52": 1,
+    "d2eb7f90e30df410": 1,
+    "d51a006530ae71d2": 1,
+    "d6f43fdb53f9159a": 8,
+    "d865bd06e9ba0e9e": 1,
+    "dbf7ce7acfdc66d6": 1,
+    "dc84b3740b42aaf4": 1,
+    "debc2c1223686779": 1,
+    "df7ebc98b61f417f": 1,
+    "e11ab746e67f109c": 1,
+    "e26ca60e9a79bb68": 1,
+    "e27697253e715ac2": 1,
+    "e3026b08ff1b27a6": 1,
+    "ea1ba78d35a72814": 1,
+    "eb11400f0efb0017": 1,
+    "edaf37302bdab6c7": 1,
+    "f23aca1b913bd657": 1,
+    "f499a815282b2fd8": 1,
+    "f582a887c9798419": 1,
+    "f58c1c78d123e8c7": 1,
+    "f65922bbda7806be": 1,
+    "fb2feab6a3c6b86b": 1,
+    "fc7b3bcf9fbf4895": 1,
+    "fce0601b8cc0da5a": 1,
+    "febe1738e13af45e": 1
+   },
+   "r13": 2151796512,
+   "readers": {
+    "funcs": [
+     [
+      "80295844",
+      [
+       137
+      ]
+     ],
+     [
+      "80295AEC",
+      [
+       1
+      ]
+     ],
+     [
+      "80295B08",
+      [
+       1
+      ]
+     ]
+    ],
+    "off": 8500
+   },
+   "sig_counts": {
+    "AIGetDMAStartAddr": 1,
+    "AIInitDMA": 1,
+    "AIRegisterDMACallback": 7,
+    "AIStartDMA": 1,
+    "DMAErrorHandler": 1,
+    "ICEnable": 1,
+    "ICFlashInvalidate": 1,
+    "ICInvalidateRange": 1,
+    "L2GlobalInvalidate": 1,
+    "LCDisable": 1,
+    "OSClearContext": 1,
+    "OSDisableInterrupts": 1,
+    "OSDumpContext": 1,
+    "OSEnableInterrupts": 1,
+    "OSExceptionInit": 1,
+    "OSFillFPUContext": 1,
+    "OSPanic": 1,
+    "OSReport": 1,
+    "OSRestoreInterrupts": 1,
+    "OSSaveContext": 1,
+    "OSSetCurrentContext": 1,
+    "OSSetErrorHandler": 1,
+    "OnReset": 4,
+    "PADControlMotor": 1,
+    "PADInit": 1,
+    "PADOriginCallback": 1,
+    "PADOriginUpdateCallback": 1,
+    "PADProbeCallback": 1,
+    "PADRead": 1,
+    "PADRecalibrate": 1,
+    "PADReceiveCheckCallback": 1,
+    "PADReset": 1,
+    "PADSetSamplingCallback": 1,
+    "PADSetSpec": 1,
+    "PADTypeAndStatusCallback": 1,
+    "SPEC0_MakeStatus": 2,
+    "SPEC2_MakeStatus": 1,
+    "SamplingHandler": 1,
+    "SetInterruptMask": 1,
+    "UpdateOrigin": 1,
+    "VIFlush": 1,
+    "VIGetCurrentLine": 1,
+    "VIGetDTVStatus": 1,
+    "VIGetTvFormat": 1,
+    "VIInit": 1,
+    "VISetBlack": 1,
+    "VISetNextFrameBuffer": 1,
+    "VIWaitForRetrace": 1,
+    "__OSCacheInit": 1,
+    "__OSContextInit": 1,
+    "__OSDispatchInterrupt": 1,
+    "__OSGetExceptionHandler": 1,
+    "__OSGetInterruptHandler": 1,
+    "__OSInterruptInit": 1,
+    "__OSLoadFPUContext": 1,
+    "__OSMaskInterrupts": 1,
+    "__OSSaveFPUContext": 1,
+    "__OSSetExceptionHandler": 1,
+    "__OSSetInterruptHandler": 1,
+    "__OSUnhandledException": 1,
+    "__OSUnmaskInterrupts": 1,
+    "__PADDisableRecalibration": 1,
+    "__VIDisplayPositionToXY": 1,
+    "__VIGetCurrentPosition": 1,
+    "getCurrentFieldEvenOdd": 1,
+    "setFbbRegs": 1,
+    "setVerticalRegs": 1
+   }
+  },
+  "zerogravity": {
+   "addrs": {
+    "KPADReadCore": [
+     "func",
+     "800E5294"
+    ],
+    "OSEnableInterrupts": [
+     "func",
+     "80056844"
+    ],
+    "OSExceptionTable": [
+     "data",
+     "8060A820"
+    ],
+    "OSFatal": [
+     "func",
+     "80055364"
+    ],
+    "OSInitContext": [
+     "func",
+     "800530FC"
+    ],
+    "OSLoadContext": [
+     "func",
+     "80052F98"
+    ],
+    "OSPanic": [
+     "func",
+     "80053570"
+    ],
+    "OSReport": [
+     "func",
+     "800534E4"
+    ],
+    "OSSaveContext": [
+     "func",
+     "80052F18"
+    ],
+    "PADControlMotor": [
+     "func",
+     "8006B65C"
+    ],
+    "PADInit": [
+     "func",
+     "8006B220"
+    ],
+    "PADRead": [
+     "func",
+     "8006B37C"
+    ],
+    "PADRecalibrate": [
+     "func",
+     "8006B114"
+    ],
+    "PADReset": [
+     "func",
+     "8006B00C"
+    ],
+    "VIGetRetraceCount": [
+     "func",
+     "80067FE4"
+    ],
+    "WPADCanSendStreamData": [
+     "func",
+     "800A7F0C"
+    ],
+    "WPADControlDpd": [
+     "func",
+     "800A821C"
+    ],
+    "WPADControlMotor": [
+     "func",
+     "800A5DC8"
+    ],
+    "WPADControlSpeaker": [
+     "func",
+     "800A6734"
+    ],
+    "WPADEnableMotor": [
+     "func",
+     "800A5E94"
+    ],
+    "WPADGetAccGravityUnit": [
+     "func",
+     "800A56D8"
+    ],
+    "WPADGetDataFormat": [
+     "func",
+     "800A5A5C"
+    ],
+    "WPADGetInfoAsync": [
+     "func",
+     "800A5BA8"
+    ],
+    "WPADGetRadioSensitivity": [
+     "func",
+     "800A461C"
+    ],
+    "WPADGetSpeakerVolume": [
+     "func",
+     "800A7D50"
+    ],
+    "WPADGetStatus": [
+     "func",
+     "800A4618"
+    ],
+    "WPADInit": [
+     "func",
+     "800A45B4"
+    ],
+    "WPADIsDpdEnabled": [
+     "func",
+     "800A81A8"
+    ],
+    "WPADIsMotorEnabled": [
+     "func",
+     "800A5EC8"
+    ],
+    "WPADIsSpeakerEnabled": [
+     "func",
+     "800A66F0"
+    ],
+    "WPADProbe": [
+     "func",
+     "800A5898"
+    ],
+    "WPADRead": [
+     "func",
+     "800A6190"
+    ],
+    "WPADSendStreamData": [
+     "func",
+     "800A7F90"
+    ],
+    "WPADSetConnectCallback": [
+     "func",
+     "800A598C"
+    ],
+    "WPADSetDataFormat": [
+     "func",
+     "800A5AA4"
+    ],
+    "WPADSetExtensionCallback": [
+     "func",
+     "800A59F4"
+    ],
+    "WPADSetSamplingCallback": [
+     "func",
+     "800A5924"
+    ]
+   },
+   "count": 11433,
+   "funcs": {
+    "80051364": [
+     1180,
+     640,
+     "OSExceptionInit",
+     "6e50e87a3cc0663e"
+    ],
+    "8005160C": [
+     1183,
+     20,
+     "__OSSetInterruptHandler",
+     "1cec51fe1609a705"
+    ],
+    "80051620": [
+     1184,
+     16,
+     "VMBASEGetVirtualAddrFromPageInMRAM",
+     "2c060cdac144f31b"
+    ],
+    "80052930": [
+     1233,
+     44,
+     "DCZeroRange",
+     "b69923f69123621d"
+    ],
+    "8005295C": [
+     1234,
+     52,
+     "ICInvalidateRange",
+     "c27afe1c28fbfd40"
+    ],
+    "80052990": [
+     1235,
+     16,
+     "ICFlashInvalidate",
+     "975ab41d8a5d6ffe"
+    ],
+    "800529A0": [
+     1236,
+     20,
+     "ICEnable",
+     "fc7b3bcf9fbf4895"
+    ],
+    "800529B4": [
+     1237,
+     40,
+     "LCDisable",
+     "3bf0585f058aa3dd"
+    ],
+    "800529DC": [
+     1238,
+     328,
+     "DMAErrorHandler",
+     "c7e73de5546277c8"
+    ],
+    "80052B24": [
+     1239,
+     312,
+     "__OSCacheInit",
+     "0bb7347a7e5212c8"
+    ],
+    "80052C5C": [
+     1240,
+     292,
+     "__OSLoadFPUContext",
+     "48bc37f1abe4a21b"
+    ],
+    "80052D80": [
+     1241,
+     296,
+     "__OSSaveFPUContext",
+     "ce70f28c8227b7fb"
+    ],
+    "80052EA8": [
+     1242,
+     8,
+     "",
+     "edaf37302bdab6c7"
+    ],
+    "80052EB0": [
+     1243,
+     92,
+     "OSSetCurrentContext",
+     "d865bd06e9ba0e9e"
+    ],
+    "80052F0C": [
+     1244,
+     12,
+     "",
+     "04354ac6f19c51a6"
+    ],
+    "80052F18": [
+     1245,
+     128,
+     "OSSaveContext",
+     "1923a0beeec2413c"
+    ],
+    "80052F98": [
+     1246,
+     216,
+     "",
+     "44dd07c625df2cff"
+    ],
+    "80053070": [
+     1247,
+     8,
+     "",
+     "c4f81a75e70c6aa6"
+    ],
+    "80053078": [
+     1248,
+     48,
+     "OSSwitchFiber",
+     "fb2c2005760d81c5"
+    ],
+    "800530A8": [
+     1249,
+     48,
+     "OSSwitchFiberEx",
+     "2a92e02f32c4f863"
+    ],
+    "800530D8": [
+     1250,
+     36,
+     "OSClearContext",
+     "ddccedf9e19f8dce"
+    ],
+    "800530FC": [
+     1251,
+     188,
+     "",
+     "14759a4f52f2b21e"
+    ],
+    "800531B8": [
+     1252,
+     608,
+     "OSDumpContext",
+     "d38a68d9ea4b75d1"
+    ],
+    "80053418": [
+     1253,
+     132,
+     "",
+     "e27697253e715ac2"
+    ],
+    "8005349C": [
+     1254,
+     72,
+     "__OSContextInit",
+     "b91535a2e965b191"
+    ],
+    "800534E4": [
+     1255,
+     140,
+     "JUTWarningConsole_f",
+     "dfd608c4abc0f0c9"
+    ],
+    "80053570": [
+     1256,
+     300,
+     "OSPanic",
+     "1bbdfdc9991348d8"
+    ],
+    "8005369C": [
+     1257,
+     648,
+     "OSSetErrorHandler",
+     "15f01c448fffd122"
+    ],
+    "80053924": [
+     1258,
+     752,
+     "__OSUnhandledException",
+     "bf660ddaddf5811e"
+    ],
+    "80053C14": [
+     1259,
+     384,
+     "PackArgs",
+     "d1b927a585b3be8b"
+    ],
+    "80053D94": [
+     1260,
+     40,
+     "",
+     "f6d2a4798492eb52"
+    ],
+    "80053DBC": [
+     1261,
+     20,
+     "",
+     "280c1e4dc054853b"
+    ],
+    "80053DD0": [
+     1262,
+     12,
+     "",
+     "d6f43fdb53f9159a"
+    ],
+    "80053DDC": [
+     1263,
+     36,
+     "__OSGetExecParams",
+     "fa1e3ad4bbfdc753"
+    ],
+    "80053E00": [
+     1264,
+     8,
+     "",
+     "23fba6ebe71c3488"
+    ],
+    "80053E08": [
+     1265,
+     1272,
+     "",
+     "6dbea6365057b357"
+    ],
+    "80054300": [
+     1266,
+     252,
+     "",
+     "d21fa3d02915cd2d"
+    ],
+    "800543FC": [
+     1267,
+     332,
+     "",
+     "c08beec2a4e66afb"
+    ],
+    "80054548": [
+     1268,
+     1644,
+     "",
+     "87708c7eef97e6ee"
+    ],
+    "80054BB4": [
+     1269,
+     480,
+     "__OSBootDol",
+     "e7c5ee762515f8d7"
+    ],
+    "80054D94": [
+     1270,
+     288,
+     "_ES_GetTicketViews",
+     "4ab852275749e72d"
+    ],
+    "80054EB4": [
+     1271,
+     144,
+     "_ES_LaunchTitle",
+     "9a3b223397da76ce"
+    ],
+    "80054F44": [
+     1272,
+     804,
+     "ScreenReport",
+     "afb14e62a7fd440d"
+    ],
+    "80055268": [
+     1273,
+     252,
+     "ConfigureVideo",
+     "75398806f814cfea"
+    ],
+    "80055364": [
+     1274,
+     516,
+     "OSFatal",
+     "ed226ae57c70d551"
+    ],
+    "80055568": [
+     1275,
+     1536,
+     "Halt",
+     "f56537d61ca3a028"
+    ],
+    "80055B68": [
+     1276,
+     308,
+     "GetFontCode",
+     "e9d371cf1521d7a5"
+    ],
+    "80055C9C": [
+     1277,
+     420,
+     "Decode",
+     "027dce032e923964"
+    ],
+    "80055E40": [
+     1278,
+     128,
+     "OSSetFontEncode",
+     "6337907f0c6670aa"
+    ],
+    "80055EC0": [
+     1279,
+     768,
+     "ReadFont",
+     "0785891922fc0a1e"
+    ],
+    "800561C0": [
+     1280,
+     296,
+     "OSLoadFont",
+     "ee097eed5af09fe8"
+    ],
+    "800562E8": [
+     1281,
+     252,
+     "ParseStringS",
+     "4b4a7517ea635133"
+    ],
+    "800563E4": [
+     1282,
+     444,
+     "ParseStringW",
+     "72ae36a5cdf8aa6e"
+    ],
+    "800565A0": [
+     1283,
+     656,
+     "OSGetFontTexel",
+     "b1521fa045684833"
+    ],
+    "80056830": [
+     1284,
+     20,
+     "OSDisableInterrupts",
+     "45249e6bbba287be"
+    ],
+    "80056844": [
+     1285,
+     20,
+     "OSEnableInterrupts",
+     "1d957a926a03f0c6"
+    ],
+    "80056858": [
+     1286,
+     36,
+     "OSRestoreInterrupts",
+     "410961fb0af12334"
+    ],
+    "8005687C": [
+     1287,
+     20,
+     "__OSSetInterruptHandler",
+     "f46d5ad8b7ced9de"
+    ],
+    "80056890": [
+     1288,
+     16,
+     "VMBASEGetVirtualAddrFromPageInMRAM",
+     "cafaa5a6545ea96a"
+    ],
+    "800568A0": [
+     1289,
+     196,
+     "__OSInterruptInit",
+     "bcac24b036b6b0d1"
+    ],
+    "80056964": [
+     1290,
+     604,
+     "",
+     "4fca6785b8451e69"
+    ],
+    "80056BC0": [
+     1291,
+     128,
+     "__OSMaskInterrupts",
+     "f60271d2a25f6ef4"
+    ],
+    "80056C40": [
+     1292,
+     128,
+     "__OSUnmaskInterrupts",
+     "b0f14eb4f995cfef"
+    ],
+    "80056CC0": [
+     1293,
+     676,
+     "__OSDispatchInterrupt",
+     "a23c4e51c0f72fa6"
+    ],
+    "80056F64": [
+     1294,
+     80,
+     "",
+     "8ff522c64479c6f8"
+    ],
+    "80056FB4": [
+     1295,
+     4,
+     "",
+     "abd524a9450f6136"
+    ],
+    "80056FB8": [
+     1296,
+     4,
+     "",
+     "abd524a9450f6136"
+    ],
+    "80056FBC": [
+     1297,
+     4,
+     "",
+     "abd524a9450f6136"
+    ],
+    "800665C4": [
+     1605,
+     68,
+     "AIRegisterDMACallback",
+     "87adc41e03d32470"
+    ],
+    "80066608": [
+     1606,
+     264,
+     "getTiming",
+     "cdd9ca325bf8ad08"
+    ],
+    "80066710": [
+     1607,
+     528,
+     "__VIInit",
+     "fee88498f5971421"
+    ],
+    "80066920": [
+     1608,
+     1352,
+     "",
+     "84148de18013b9c7"
+    ],
+    "80066E68": [
+     1609,
+     84,
+     "VIWaitForRetrace",
+     "715468ead78e6ce0"
+    ],
+    "80066EBC": [
+     1610,
+     696,
+     "",
+     "84f947099bf4193a"
+    ],
+    "80067174": [
+     1611,
+     400,
+     "",
+     "bf366aaae2bf8cc0"
+    ],
+    "80067304": [
+     1612,
+     1940,
+     "VIConfigure",
+     "3f761fe058e849dd"
+    ],
+    "80067A98": [
+     1613,
+     852,
+     "VIConfigurePan",
+     "8e471bbc0865e12b"
+    ],
+    "80067DEC": [
+     1614,
+     276,
+     "VIFlush",
+     "3027b14930f75d21"
+    ],
+    "80067F00": [
+     1615,
+     108,
+     "VISetNextFrameBuffer",
+     "b970709b41053ab3"
+    ],
+    "80067F6C": [
+     1616,
+     120,
+     "VISetBlack",
+     "ddaa1932c3869be5"
+    ],
+    "80067FE4": [
+     1617,
+     8,
+     "",
+     "bfe4128b7a69644a"
+    ],
+    "80067FEC": [
+     1618,
+     144,
+     "VIGetCurrentLine",
+     "281c919905437063"
+    ],
+    "8006807C": [
+     1619,
+     96,
+     "VIGetTvFormat",
+     "55450b61a68dfecb"
+    ],
+    "800680DC": [
+     1620,
+     96,
+     "",
+     "6e5b5da1f2f22819"
+    ],
+    "8006813C": [
+     1621,
+     60,
+     "VIGetDTVStatus",
+     "0057e16494994ce0"
+    ],
+    "80068178": [
+     1622,
+     564,
+     "__VIDisplayPositionToXY",
+     "d1d11c82bb573eac"
+    ],
+    "800683AC": [
+     1623,
+     260,
+     "",
+     "1dd80eacb7481497"
+    ],
+    "800684B0": [
+     1624,
+     16,
+     "__VIResetSIIdle",
+     "bb1a5b30c2d7f437"
+    ],
+    "800684C0": [
+     1625,
+     16,
+     "__VIResetSIIdle",
+     "bb1a5b30c2d7f437"
+    ],
+    "800684D0": [
+     1626,
+     152,
+     "WaitMicroTime",
+     "ed7628ee22cd1d5b"
+    ],
+    "80068568": [
+     1627,
+     948,
+     "sendSlaveAddr",
+     "e18d01b72649c97a"
+    ],
+    "8006891C": [
+     1628,
+     1488,
+     "__VISendI2CData",
+     "e3d55ee7d6205316"
+    ],
+    "80068EEC": [
+     1629,
+     164,
+     "__VISetYUVSEL",
+     "ca7f6dea1040cd98"
+    ],
+    "8006A088": [
+     1638,
+     132,
+     "__VISetRGBOverDrive",
+     "c05f7b142612c235"
+    ],
+    "8006A10C": [
+     1639,
+     16,
+     "",
+     "b85cfbd26ddbb152"
+    ],
+    "8006A11C": [
+     1640,
+     72,
+     "__VISetRGBModeImm",
+     "d1a61682bc5f6c38"
+    ],
+    "8006A164": [
+     1641,
+     1068,
+     "__VISetRevolutionModeSimple",
+     "cb1ffb2e7ab89de0"
+    ],
+    "8006A590": [
+     1642,
+     304,
+     "ClampStick",
+     "070255835a8bab80"
+    ],
+    "8006A6C0": [
+     1643,
+     240,
+     "PADClamp",
+     "0f305f392e9662df"
+    ],
+    "8006A7B0": [
+     1644,
+     420,
+     "UpdateOrigin",
+     "7e72f3d6be7c514b"
+    ],
+    "8006A954": [
+     1645,
+     192,
+     "PADOriginCallback",
+     "050d40c96f52d462"
+    ],
+    "8006AA14": [
+     1646,
+     200,
+     "PADOriginUpdateCallback",
+     "3b79cc5cbe2e6a31"
+    ],
+    "8006AADC": [
+     1647,
+     212,
+     "PADProbeCallback",
+     "8655b25037f1285e"
+    ],
+    "8006ABB0": [
+     1648,
+     800,
+     "PADTypeAndStatusCallback",
+     "a92df432c9dbdb7a"
+    ],
+    "8006AED0": [
+     1649,
+     316,
+     "PADReceiveCheckCallback",
+     "88d3382fe85cf4b5"
+    ],
+    "8006B00C": [
+     1650,
+     264,
+     "PADReset",
+     "ff54f63ec3443e33"
+    ],
+    "8006B114": [
+     1651,
+     268,
+     "PADRecalibrate",
+     "d1c485ec0e73ca81"
+    ],
+    "8006B220": [
+     1652,
+     348,
+     "",
+     "f77d26a9d0e0ccbd"
+    ],
+    "8006B37C": [
+     1653,
+     736,
+     "PADRead",
+     "2f9dd7f63131056e"
+    ],
+    "8006B65C": [
+     1654,
+     184,
+     "PADControlMotor",
+     "2f541a9dde54d0db"
+    ],
+    "8006B714": [
+     1655,
+     280,
+     "SPEC1_MakeStatus",
+     "58432dee0f76b39b"
+    ],
+    "8006B82C": [
+     1656,
+     280,
+     "SPEC1_MakeStatus",
+     "4bfbf659e284c09d"
+    ],
+    "8006B944": [
+     1657,
+     1408,
+     "SPEC2_MakeStatus",
+     "73561ae5459dda15"
+    ],
+    "8006BEC4": [
+     1658,
+     200,
+     "OnShutdown",
+     "fe36dd32e830a1b3"
+    ],
+    "8006BF8C": [
+     1659,
+     96,
+     "SamplingHandler",
+     "78e05a42b0a8ba85"
+    ],
+    "8006BFEC": [
+     1660,
+     92,
+     "__PADDisableRecalibration",
+     "31a99f2e2f7156be"
+    ],
+    "8006C048": [
+     1661,
+     68,
+     "AIRegisterDMACallback",
+     "87adc41e03d32470"
+    ],
+    "8006C08C": [
+     1662,
+     124,
+     "AIInitDMA",
+     "f1e187ba87944b78"
+    ],
+    "8006C108": [
+     1663,
+     20,
+     "AIStartDMA",
+     "c62248b01fcaf029"
+    ],
+    "8006C11C": [
+     1664,
+     20,
+     "AIStopDMA",
+     "e6357655b8265007"
+    ],
+    "8006C130": [
+     1665,
+     16,
+     "__ARGetInterruptStatus",
+     "9537cb08cb3ad489"
+    ],
+    "8006C140": [
+     1666,
+     8,
+     "",
+     "bfe4128b7a69644a"
+    ],
+    "800A26AC": [
+     2679,
+     48,
+     "JKRSolidHeap::do_getSize(void",
+     "8770161376feaa01"
+    ],
+    "800A26DC": [
+     2680,
+     48,
+     "JKRSolidHeap::do_getSize(void",
+     "8770161376feaa01"
+    ],
+    "800A270C": [
+     2681,
+     452,
+     "",
+     "54f9635fb10972c5"
+    ],
+    "800A28D0": [
+     2682,
+     476,
+     "",
+     "97e282834fa1815e"
+    ],
+    "800A2AAC": [
+     2683,
+     260,
+     "WPADiRadioSensitivity",
+     "bd964f13f3fdf8a1"
+    ],
+    "800A2BB0": [
+     2684,
+     2988,
+     "IsControllerDataChanged",
+     "d4f7db6828141812"
+    ],
+    "800A375C": [
+     2685,
+     268,
+     "",
+     "2b8c6e3dd1399b3a"
+    ],
+    "800A3868": [
+     2686,
+     388,
+     "",
+     "1b08f3a2fe2e4513"
+    ],
+    "800A39EC": [
+     2687,
+     1832,
+     "",
+     "79109cc6cfb701cf"
+    ],
+    "800A4114": [
+     2688,
+     32,
+     "",
+     "b2013b95352eeba0"
+    ],
+    "800A4134": [
+     2689,
+     624,
+     "",
+     "6171b83d25bffcfc"
+    ],
+    "800A43A4": [
+     2690,
+     528,
+     "",
+     "a7ab162ad5eee5e5"
+    ],
+    "800A45B4": [
+     2691,
+     84,
+     "",
+     "0a8758d3e7b12711"
+    ],
+    "800A4608": [
+     2692,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "800A460C": [
+     2693,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "800A4610": [
+     2694,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "800A4614": [
+     2695,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "800A4618": [
+     2696,
+     4,
+     "",
+     "a93dddc69f4f9823"
+    ],
+    "800A461C": [
+     2697,
+     68,
+     "WPADGetRadioSensitivity",
+     "c8fee9c2b05e9a69"
+    ],
+    "800A4660": [
+     2698,
+     52,
+     "WPADGetSpeakerVolume",
+     "ca1e130f0e6e465a"
+    ],
+    "800A4694": [
+     2699,
+     212,
+     "",
+     "ccc829c95c6ba0b6"
+    ],
+    "800A4768": [
+     2700,
+     228,
+     "",
+     "a5e78ece681d6ab9"
+    ],
+    "800A484C": [
+     2701,
+     2268,
+     "",
+     "0056e655e027d36a"
+    ],
+    "800A5128": [
+     2702,
+     256,
+     "WPADiRetrieveChannel",
+     "028abbc53499c54e"
+    ],
+    "800A5228": [
+     2703,
+     1092,
+     "",
+     "83aa84028765ee23"
+    ],
+    "800A566C": [
+     2704,
+     108,
+     "WPADiRecvCallback",
+     "4588583dd0fc2003"
+    ],
+    "800A56D8": [
+     2705,
+     216,
+     "WPADGetAccGravityUnit",
+     "6e2c3938b16de3aa"
+    ],
+    "800A57B0": [
+     2706,
+     32,
+     "",
+     "b0d3a417dc3541a6"
+    ],
+    "800A57D0": [
+     2707,
+     4,
+     "",
+     "abd524a9450f6136"
+    ],
+    "800A57D4": [
+     2708,
+     196,
+     "",
+     "5d5870c6198533c6"
+    ],
+    "800A5898": [
+     2709,
+     140,
+     "WPADProbe",
+     "fa97df42fcd8d484"
+    ],
+    "800A5924": [
+     2710,
+     104,
+     "WPADSetExtensionCallback",
+     "05e04fbbe782a028"
+    ],
+    "800A598C": [
+     2711,
+     104,
+     "WPADSetExtensionCallback",
+     "05e04fbbe782a028"
+    ],
+    "800A59F4": [
+     2712,
+     104,
+     "WPADSetExtensionCallback",
+     "05e04fbbe782a028"
+    ],
+    "800A5A5C": [
+     2713,
+     72,
+     "",
+     "59675bbef8c0bee3"
+    ],
+    "800A5AA4": [
+     2714,
+     176,
+     "WPADSetDataFormat",
+     "b2faa5dc07045d5b"
+    ],
+    "800A5B54": [
+     2715,
+     84,
+     "",
+     "a5de42c84c454978"
+    ],
+    "800A5BA8": [
+     2716,
+     544,
+     "",
+     "04f57676259b77b7"
+    ],
+    "800A5DC8": [
+     2717,
+     204,
+     "WPADControlMotor",
+     "e20edc5f82a91d55"
+    ],
+    "800A5E94": [
+     2718,
+     52,
+     "WPADEnableMotor",
+     "27395156de4c2feb"
+    ],
+    "800A5EC8": [
+     2719,
+     52,
+     "WPADIsMotorEnabled",
+     "dea718c4006f7569"
+    ],
+    "800A5EFC": [
+     2720,
+     488,
+     "",
+     "d861362f889d286a"
+    ],
+    "800A60E4": [
+     2721,
+     172,
+     "WPADSaveConfig",
+     "74d2750edd47f1e8"
+    ],
+    "800A6190": [
+     2722,
+     416,
+     "",
+     "9086a92fa82f311e"
+    ],
+    "800A6330": [
+     2723,
+     380,
+     "WPADSetAutoSamplingBuf",
+     "bfe98183fd310014"
+    ],
+    "800A64AC": [
+     2724,
+     196,
+     "WPADiExcludeButton",
+     "48fea4a244b9d595"
+    ],
+    "800A6570": [
+     2725,
+     384,
+     "",
+     "77cb3dff0e5e21c9"
+    ],
+    "800A66F0": [
+     2726,
+     68,
+     "WPADIsDpdEnabled",
+     "bf2b193de75829c3"
+    ],
+    "800A6734": [
+     2727,
+     5660,
+     "",
+     "ce2e81f60b0c9f9a"
+    ],
+    "800A7D50": [
+     2728,
+     52,
+     "WPADGetSpeakerVolume",
+     "ca1e130f0e6e465a"
+    ],
+    "800A7D84": [
+     2729,
+     80,
+     "",
+     "ac53c45671891601"
+    ],
+    "800A7DD4": [
+     2730,
+     312,
+     "IsBusyStream",
+     "af92cc4c3908d334"
+    ],
+    "800A7F0C": [
+     2731,
+     132,
+     "WPADCanSendStreamData",
+     "629fa747ba181579"
+    ],
+    "800A7F90": [
+     2732,
+     528,
+     "",
+     "0ad286846e9143bb"
+    ],
+    "800A81A0": [
+     2733,
+     8,
+     "",
+     "70ceb3cd46b598e3"
+    ],
+    "800A81A8": [
+     2734,
+     68,
+     "WPADIsDpdEnabled",
+     "bf2b193de75829c3"
+    ],
+    "800A81EC": [
+     2735,
+     48,
+     "",
+     "dfefcdc8071b1c96"
+    ],
+    "800A821C": [
+     2736,
+     4220,
+     "",
+     "7c21e62d948c8ced"
+    ],
+    "800A9298": [
+     2737,
+     564,
+     "",
+     "2d213d04fa2689c9"
+    ],
+    "800A94CC": [
+     2738,
+     528,
+     "",
+     "f4f7d4624d9b2a6e"
+    ],
+    "800A96DC": [
+     2739,
+     436,
+     "",
+     "ab28426134116053"
+    ],
+    "800A9890": [
+     2740,
+     440,
+     "",
+     "24ca44f565627e47"
+    ],
+    "800A9A48": [
+     2741,
+     428,
+     "",
+     "6d46ee4a4efdc4b0"
+    ],
+    "800A9BF4": [
+     2742,
+     96,
+     "WPADiClearQueue",
+     "fd261497d6373afa"
+    ],
+    "800A9C54": [
+     2743,
+     296,
+     "",
+     "86cb5591c8e643d5"
+    ],
+    "800A9D7C": [
+     2744,
+     1604,
+     "",
+     "18b70695ab79e206"
+    ],
+    "800AA3C0": [
+     2745,
+     1280,
+     "",
+     "0f4ba0742db8a49d"
+    ],
+    "800AA8C0": [
+     2746,
+     624,
+     "",
+     "5aa446cc5b8e7340"
+    ],
+    "800AAB30": [
+     2747,
+     400,
+     "getGameInfo",
+     "0fbc694fc604d9f0"
+    ],
+    "800AACC0": [
+     2748,
+     176,
+     "WPADiHIDParser",
+     "876125d762dfc0e6"
+    ],
+    "800E3498": [
+     3608,
+     404,
+     "",
+     "5eb8ec0ef39f44a5"
+    ],
+    "800E362C": [
+     3609,
+     292,
+     "",
+     "a897d27470cc8c6f"
+    ],
+    "800E3750": [
+     3610,
+     1544,
+     "",
+     "656c16a60459e7d4"
+    ],
+    "800E3D58": [
+     3611,
+     488,
+     "",
+     "7389553172054c35"
+    ],
+    "800E3F40": [
+     3612,
+     552,
+     "",
+     "78df686ef8bfeb8c"
+    ],
+    "800E4168": [
+     3613,
+     436,
+     "",
+     "2bcec1266e39c927"
+    ],
+    "800E431C": [
+     3614,
+     372,
+     "select_1obj_continue",
+     "f6afb1ca82cfda8d"
+    ],
+    "800E4490": [
+     3615,
+     1000,
+     "",
+     "03f6ddabafb1b81b"
+    ],
+    "800E4878": [
+     3616,
+     1112,
+     "",
+     "814665c4ea6c525b"
+    ],
+    "800E4CD0": [
+     3617,
+     296,
+     "",
+     "5a95f2addcac8cdc"
+    ],
+    "800E4DF8": [
+     3618,
+     548,
+     "",
+     "6f31ceadb3a0df63"
+    ],
+    "800E501C": [
+     3619,
+     632,
+     "",
+     "836ca642e985d26a"
+    ],
+    "800E5294": [
+     3620,
+     1816,
+     "",
+     "a133cfd32abce670"
+    ],
+    "800E59AC": [
+     3621,
+     860,
+     "",
+     "65fe4e93c6c80f57"
+    ],
+    "800E5D08": [
+     3622,
+     148,
+     "",
+     "d52ba76e1d84847d"
+    ],
+    "800E5D9C": [
+     3623,
+     28,
+     "",
+     "63d84efa676584eb"
+    ],
+    "800E5DB8": [
+     3624,
+     28,
+     "",
+     "63d84efa676584eb"
+    ],
+    "800E5DD4": [
+     3625,
+     80,
+     "",
+     "0428fa401353431d"
+    ],
+    "800E5E24": [
+     3626,
+     504,
+     "",
+     "121e333d0ab29fa8"
+    ],
+    "800E601C": [
+     3627,
+     124,
+     "",
+     "043e2a8974dcdbc7"
+    ],
+    "800E6098": [
+     3628,
+     24,
+     "",
+     "fdd21bbd608fe3b6"
+    ],
+    "800E60B0": [
+     3629,
+     652,
+     "",
+     "72eb84e546c09603"
+    ],
+    "800E633C": [
+     3630,
+     776,
+     "",
+     "fce920b24d645d21"
+    ],
+    "800E6644": [
+     3631,
+     576,
+     "",
+     "107c3cc6c14eb747"
+    ],
+    "800E6884": [
+     3632,
+     700,
+     "",
+     "dafb496021daeca3"
+    ]
+   },
+   "game_id": "RS9E8P",
+   "key_counts": {
+    "0056e655e027d36a": 1,
+    "0057e16494994ce0": 1,
+    "027dce032e923964": 1,
+    "028abbc53499c54e": 1,
+    "03f6ddabafb1b81b": 1,
+    "0428fa401353431d": 1,
+    "04354ac6f19c51a6": 10,
+    "043e2a8974dcdbc7": 1,
+    "04f57676259b77b7": 1,
+    "050d40c96f52d462": 1,
+    "05e04fbbe782a028": 3,
+    "070255835a8bab80": 1,
+    "0785891922fc0a1e": 1,
+    "0a8758d3e7b12711": 1,
+    "0ad286846e9143bb": 1,
+    "0bb7347a7e5212c8": 1,
+    "0f305f392e9662df": 1,
+    "0f4ba0742db8a49d": 1,
+    "0fbc694fc604d9f0": 1,
+    "107c3cc6c14eb747": 1,
+    "121e333d0ab29fa8": 1,
+    "14759a4f52f2b21e": 1,
+    "15f01c448fffd122": 1,
+    "18b70695ab79e206": 1,
+    "1923a0beeec2413c": 1,
+    "1b08f3a2fe2e4513": 1,
+    "1bbdfdc9991348d8": 1,
+    "1cec51fe1609a705": 1,
+    "1d957a926a03f0c6": 1,
+    "1dd80eacb7481497": 1,
+    "23fba6ebe71c3488": 20,
+    "24ca44f565627e47": 1,
+    "27395156de4c2feb": 1,
+    "280c1e4dc054853b": 1,
+    "281c919905437063": 1,
+    "2a92e02f32c4f863": 1,
+    "2b8c6e3dd1399b3a": 1,
+    "2bcec1266e39c927": 1,
+    "2c060cdac144f31b": 1,
+    "2d213d04fa2689c9": 1,
+    "2f541a9dde54d0db": 1,
+    "2f9dd7f63131056e": 1,
+    "3027b14930f75d21": 1,
+    "31a99f2e2f7156be": 1,
+    "3b79cc5cbe2e6a31": 1,
+    "3bf0585f058aa3dd": 1,
+    "3f761fe058e849dd": 1,
+    "410961fb0af12334": 1,
+    "44dd07c625df2cff": 1,
+    "45249e6bbba287be": 1,
+    "4588583dd0fc2003": 1,
+    "48bc37f1abe4a21b": 1,
+    "48fea4a244b9d595": 1,
+    "4ab852275749e72d": 1,
+    "4b4a7517ea635133": 1,
+    "4bfbf659e284c09d": 1,
+    "4fca6785b8451e69": 1,
+    "54f9635fb10972c5": 1,
+    "55450b61a68dfecb": 1,
+    "58432dee0f76b39b": 1,
+    "59675bbef8c0bee3": 1,
+    "5a95f2addcac8cdc": 1,
+    "5aa446cc5b8e7340": 1,
+    "5d5870c6198533c6": 1,
+    "5eb8ec0ef39f44a5": 1,
+    "6171b83d25bffcfc": 1,
+    "629fa747ba181579": 1,
+    "6337907f0c6670aa": 1,
+    "63d84efa676584eb": 2,
+    "656c16a60459e7d4": 1,
+    "65fe4e93c6c80f57": 1,
+    "6d46ee4a4efdc4b0": 1,
+    "6dbea6365057b357": 1,
+    "6e2c3938b16de3aa": 1,
+    "6e50e87a3cc0663e": 1,
+    "6e5b5da1f2f22819": 1,
+    "6f31ceadb3a0df63": 1,
+    "70ceb3cd46b598e3": 3,
+    "715468ead78e6ce0": 1,
+    "72ae36a5cdf8aa6e": 1,
+    "72eb84e546c09603": 1,
+    "73561ae5459dda15": 1,
+    "7389553172054c35": 1,
+    "74d2750edd47f1e8": 1,
+    "75398806f814cfea": 1,
+    "77cb3dff0e5e21c9": 1,
+    "78df686ef8bfeb8c": 1,
+    "78e05a42b0a8ba85": 1,
+    "79109cc6cfb701cf": 1,
+    "7c21e62d948c8ced": 1,
+    "7e72f3d6be7c514b": 1,
+    "814665c4ea6c525b": 1,
+    "836ca642e985d26a": 1,
+    "83aa84028765ee23": 1,
+    "84148de18013b9c7": 1,
+    "84f947099bf4193a": 1,
+    "8655b25037f1285e": 1,
+    "86cb5591c8e643d5": 1,
+    "876125d762dfc0e6": 1,
+    "8770161376feaa01": 2,
+    "87708c7eef97e6ee": 1,
+    "87adc41e03d32470": 7,
+    "88d3382fe85cf4b5": 1,
+    "8e471bbc0865e12b": 1,
+    "8ff522c64479c6f8": 2,
+    "9086a92fa82f311e": 1,
+    "9537cb08cb3ad489": 1,
+    "975ab41d8a5d6ffe": 1,
+    "97e282834fa1815e": 1,
+    "9a3b223397da76ce": 1,
+    "a133cfd32abce670": 1,
+    "a23c4e51c0f72fa6": 1,
+    "a5de42c84c454978": 1,
+    "a5e78ece681d6ab9": 1,
+    "a7ab162ad5eee5e5": 1,
+    "a897d27470cc8c6f": 1,
+    "a92df432c9dbdb7a": 1,
+    "a93dddc69f4f9823": 170,
+    "ab28426134116053": 1,
+    "abd524a9450f6136": 648,
+    "ac53c45671891601": 1,
+    "af92cc4c3908d334": 1,
+    "afb14e62a7fd440d": 1,
+    "b0d3a417dc3541a6": 1,
+    "b0f14eb4f995cfef": 1,
+    "b1521fa045684833": 1,
+    "b2013b95352eeba0": 6,
+    "b2faa5dc07045d5b": 1,
+    "b69923f69123621d": 1,
+    "b85cfbd26ddbb152": 1,
+    "b91535a2e965b191": 1,
+    "b970709b41053ab3": 1,
+    "bb1a5b30c2d7f437": 4,
+    "bcac24b036b6b0d1": 1,
+    "bd964f13f3fdf8a1": 1,
+    "bf2b193de75829c3": 2,
+    "bf366aaae2bf8cc0": 1,
+    "bf660ddaddf5811e": 1,
+    "bfe4128b7a69644a": 36,
+    "bfe98183fd310014": 1,
+    "c05f7b142612c235": 1,
+    "c08beec2a4e66afb": 1,
+    "c27afe1c28fbfd40": 1,
+    "c4f81a75e70c6aa6": 1,
+    "c62248b01fcaf029": 1,
+    "c7e73de5546277c8": 1,
+    "c8fee9c2b05e9a69": 1,
+    "ca1e130f0e6e465a": 2,
+    "ca7f6dea1040cd98": 1,
+    "cafaa5a6545ea96a": 1,
+    "cb1ffb2e7ab89de0": 1,
+    "ccc829c95c6ba0b6": 1,
+    "cdd9ca325bf8ad08": 1,
+    "ce2e81f60b0c9f9a": 1,
+    "ce70f28c8227b7fb": 1,
+    "d1a61682bc5f6c38": 1,
+    "d1b927a585b3be8b": 1,
+    "d1c485ec0e73ca81": 1,
+    "d1d11c82bb573eac": 1,
+    "d21fa3d02915cd2d": 1,
+    "d38a68d9ea4b75d1": 1,
+    "d4f7db6828141812": 1,
+    "d52ba76e1d84847d": 1,
+    "d6f43fdb53f9159a": 9,
+    "d861362f889d286a": 1,
+    "d865bd06e9ba0e9e": 1,
+    "dafb496021daeca3": 1,
+    "ddaa1932c3869be5": 1,
+    "ddccedf9e19f8dce": 1,
+    "dea718c4006f7569": 1,
+    "dfd608c4abc0f0c9": 1,
+    "dfefcdc8071b1c96": 1,
+    "e18d01b72649c97a": 1,
+    "e20edc5f82a91d55": 1,
+    "e27697253e715ac2": 1,
+    "e3d55ee7d6205316": 1,
+    "e6357655b8265007": 1,
+    "e7c5ee762515f8d7": 1,
+    "e9d371cf1521d7a5": 1,
+    "ed226ae57c70d551": 1,
+    "ed7628ee22cd1d5b": 1,
+    "edaf37302bdab6c7": 1,
+    "ee097eed5af09fe8": 1,
+    "f1e187ba87944b78": 1,
+    "f46d5ad8b7ced9de": 1,
+    "f4f7d4624d9b2a6e": 1,
+    "f56537d61ca3a028": 1,
+    "f60271d2a25f6ef4": 1,
+    "f6afb1ca82cfda8d": 1,
+    "f6d2a4798492eb52": 1,
+    "f77d26a9d0e0ccbd": 1,
+    "fa1e3ad4bbfdc753": 1,
+    "fa97df42fcd8d484": 1,
+    "fb2c2005760d81c5": 1,
+    "fc7b3bcf9fbf4895": 1,
+    "fce920b24d645d21": 1,
+    "fd261497d6373afa": 1,
+    "fdd21bbd608fe3b6": 1,
+    "fe36dd32e830a1b3": 1,
+    "fee88498f5971421": 1,
+    "ff54f63ec3443e33": 1
+   },
+   "r13": 2153842944,
+   "readers": {
+    "funcs": [
+     [
+      "80051364",
+      [
+       119,
+       123,
+       125,
+       127,
+       129,
+       131,
+       133,
+       135,
+       137,
+       139,
+       141,
+       143,
+       145,
+       147,
+       149
+      ]
+     ],
+     [
+      "8005160C",
+      [
+       0
+      ]
+     ],
+     [
+      "80051620",
+      [
+       0
+      ]
+     ]
+    ],
+    "off": -24800
+   },
+   "sig_counts": {
+    "AIInitDMA": 1,
+    "AIRegisterDMACallback": 7,
+    "AIStartDMA": 1,
+    "AIStopDMA": 1,
+    "ClampStick": 1,
+    "ConfigureVideo": 1,
+    "DCZeroRange": 1,
+    "DMAErrorHandler": 1,
+    "Decode": 1,
+    "GetFontCode": 1,
+    "Halt": 1,
+    "ICEnable": 1,
+    "ICFlashInvalidate": 1,
+    "ICInvalidateRange": 1,
+    "IsBusyStream": 1,
+    "IsControllerDataChanged": 1,
+    "JKRSolidHeap::do_getSize(void": 2,
+    "JUTWarningConsole_f": 1,
+    "LCDisable": 1,
+    "OSClearContext": 1,
+    "OSDisableInterrupts": 1,
+    "OSDumpContext": 1,
+    "OSEnableInterrupts": 1,
+    "OSExceptionInit": 1,
+    "OSFatal": 1,
+    "OSGetFontTexel": 1,
+    "OSLoadFont": 1,
+    "OSPanic": 1,
+    "OSRestoreInterrupts": 1,
+    "OSSaveContext": 1,
+    "OSSetCurrentContext": 1,
+    "OSSetErrorHandler": 1,
+    "OSSetFontEncode": 1,
+    "OSSwitchFiber": 1,
+    "OSSwitchFiberEx": 1,
+    "OnShutdown": 2,
+    "PADClamp": 1,
+    "PADControlMotor": 1,
+    "PADOriginCallback": 1,
+    "PADOriginUpdateCallback": 1,
+    "PADProbeCallback": 1,
+    "PADRead": 1,
+    "PADRecalibrate": 1,
+    "PADReceiveCheckCallback": 1,
+    "PADReset": 1,
+    "PADTypeAndStatusCallback": 1,
+    "PackArgs": 1,
+    "ParseStringS": 1,
+    "ParseStringW": 1,
+    "ReadFont": 1,
+    "SPEC1_MakeStatus": 2,
+    "SPEC2_MakeStatus": 1,
+    "SamplingHandler": 1,
+    "ScreenReport": 1,
+    "UpdateOrigin": 1,
+    "VIConfigure": 1,
+    "VIConfigurePan": 1,
+    "VIFlush": 1,
+    "VIGetCurrentLine": 1,
+    "VIGetDTVStatus": 1,
+    "VIGetTvFormat": 1,
+    "VISetBlack": 1,
+    "VISetNextFrameBuffer": 1,
+    "VIWaitForRetrace": 1,
+    "VMBASEGetVirtualAddrFromPageInMRAM": 2,
+    "WPADCanSendStreamData": 1,
+    "WPADControlMotor": 1,
+    "WPADEnableMotor": 1,
+    "WPADGetAccGravityUnit": 1,
+    "WPADGetRadioSensitivity": 1,
+    "WPADGetSpeakerVolume": 2,
+    "WPADIsDpdEnabled": 2,
+    "WPADIsMotorEnabled": 1,
+    "WPADProbe": 1,
+    "WPADSaveConfig": 1,
+    "WPADSetAutoSamplingBuf": 1,
+    "WPADSetDataFormat": 1,
+    "WPADSetExtensionCallback": 3,
+    "WPADiClearQueue": 1,
+    "WPADiExcludeButton": 1,
+    "WPADiHIDParser": 1,
+    "WPADiRadioSensitivity": 1,
+    "WPADiRecvCallback": 1,
+    "WPADiRetrieveChannel": 1,
+    "WaitMicroTime": 1,
+    "_ES_GetTicketViews": 1,
+    "_ES_LaunchTitle": 1,
+    "__ARGetInterruptStatus": 3,
+    "__OSBootDol": 1,
+    "__OSCacheInit": 1,
+    "__OSContextInit": 1,
+    "__OSDispatchInterrupt": 1,
+    "__OSGetExecParams": 1,
+    "__OSInterruptInit": 1,
+    "__OSLoadFPUContext": 1,
+    "__OSMaskInterrupts": 1,
+    "__OSSaveFPUContext": 1,
+    "__OSSetInterruptHandler": 2,
+    "__OSUnhandledException": 1,
+    "__OSUnmaskInterrupts": 1,
+    "__PADDisableRecalibration": 1,
+    "__VIDisplayPositionToXY": 1,
+    "__VIInit": 1,
+    "__VIResetSIIdle": 4,
+    "__VISendI2CData": 1,
+    "__VISetRGBModeImm": 1,
+    "__VISetRGBOverDrive": 1,
+    "__VISetRevolutionModeSimple": 1,
+    "__VISetYUVSEL": 1,
+    "getGameInfo": 1,
+    "getTiming": 1,
+    "select_1obj_continue": 1,
+    "sendSlaveAddr": 1
+   }
+  }
+ }
+}

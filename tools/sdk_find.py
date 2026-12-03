@@ -1,7 +1,14 @@
 """Finds the SDK functions and variables the runtime needs (game_addrs.txt) in a game's main.dol.
 
   python tools/sdk_find.py <main.dol> <functions.json> [--console gc|wii] [--exclude GAME ...]
+                           [--no-pack | --pack-only]
   python tools/sdk_find.py --help
+
+The references are the games with a recipe whose reference release is analysed on this PC
+(read from their main.dol), and the others from the reference pack, tools/data/sdk_refs.json
+(tools/ref_pack.py: only function places, sizes, names and hashes of their normalized code,
+so a player needs none of those games). --no-pack: the games here only; --pack-only: the pack
+only.
 
 The runtime replaces or calls a few Nintendo SDK functions in every game (thread switching,
 logging, the controller libraries) and reads one SDK variable (the exception table). Their
@@ -27,6 +34,7 @@ Every reference game votes; disagreements are printed. A result is a list of
 its own it prints that list. --exclude leaves games out of the references (to test this on a
 game that already has a recipe: it must find what was written down by hand).
 """
+import hashlib
 import json
 import os
 import struct
@@ -69,6 +77,12 @@ def base_name(sig):
     return sig.split()[0] if sig else None
 
 
+def code_hash(words):
+    """16 hex digits of the SHA-1 of a function's normalized instructions (norm): the same in
+    every game with the same code, and nothing of the code itself."""
+    return hashlib.sha1(struct.pack(f'>{len(words)}I', *(norm(w) for w in words))).hexdigest()[:16]
+
+
 class Game:
     """One main.dol with its function list: lookups by name, by code and by position."""
 
@@ -93,14 +107,51 @@ class Game:
         return [self.dol.read32(a) for a in range(f['start'], f['end'], 4)]
 
     def key(self, start):
+        """The function's code with what differs between games masked out (norm), as a hash:
+        equal for the same code in two games (the reference pack keeps only these hashes)."""
         k = self._keys.get(start)
         if k is None:
-            k = self._keys[start] = tuple(norm(w) for w in self.words(start))
+            k = self._keys[start] = code_hash(self.words(start))
         return k
 
     def size(self, start):
         f = self.funcs[self.index[start]]
         return f['end'] - f['start']
+
+    # what the matching asks of a reference: this game itself, or its entry in the reference
+    # pack (PackRef, the same questions answered from tools/data/sdk_refs.json)
+    @property
+    def count(self):
+        return len(self.funcs)
+
+    def pos(self, start):
+        """Index of the function starting there, or None."""
+        return self.index.get(start)
+
+    def start_at(self, i):
+        return self.funcs[i]['start']
+
+    def func_name(self, start):
+        f = self.funcs[self.index[start]]
+        return base_name(f.get('sig')) or f.get('name')
+
+    def sig_count(self, name):
+        return len(self.by_sig.get(name, ()))
+
+    def key_count(self, key):
+        return len(self.by_key.get(key, ()))
+
+    def readers(self, off):
+        """[(function start, [instruction indexes])]: the functions that read r13+off."""
+        out = []
+        for f in self.funcs:
+            ws = self.words(f['start'])
+            hits = [i for i, w in enumerate(ws)
+                    if (w >> 26) in ADDR_IMM_OPS and (w >> 16) & 31 == 13
+                    and struct.unpack('>h', struct.pack('>H', w & 0xFFFF))[0] == off]
+            if hits:
+                out.append((f['start'], hits))
+        return out
 
     def _find_r13(self):
         """r13 (small data base) as __init_registers sets it: lis r13,hi then ori/addi r13,r13,lo."""
@@ -115,6 +166,104 @@ class Game:
                             hi = (w & 0xFFFF) << 16
                             return (hi | lo) if op == 24 else (hi + (lo - 0x10000 if lo & 0x8000 else lo)) & 0xFFFFFFFF
         return None
+
+
+PACK = os.path.join(TOOLS, 'data', 'sdk_refs.json')   # the reference pack (tools/ref_pack.py)
+
+
+def pack_entry(ref, addrs):
+    """What the matching needs of one reference game, without its code (tools/ref_pack.py
+    writes these to the pack): for each SDK function its recipe names, it and the functions
+    up to POSITION_REACH away with their place in the function list, size, signature name and
+    code hash (code_hash); the functions reading the exception table with the instructions
+    that read it; r13; how often each kept name and hash occurs in the whole game."""
+    keep = set()
+    for name, (kind, addr) in addrs.items():
+        i = ref.pos(addr) if kind == 'func' else None
+        if i is not None and (name.startswith(SDK_PREFIXES)):
+            keep.update(range(max(0, i - POSITION_REACH), min(ref.count, i + POSITION_REACH + 1)))
+    readers = []
+    if 'OSExceptionTable' in addrs and ref.r13 is not None:
+        off = addrs['OSExceptionTable'][1] - ref.r13
+        if -0x8000 <= off < 0x8000:
+            readers = ref.readers(off)
+            keep.update(ref.pos(s) for s, _ in readers)
+    funcs = {}
+    for i in sorted(keep):
+        s = ref.start_at(i)
+        funcs[f'{s:08X}'] = [i, ref.size(s), ref.func_name(s) or '', ref.key(s)]
+    names = {f[2] for f in funcs.values() if f[2]}
+    keys = {f[3] for f in funcs.values()}
+    return {
+        'count': ref.count,
+        'r13': ref.r13,
+        'funcs': funcs,
+        'sig_counts': {n: ref.sig_count(n) for n in sorted(names)},
+        'key_counts': {k: ref.key_count(k) for k in sorted(keys)},
+        'readers': {'off': addrs['OSExceptionTable'][1] - ref.r13 if readers else None,
+                    'funcs': [[f'{s:08X}', hits] for s, hits in readers]},
+        # (the SDK names only: what sdk_names reads)
+        'addrs': {n: [k, f'{a:08X}'] for n, (k, a) in addrs.items()
+                  if (k == 'func' and n.startswith(SDK_PREFIXES)) or n == 'OSExceptionTable'},
+    }
+
+
+class PackRef:
+    """A reference game from the reference pack: answers what sdk_find asks of a reference
+    (count, pos, start_at, func_name, sig_count, key, key_count, size, r13, readers) from the
+    pack's entry, so players without that game installed still match against it."""
+
+    def __init__(self, label, entry):
+        self.label = label
+        self.count = entry['count']
+        self.r13 = entry['r13']
+        self._funcs = {int(s, 16): f for s, f in entry['funcs'].items()}
+        self._at = {f[0]: s for s, f in self._funcs.items()}
+        self._sig = entry['sig_counts']
+        self._key = entry['key_counts']
+        self._readers = entry['readers']
+
+    def pos(self, start):
+        f = self._funcs.get(start)
+        return f[0] if f else None
+
+    def start_at(self, i):
+        return self._at.get(i)
+
+    def func_name(self, start):
+        return self._funcs[start][2] or None
+
+    def sig_count(self, name):
+        return self._sig.get(name, 0)
+
+    def key(self, start):
+        f = self._funcs.get(start)
+        return f[3] if f else None
+
+    def key_count(self, key):
+        return self._key.get(key, 0)
+
+    def size(self, start):
+        return self._funcs[start][1]
+
+    def readers(self, off):
+        if off != self._readers['off']:
+            return []
+        return [(int(s, 16), hits) for s, hits in self._readers['funcs']]
+
+
+def pack_addrs(entry):
+    """The reference's {name: (kind, address)} from its pack entry."""
+    return {n: (k, int(a, 16)) for n, (k, a) in entry['addrs'].items()}
+
+
+def load_pack():
+    """{game: entry} of the reference pack, or {} without one."""
+    try:
+        with open(PACK, encoding='utf-8') as f:
+            return json.load(f)['games']
+    except (OSError, ValueError, KeyError):
+        return {}
 
 
 def reference_files(gid, app_name):
@@ -132,27 +281,36 @@ def reference_files(gid, app_name):
     return None
 
 
-def load_references(exclude=()):
-    """The games with a recipe whose reference release is analysed here: [(game, Game, {name:
-    (kind, address)})]."""
+def recipe_addrs(d):
+    """A recipe's game_addrs.txt as {name: (kind, address)} (the ones written down)."""
+    addrs = {}
+    for ln in open(os.path.join(d, 'game_addrs.txt'), encoding='utf-8'):
+        p = ln.split('#', 1)[0].split()
+        if len(p) >= 3 and not p[2].startswith('?'):
+            addrs[p[0]] = (p[1], int(p[2], 16))
+    return addrs
+
+
+def load_references(exclude=(), pack=True, local=True):
+    """The reference games: [(game, Game or PackRef, {name: (kind, address)})]. Each game with
+    a checked recipe (not an experimental one made on a PC) whose reference release is
+    analysed here (local) is read from its main.dol; the others come from the reference pack
+    (pack, tools/data/sdk_refs.json), so a player needs none of them installed."""
+    from recipes import is_local
     refs = []
+    entries = load_pack() if pack else {}
     for game, d in sorted(recipe_dirs().items()):
-        if game in exclude:
+        if game in exclude or is_local(game):
             continue
         cfg = json.load(open(os.path.join(d, 'recipe.json'), encoding='utf-8'))
         if cfg.get('core') != 'core_gc_wii' or not cfg.get('releases'):
             continue
         gid = cfg['releases'][0]['game_id']
-        found = reference_files(gid, cfg.get('app_name', ''))
-        if not found:
-            continue
-        dol, fj = found
-        addrs = {}
-        for ln in open(os.path.join(d, 'game_addrs.txt'), encoding='utf-8'):
-            p = ln.split('#', 1)[0].split()
-            if len(p) >= 3 and not p[2].startswith('?'):
-                addrs[p[0]] = (p[1], int(p[2], 16))
-        refs.append((game, Game(game, dol, fj), addrs))
+        found = reference_files(gid, cfg.get('app_name', '')) if local else None
+        if found:
+            refs.append((game, Game(game, *found), recipe_addrs(d)))
+        elif game in entries:
+            refs.append((game, PackRef(game, entries[game]), pack_addrs(entries[game])))
     return refs
 
 
@@ -174,11 +332,12 @@ def anchor(ref, tgt, start, known=None):
     found for sure (known: {reference address: new game's address}); else None."""
     if known and start in known:
         return known[start]
-    for n in (base_name(f.get('sig')) or f.get('name') for f in [ref.funcs[ref.index[start]]]):
-        if n and len(tgt.by_sig.get(n, ())) == 1 and len(ref.by_sig.get(n, ())) == 1:
-            return tgt.by_sig[n][0]
-    hits = tgt.by_key.get(ref.key(start), ())
-    if len(hits) == 1 and len(ref.by_key.get(ref.key(start), ())) == 1:
+    n = ref.func_name(start)
+    if n and len(tgt.by_sig.get(n, ())) == 1 and ref.sig_count(n) == 1:
+        return tgt.by_sig[n][0]
+    k = ref.key(start)
+    hits = tgt.by_key.get(k, ()) if k else ()
+    if len(hits) == 1 and ref.key_count(k) == 1:
         return hits[0]
     return None
 
@@ -198,29 +357,32 @@ def find_func(name, tgt, refs, known=None):
         # WPADSet*Callback): then the name alone doesn't say which one it is
         vote(a, '+signature' if len(sig) == 1 else f'signature shared by {len(sig)} functions')
     for game, ref, addrs in refs:
-        if addrs.get(name, ('', 0))[0] != 'func' or addrs[name][1] not in ref.index:
+        if addrs.get(name, ('', 0))[0] != 'func' or ref.pos(addrs[name][1]) is None:
             continue
         ra = addrs[name][1]
         same = tgt.by_key.get(ref.key(ra), [])
         if len(same) == 1:
             vote(same[0], f'+same code as {game}')
         # position: neighbours both games have, on each side
-        i = ref.index[ra]
+        i = ref.pos(ra)
         sides = {}
         for d in range(1, POSITION_REACH + 1):
             for sign in (-1, 1):
                 j = i + sign * d
-                if not 0 <= j < len(ref.funcs) or sign in sides:
+                if not 0 <= j < ref.count or sign in sides:
+                    continue
+                rs = ref.start_at(j)
+                if rs is None:   # (a pack keeps only the functions near the SDK names)
                     continue
                 kg = (known or {}).get(game)
-                t = anchor(ref, tgt, ref.funcs[j]['start'], kg)
+                t = anchor(ref, tgt, rs, kg)
                 if t is None:
                     continue
                 k = tgt.index[t] - sign * d
                 if 0 <= k < len(tgt.funcs):
                     # an SDK name found for sure is a better neighbour than any other
                     # function (same library, laid out the same): it counts as half as far
-                    sides[sign] = (tgt.funcs[k]['start'], d / 2 if kg and ref.funcs[j]['start'] in kg else d)
+                    sides[sign] = (tgt.funcs[k]['start'], d / 2 if kg and rs in kg else d)
         near = {}
         for a, d in sides.values():   # each candidate with the distance of its nearest neighbour
             near[a] = min(d, near.get(a, d))
@@ -269,14 +431,8 @@ def find_exception_table(tgt, refs):
         off = addrs['OSExceptionTable'][1] - ref.r13
         if not -0x8000 <= off < 0x8000:
             continue
-        for f in ref.funcs:
-            ws = ref.words(f['start'])
-            hits = [i for i, w in enumerate(ws)
-                    if (w >> 26) in ADDR_IMM_OPS and (w >> 16) & 31 == 13
-                    and struct.unpack('>h', struct.pack('>H', w & 0xFFFF))[0] == off]
-            if not hits:
-                continue
-            t = anchor(ref, tgt, f['start'])
+        for start, hits in ref.readers(off):
+            t = anchor(ref, tgt, start)
             if t is None:
                 continue
             tw = tgt.words(t)
@@ -437,8 +593,11 @@ def main():
     exclude = []
     if '--exclude' in args:
         exclude = [a for a in args[args.index('--exclude') + 1:] if not a.startswith('--')]
-    refs = load_references(exclude)
-    print(f'references: {", ".join(g for g, _, _ in refs) or "none"}', file=sys.stderr)
+    # --no-pack: only the games analysed here; --pack-only: only the reference pack (to check
+    # that the pack finds what the games themselves find)
+    refs = load_references(exclude, pack='--no-pack' not in args, local='--pack-only' not in args)
+    print('references: ' + (', '.join(f'{g}{" (pack)" if isinstance(r, PackRef) else ""}' for g, r, _ in refs)
+                            or 'none'), file=sys.stderr)
     tgt = Game('new', args[0], args[1])
     for line in format_rows(find_all(tgt, refs, console)):
         print(line)

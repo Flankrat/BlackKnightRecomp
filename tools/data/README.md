@@ -3,6 +3,18 @@
 Data files the scripts read. The build kit next to the published program includes them
 (`tools/stage_build_kit.py`).
 
+## sdk_refs.json
+
+The reference pack (`tools/ref_pack.py` makes it from the recipes and their installed discs;
+`tools/sdk_find.py` reads it). For each game with a recipe it holds what's needed to find the
+runtime's SDK functions in another game: the place in the function list, size and signature
+name of the functions around each SDK function, a hash of their instructions with what
+differs between games masked out, the functions reading the exception table, r13, and the
+recipe's SDK addresses. It holds no code of any game. With it, a player's experimental game
+is compared with every game that has a recipe, without those games installed. Remake it
+(`python tools/ref_pack.py --check`) when a recipe is added or its `game_addrs.txt` changes;
+`--check` confirms the pack finds what the games themselves find.
+
 ## totaldb.dsy
 
 Dolphin's signature database: hashes of the GameCube/Wii SDK's functions with their names.

@@ -71,7 +71,7 @@ import urllib.request
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
-from recipes import HUB_GAMES, ROOT, WORK, recipe_dirs   # noqa: E402
+from recipes import HUB_GAMES, ROOT, WORK, display_path, recipe_dirs   # noqa: E402
 
 DSY_URL = 'https://raw.githubusercontent.com/dolphin-emu/dolphin/master/Data/Sys/totaldb.dsy'
 WII_MAGIC, GC_MAGIC = 0x5D1C9EA3, 0xC2339F3D
@@ -89,7 +89,7 @@ MOD_REGION_NAMES = {'USA': ('USA', 'US', 'NTSC-U'), 'Europe': ('EUROPE', 'EUR', 
 
 
 def run(*args, env=None):
-    print('>', ' '.join(os.path.relpath(a, ROOT) if os.path.isabs(a) else a for a in args), flush=True)
+    print('>', ' '.join(display_path(a) if os.path.isabs(a) else a for a in args), flush=True)
     subprocess.check_call([sys.executable, *args], cwd=ROOT, env=env)
 
 
@@ -180,10 +180,7 @@ def analyse(data, gid, sel, dsy, out=None):
 def write(path, text):
     with open(path, 'w', encoding='utf-8', newline='\n') as fp:
         fp.write(text)
-    try:
-        print('wrote', os.path.relpath(path, ROOT))
-    except ValueError:   # (another drive than the scripts': a hub elsewhere)
-        print('wrote', path)
+    print('wrote', display_path(path))
 
 
 def recipe_json(title, console, app, gid, sel, local_short=None):
@@ -302,9 +299,9 @@ def make_recipe(args):
         cfg = json.load(open(os.path.join(d, 'recipe.json'), encoding='utf-8'))
         if any(r.get('game_id') == gid for r in cfg.get('releases', [])) and '--recipe-dir' not in args \
                 and not (local and game == short):
-            sys.exit(f'{gid} is already in the recipe {game} ({os.path.relpath(d, ROOT)})')
+            sys.exit(f'{gid} is already in the recipe {game} ({display_path(d)})')
         if game == short and '--recipe-dir' not in args and '--force' not in args and not local:
-            sys.exit(f'a recipe named {short} exists ({os.path.relpath(d, ROOT)}): give another --name')
+            sys.exit(f'a recipe named {short} exists ({display_path(d)}): give another --name')
     rdir = os.path.join(folder_dir, 'recipe') if local \
         else os.path.abspath(args[args.index('--recipe-dir') + 1]) if '--recipe-dir' in args \
         else os.path.join(ROOT, 'recipes', console, short)

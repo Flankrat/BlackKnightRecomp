@@ -508,8 +508,11 @@ which `tools/regions.py` reads). The probe reports "changed", and the build read
 again, which turns the dump into the module's entry. After any build, a dump turned into a
 module has its `pending.txt` renamed to `included.txt`. The launcher offers **Build it again**
 while a `pending.txt` is there, for code that only turns up later in play. In `--local` mode nothing is downloaded: the signature
-database is the build kit's `tools/data/totaldb.dsy` if it ships one. The references are the
-player's other games built in the hub (`games/<game>/build/out/<id>/functions.json`).
+database is the build kit's `tools/data/totaldb.dsy`. The references are every game with a
+recipe: from the reference pack `tools/data/sdk_refs.json` (`tools/ref_pack.py`; hashes, no
+game code), or from the game itself when the player built it in the hub
+(`games/<game>/build/out/<id>/functions.json`). After adding a recipe, run
+`python tools/ref_pack.py --check` so it becomes a reference for everyone.
 Required addresses it can't find are commented out rather than stopping the build; an
 address name no built-in game uses is left out at run time (`runtime/region.cpp`).
 
