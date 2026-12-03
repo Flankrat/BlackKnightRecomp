@@ -42,6 +42,32 @@ SPR_LR, SPR_CTR, SPR_XER = 8, 9, 1
 GQR0 = 912
 
 
+_DOLPHIN_FLAGS = None
+
+
+def needs_fprf(game_id):
+    """Whether a game reads the FPSCR FPRF flags its floating-point results set (Dolphin's
+    per-game settings say FPRF = True: F-Zero GX, Star Fox Assault): the table the runtime
+    ships, runtime/dolphin_game_flags.inc (tools/dolphin_flags.py), layered like Dolphin
+    (first letter, first three characters, whole ID). Setting them costs a little on every
+    float operation, so only those games get it."""
+    global _DOLPHIN_FLAGS
+    if _DOLPHIN_FLAGS is None:
+        _DOLPHIN_FLAGS = {}
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'runtime', 'dolphin_game_flags.inc')
+        if os.path.exists(path):
+            for line in open(path):
+                m = re.match(r'\{ "(\w+)", ([^,]+), ([^}]+) \}', line)
+                if m:
+                    _DOLPHIN_FLAGS[m.group(1)] = ('DF_FPRF' in m.group(2), 'DF_FPRF' in m.group(3))
+    fprf = False
+    for n in (1, 3, 6):
+        sets, need = _DOLPHIN_FLAGS.get(game_id[:n], (False, False))
+        if sets:
+            fprf = need
+    return fprf
+
+
 def h(v):
     return f'0x{v & 0xFFFFFFFF:X}'
 
@@ -69,6 +95,8 @@ class FuncGen:
     def __init__(self, rc, f):
         self.rc = rc
         self.dol = rc.dol
+        # set FPSCR FPRF after float results (Release.fprf; a module unit has its release's)
+        self.fprf = rc.fprf if hasattr(rc, 'fprf') else rc.rel.fprf
         self.f = f
         self.start = f['start']
         self.end = f['end']
@@ -912,23 +940,27 @@ class FuncGen:
             'fsqrt': f'sqrt({F(B)})',
         }
         base_op = op[:-1] if single else op
+        # FPRF after the result, for games that read it (needs_fprf): single results are
+        # classified as floats (a tiny single is subnormal), like Dolphin's UpdateFPRFSingle
+        fprf_s = f'PPC_FPRF_S(ctx.f[{d}].f64);' if self.fprf else ''
+        fprf_d = f'PPC_FPRF_D(ctx.f[{d}].f64);' if self.fprf else ''
         if base_op in arith:
             ex = arith[base_op]
             if single:
-                e(f'{{ double v_ = (double)(float)({ex}); ctx.f[{d}].f64 = v_; ctx.f[{d}].ps1 = v_; }}')
+                e(f'{{ double v_ = (double)(float)({ex}); ctx.f[{d}].f64 = v_; ctx.f[{d}].ps1 = v_; }}{fprf_s}')
             else:
-                e(f'{F(d)} = {ex};')
+                e(f'{F(d)} = {ex};{fprf_d}')
         elif op == 'fres':
-            e(f'{{ double v_ = ppc_fres({F(B)}); ctx.f[{d}].f64 = v_; ctx.f[{d}].ps1 = v_; }}')
+            e(f'{{ double v_ = ppc_fres({F(B)}); ctx.f[{d}].f64 = v_; ctx.f[{d}].ps1 = v_; }}{fprf_s}')
         elif op == 'frsqrte':
-            e(f'{F(d)} = ppc_frsqrte({F(B)});')
+            e(f'{F(d)} = ppc_frsqrte({F(B)});{fprf_d}')
         elif op == 'fsel':
             e(f'{F(d)} = ({F(A)} >= 0.0) ? {F(C)} : {F(B)};')
         elif op in ('fcmpu', 'fcmpo'):
             e(f'PPC_FCMP({i.crfd}, {F(A)}, {F(B)});')
             return False
         elif op == 'frsp':
-            e(f'{{ double v_ = (double)(float){F(B)}; ctx.f[{d}].f64 = v_; ctx.f[{d}].ps1 = v_; }}')
+            e(f'{{ double v_ = (double)(float){F(B)}; ctx.f[{d}].f64 = v_; ctx.f[{d}].ps1 = v_; }}{fprf_s}')
         elif op == 'fctiw':
             e(f'ctx.f[{d}].u64 = ppc_fctiw(ctx, {F(B)});')
         elif op == 'fctiwz':
@@ -974,11 +1006,17 @@ class FuncGen:
         b0, b1 = f'ctx.f[{B}].f64', f'ctx.f[{B}].ps1'
         c0, c1 = f'ctx.f[{C}].f64', f'ctx.f[{C}].ps1'
 
+        # the arithmetic ones set FPRF from the first result, as Dolphin does (needs_fprf)
+        fprf = (f'PPC_FPRF_S(ctx.f[{d}].f64);' if self.fprf and op in (
+            'ps_add', 'ps_sub', 'ps_mul', 'ps_div', 'ps_madd', 'ps_msub', 'ps_nmadd', 'ps_nmsub',
+            'ps_muls0', 'ps_muls1', 'ps_madds0', 'ps_madds1', 'ps_sum0', 'ps_sum1', 'ps_res',
+            'ps_rsqrte') else '')
+
         def setps(x0, x1, rnd=True):
             if rnd:
-                e(f'{{ double p0_ = (double)(float)({x0}); double p1_ = (double)(float)({x1}); ctx.f[{d}].f64 = p0_; ctx.f[{d}].ps1 = p1_; }}')
+                e(f'{{ double p0_ = (double)(float)({x0}); double p1_ = (double)(float)({x1}); ctx.f[{d}].f64 = p0_; ctx.f[{d}].ps1 = p1_; }}{fprf}')
             else:
-                e(f'{{ double p0_ = {x0}; double p1_ = {x1}; ctx.f[{d}].f64 = p0_; ctx.f[{d}].ps1 = p1_; }}')
+                e(f'{{ double p0_ = {x0}; double p1_ = {x1}; ctx.f[{d}].f64 = p0_; ctx.f[{d}].ps1 = p1_; }}{fprf}')
 
         if op == 'ps_add':
             setps(f'{a0} + {b0}', f'{a1} + {b1}')
@@ -1117,6 +1155,7 @@ class Release:
     def __init__(self, region):
         self.region = region
         self.index = REGIONS.index(region)   # its g_ppcRelease value
+        self.fprf = needs_fprf(region.game_id)
         self.dol = Dol(region.dol())
         self.funcs = json.load(open(region.out('functions.json')))
         self.main_funcs = [(f['start'], f['end']) for f in self.funcs]

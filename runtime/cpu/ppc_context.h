@@ -490,6 +490,32 @@ PPC_FORCEINLINE void ppc_dcbi(uint8_t* base, uint32_t ea) { (void)base; (void)ea
 #define PPC_FCMP(f, a, b) do { double a_ = (a), b_ = (b); ctx.cr[4*(f)] = a_ < b_; ctx.cr[4*(f)+1] = a_ > b_; ctx.cr[4*(f)+2] = a_ == b_; ctx.cr[4*(f)+3] = (a_ != a_) || (b_ != b_); \
     ctx.fpscr = (ctx.fpscr & ~0xF000u) | ((uint32_t)ctx.cr[4*(f)] << 15) | ((uint32_t)ctx.cr[4*(f)+1] << 14) | ((uint32_t)ctx.cr[4*(f)+2] << 13) | ((uint32_t)ctx.cr[4*(f)+3] << 12); } while (0)
 
+// FPSCR FPRF (bits 12-16: C, <, >, =, ?) after a floating-point result, for the games whose
+// generated code sets it (tools/recomp.py needs_fprf): the class of the value, as the
+// PowerPC defines it and Dolphin's UpdateFPRFDouble/Single compute it. A single-precision
+// result is classified as a float (a value too small for a normal float is "subnormal").
+PPC_FORCEINLINE uint32_t ppc_fprf_double(double v)
+{
+    union { double d; uint64_t u; } x{ v };
+    bool neg = (x.u >> 63) != 0;
+    uint32_t exp = (uint32_t)(x.u >> 52) & 0x7FF;
+    uint64_t man = x.u & 0xFFFFFFFFFFFFFull;
+    if (exp == 0x7FF) return man ? 0x11 : (neg ? 0x09 : 0x05);   // NaN / -inf / +inf
+    if (exp == 0) return man ? (neg ? 0x18 : 0x14) : (neg ? 0x12 : 0x02);   // subnormal / zero
+    return neg ? 0x08 : 0x04;   // normal
+}
+PPC_FORCEINLINE uint32_t ppc_fprf_single(double v)
+{
+    union { float f; uint32_t u; } x{ (float)v };
+    bool neg = (x.u >> 31) != 0;
+    uint32_t exp = (x.u >> 23) & 0xFF, man = x.u & 0x7FFFFF;
+    if (exp == 0xFF) return man ? 0x11 : (neg ? 0x09 : 0x05);
+    if (exp == 0) return man ? (neg ? 0x18 : 0x14) : (neg ? 0x12 : 0x02);
+    return neg ? 0x08 : 0x04;
+}
+#define PPC_FPRF_D(v) (ctx.fpscr = (ctx.fpscr & ~0x1F000u) | (ppc_fprf_double(v) << 12))
+#define PPC_FPRF_S(v) (ctx.fpscr = (ctx.fpscr & ~0x1F000u) | (ppc_fprf_single(v) << 12))
+
 PPC_FORCEINLINE uint32_t ppc_divw(uint32_t a, uint32_t b)
 {
     int32_t sa = (int32_t)a, sb = (int32_t)b;

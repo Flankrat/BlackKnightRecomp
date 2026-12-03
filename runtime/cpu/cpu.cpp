@@ -774,7 +774,33 @@ struct CpuSprs
     uint32_t hid2 = 0xE0000000;   // LSQE | WPE | PSE: quantized loads, write gather, paired singles
     uint32_t hid4 = 0x83900000;
     uint32_t wpar = 0, dmaU = 0, dmaL = 0, l2cr = 0;
+    uint32_t sdr1 = 0;   // page table base (no MMU here: kept for reads)
+    // BAT registers (528-543 IBAT/DBAT 0-3, 560-575 BAT 4-7), kept for reads (memory is mapped
+    // the same whatever they say), with the values the boot ROM / system menu leave (Dolphin's
+    // CBoot::SetupBAT): 0x80000000 and 0xC0000000 over MEM1, and MEM2 at 0x90000000 /
+    // 0xD0000000 for a Wii. Games read them: F-Zero GX times its CPU by reading IBAT0U in a
+    // loop, and a warning per read made that loop crawl until the hang check fired.
+    uint32_t bat[48] = {};
+    CpuSprs()
+    {
+        auto set = [&](uint32_t spr, uint32_t v) { bat[spr < 560 ? spr - 528 : spr - 560 + 16] = v; };
+        set(528, 0x80001FFF); set(529, 0x00000002);   // IBAT0U/L
+        set(536, 0x80001FFF); set(537, 0x00000002);   // DBAT0U/L
+        set(538, 0xC0001FFF); set(539, 0x0000002A);   // DBAT1U/L (uncached)
+        set(560, 0x90001FFF); set(561, 0x10000002);   // IBAT4U/L
+        set(568, 0x90001FFF); set(569, 0x10000002);   // DBAT4U/L
+        set(570, 0xD0001FFF); set(571, 0x1000002A);   // DBAT5U/L
+    }
+    uint32_t& Bat(uint32_t spr) { return bat[spr < 560 ? spr - 528 : spr - 560 + 16]; }
 } s_spr;
+
+// a register the runtime doesn't know: say so a few times, not on every access (a game
+// that reads one in a loop would spend its time writing the log)
+bool WarnSpr(uint32_t spr)
+{
+    static uint8_t count[1024] = {};
+    return count[spr & 1023] < 4 && ++count[spr & 1023];
+}
 }   // namespace
 
 extern "C" uint32_t ppc_mfspr(PPCContext& ctx, uint32_t spr)
@@ -805,8 +831,10 @@ extern "C" uint32_t ppc_mfspr(PPCContext& ctx, uint32_t spr)
     case 1017: return s_spr.l2cr;
     case 1019: return ctx.ictc;
     case 1020: case 1021: case 1022: return ctx.thrm[spr - 1020];
+    case 25: return s_spr.sdr1;
     default:
-        LOG_WARN("mfspr unhandled spr {} (lr={:08x})", spr, ctx.lr);
+        if ((spr >= 528 && spr <= 543) || (spr >= 560 && spr <= 575)) return s_spr.Bat(spr);
+        if (WarnSpr(spr)) LOG_WARN("mfspr unhandled spr {} (lr={:08x})", spr, ctx.lr);
         return 0;
     }
 }
@@ -852,9 +880,11 @@ extern "C" void ppc_mtspr(PPCContext& ctx, uint8_t* base, uint32_t spr, uint32_t
     case 1017: s_spr.l2cr = v; break;
     case 1019: ctx.ictc = v; break;
     case 1020: case 1021: case 1022: ctx.thrm[spr - 1020] = v; break;
+    case 25: s_spr.sdr1 = v; break;
     default:
-        if (spr >= 528 && spr <= 575) break;   // BAT registers: no MMU emulation
-        LOG_WARN("mtspr unhandled spr {} = {:08x} (lr={:08x})", spr, v, ctx.lr);
+        // BAT registers: kept for reads; no MMU emulation (memory is mapped the same anyway)
+        if ((spr >= 528 && spr <= 543) || (spr >= 560 && spr <= 575)) { s_spr.Bat(spr) = v; break; }
+        if (WarnSpr(spr)) LOG_WARN("mtspr unhandled spr {} = {:08x} (lr={:08x})", spr, v, ctx.lr);
         break;
     }
 }
