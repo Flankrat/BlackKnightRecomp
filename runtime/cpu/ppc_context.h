@@ -302,12 +302,14 @@ extern "C" uint32_t g_callCounts[PPC_CALL_COUNTS];
     X(double, ppc_fres, (double v), (v)) \
     X(double, ppc_frsqrte, (double v), (v)) \
     X(void, ppc_icbi, (uint8_t* base, uint32_t ea), (base, ea)) \
-    X(bool, ppc_patch_site, (PPCContext& ctx, uint8_t* base, uint32_t addr, uint32_t ret), (ctx, base, addr, ret))
+    X(bool, ppc_patch_site, (PPCContext& ctx, uint8_t* base, uint32_t addr, uint32_t ret), (ctx, base, addr, ret)) \
+    X(uint32_t, ppc_mmu_translate, (PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t write), (ctx, base, ea, write)) \
+    X(void, ppc_tlbie, (PPCContext& ctx), (ctx))
 
 // What the program hands the game's library (PPC_GAME_DLL) when it loads it: its functions,
 // the C library's rounding functions (so the library rounds exactly as the program does), and
 // the runtime's overrides of game functions by name ("ovr_OSReport", runtime/game_addrs.h).
-#define PPC_HOST_API_VERSION 1
+#define PPC_HOST_API_VERSION 2   // 2: ppc_mmu_translate, ppc_tlbie
 struct PPCHostApi
 {
     uint32_t version, size;          // PPC_HOST_API_VERSION, sizeof(PPCHostApi)
@@ -412,6 +414,19 @@ extern "C" PPCGuestVars g_ppcGuest;
 // 0xC8000000..0xCDFFFFFF (EFB, hardware registers) is trapped to MMIO handlers.
 
 PPC_FORCEINLINE bool ppc_is_mmio(uint32_t ea) { return (uint32_t)(ea - 0xC8000000u) < 0x06000000u; }
+
+// Address translation, for the games that page memory with the MMU (tools/recomp.py
+// needs_mmu: Dolphin's MMU = True; only their generated code calls this): the usual
+// BAT-mapped areas (0x8, 0x9, 0xC, 0xD...) go straight through; anything else is looked up
+// (the BATs as the game set them, then its page table) and a missing page is a DSI the
+// game's own handler fills in (runtime/cpu/cpu.cpp ppc_mmu_translate). The result is the
+// address in the cached mirror of physical memory.
+PPC_FORCEINLINE uint32_t ppc_mmu_ea(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t write)
+{
+    uint32_t top = ea >> 28;
+    if (top == 0x8 || top == 0x9 || top == 0xC || top == 0xD) [[likely]] return ea;
+    return ppc_mmu_translate(ctx, base, ea, write);
+}
 
 PPC_FORCEINLINE uint32_t ld8n(uint8_t* base, uint32_t ea) { return base[ea]; }
 PPC_FORCEINLINE uint32_t ld16n(uint8_t* base, uint32_t ea) { return ppc_bswap16(*(uint16_t*)(base + ea)); }

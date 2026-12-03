@@ -12,6 +12,9 @@ void Timebase_SetFrequency(uint64_t ticksPerSecond);
 // The timebase value boot set (the real date, kernel/boot.cpp); 0 before. For measuring
 // "time since boot" on the host side (TAS scripts).
 inline uint64_t g_tbBootValue = 0;
+// The game pages memory with the MMU (Dolphin's MMU = True, main.cpp): the interpreter
+// translates its accesses like the game's recompiled code does (ppc_mmu_ea)
+inline bool g_mmuGame = false;
 
 void Cpu_Init();
 void Cpu_SetFunction(uint32_t guest, PPCFunc f);

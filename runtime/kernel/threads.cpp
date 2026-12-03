@@ -183,10 +183,70 @@ PPC_OVERRIDE(OSEnableInterrupts)
 
 // ------------------------------------------------------------- exceptions
 uint32_t g_excCount[16];
+
+// A game that put its own code in an exception vector (0x80000000 + 0x100 * (exception + 1))
+// instead of the OS's: the paging games' DSI handlers (TimeSplitters: Future Perfect copies
+// 256 bytes of its main.dol to 0x80000300). The copy isn't recompiled, but its original is:
+// found by its first eight instructions in the game's code, once per vector content. The
+// OS's own vector starts with mtsprg0 r4 (7C9043A6) and goes through the handler table as
+// before. Returns null when it's the OS's vector or no recompiled code matches. Only the
+// page faults (DSI 2, ISI 3) look: the other vectors always go through the OS's table.
+static PPCFunc GameVector(uint32_t exc)
+{
+    if (exc != 2 && exc != 3) return nullptr;
+    uint32_t vec = 0x80000000u + 0x100 * (exc + 1);   // the OS numbers them from 0x100 (reset)
+    uint32_t w[8];
+    for (int i = 0; i < 8; i++) w[i] = Read32(vec + 4 * i);
+    if (w[0] == 0 || w[0] == 0x7C9043A6) return nullptr;
+    static uint32_t cachedWords[4][8];
+    static PPCFunc cached[4];
+    if (!memcmp(w, cachedWords[exc], sizeof(w))) return cached[exc];
+    PPCFunc found = nullptr;
+    if ((w[0] & 0xFC000003) == 0x48000000)
+    {
+        // a branch put over the vector's first instruction (Call of Duty 2: b to its handler)
+        int32_t disp = (int32_t)(w[0] << 6) >> 6;
+        uint32_t target = vec + (uint32_t)(disp & ~3);
+        found = ppc_lookup(target);
+        if (found) LOG_INFO("exception {}: the game's vector branches to {:08x}", exc, target);
+    }
+    for (uint32_t a = 0x80003100; a + 32 <= 0x80000000u + MEM1_SIZE && !found; a += 4)
+    {
+        if (Read32(a) != w[0]) continue;
+        bool same = true;
+        for (int i = 1; i < 8 && same; i++) same = Read32(a + 4 * i) == w[i];
+        if (!same) continue;
+        found = ppc_lookup(a);
+        if (found) LOG_INFO("exception {}: the game's own vector, recompiled at {:08x}", exc, a);
+        else LOG_WARN("exception {}: the game's own vector is the code at {:08x}, which isn't recompiled", exc, a);
+    }
+    if (!found)
+        LOG_WARN("exception {}: the game's own vector ({:08x} {:08x} ...) isn't in its code", exc, w[0], w[1]);
+    cached[exc] = found;
+    memcpy(cachedWords[exc], w, sizeof(w));
+    return found;
+}
+
 static void TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc)
 {
     g_excCount[exc & 15]++;
     GuestThread* t = g_curThread;
+    if (PPCFunc vector = GameVector(exc))
+    {
+        // the game's vector code runs like the hardware starts it: interrupted address and
+        // MSR in SRR0/SRR1, then real mode (translation, interrupts off). It returns with rfi
+        // to SRR0, which is the return here (cpu.cpp ppc_rfi: srr0 == lr).
+        PPCContext saved = ctx;
+        int depth = t->irqDepth++;
+        if (depth >= 8) FATAL("exception nesting too deep");
+        ctx.srr0 = saved.lr;
+        ctx.srr1 = saved.msr;
+        ctx.msr &= ~(MSR_EE | 0x4000 /*PR*/ | 0x0400 /*SE*/ | 0x0100 /*FE1*/ | 0x0800 /*FE0*/ | 0x30 /*IR, DR*/);
+        vector(ctx, base);
+        g_curThread->irqDepth = depth;
+        ctx = saved;
+        return;
+    }
     // OSExceptionTable is the SDK's pointer to the handler table, which its OS always puts at
     // 0x80003000 (OSPhysicalToCached(0x3000)). A recipe made on the player's PC may not have
     // found the pointer (Batman: Vengeance): use that address then, not low memory at 0
@@ -234,12 +294,21 @@ static void TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc)
         ctx.r[3] = exc;
         ctx.r[4] = context;
         PPCFunc f = ppc_lookup(handler);
+        // The OS's default handler (OSDefaultExceptionHandler, what the table holds for a DSI
+        // until a game sets its own: the game's handler is then reached through its
+        // OSSetErrorHandler) is entered one instruction past its start, which is a nop. Its
+        // function starts at that nop, so run it from there.
+        if (!f && Read32(handler - 4) == 0x60000000) f = ppc_lookup(handler - 4);
         if (!f) FATAL("exception handler {:08x} unknown", handler);
         f(ctx, base);
     }
     g_curThread->irqDepth = depth;
     ctx = saved;
 }
+
+// An exception the CPU code raises itself (a DSI from the paging games' address
+// translation, cpu/cpu.cpp ppc_mmu_translate): the game's handler runs now, and returns here.
+void Threads_TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc) { TakeException(ctx, base, exc); }
 
 void Cpu_PauseIfRequested();
 std::atomic<uint64_t> g_lastIrqCheckTb{ 0 };   // last interrupt poll (BKR_IRQ_STALLS diagnostics)

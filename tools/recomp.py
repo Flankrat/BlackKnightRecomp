@@ -45,12 +45,10 @@ GQR0 = 912
 _DOLPHIN_FLAGS = None
 
 
-def needs_fprf(game_id):
-    """Whether a game reads the FPSCR FPRF flags its floating-point results set (Dolphin's
-    per-game settings say FPRF = True: F-Zero GX, Star Fox Assault): the table the runtime
-    ships, runtime/dolphin_game_flags.inc (tools/dolphin_flags.py), layered like Dolphin
-    (first letter, first three characters, whole ID). Setting them costs a little on every
-    float operation, so only those games get it."""
+def dolphin_needs(game_id, flag):
+    """Whether Dolphin's per-game settings say a game needs `flag` (DF_FPRF, DF_MMU...): the
+    table the runtime ships, runtime/dolphin_game_flags.inc (tools/dolphin_flags.py), layered
+    like Dolphin (first letter, first three characters, whole ID)."""
     global _DOLPHIN_FLAGS
     if _DOLPHIN_FLAGS is None:
         _DOLPHIN_FLAGS = {}
@@ -59,13 +57,29 @@ def needs_fprf(game_id):
             for line in open(path):
                 m = re.match(r'\{ "(\w+)", ([^,]+), ([^}]+) \}', line)
                 if m:
-                    _DOLPHIN_FLAGS[m.group(1)] = ('DF_FPRF' in m.group(2), 'DF_FPRF' in m.group(3))
-    fprf = False
+                    _DOLPHIN_FLAGS[m.group(1)] = (set(re.findall(r'DF_\w+', m.group(2))),
+                                                  set(re.findall(r'DF_\w+', m.group(3))))
+    need = False
     for n in (1, 3, 6):
-        sets, need = _DOLPHIN_FLAGS.get(game_id[:n], (False, False))
-        if sets:
-            fprf = need
-    return fprf
+        sets, needs = _DOLPHIN_FLAGS.get(game_id[:n], (set(), set()))
+        if flag in sets:
+            need = flag in needs
+    return need
+
+
+def needs_fprf(game_id):
+    """The game reads the FPSCR FPRF flags its floating-point results set (F-Zero GX, Star
+    Fox Assault). Setting them costs a little on every float operation, so only those games
+    get it."""
+    return dolphin_needs(game_id, 'DF_FPRF')
+
+
+def needs_mmu(game_id):
+    """The game pages memory with the MMU (Pokemon XD, Spider-Man 2, Clone Wars, TimeSplitters
+    Future Perfect, Call of Duty 2): its data accesses go through ppc_mmu_ea, which looks
+    addresses outside the usual BAT areas up in the game's own page table and raises a DSI
+    for a missing page. Only those games pay for the check."""
+    return dolphin_needs(game_id, 'DF_MMU')
 
 
 def h(v):
@@ -97,6 +111,8 @@ class FuncGen:
         self.dol = rc.dol
         # set FPSCR FPRF after float results (Release.fprf; a module unit has its release's)
         self.fprf = rc.fprf if hasattr(rc, 'fprf') else rc.rel.fprf
+        # translate data addresses through the game's page table (Release.mmu, needs_mmu)
+        self.mmu = rc.mmu if hasattr(rc, 'mmu') else rc.rel.mmu
         self.f = f
         self.start = f['start']
         self.end = f['end']
@@ -168,11 +184,19 @@ class FuncGen:
     def ps1(self, n):
         return f'ctx.f[{n}].ps1'
 
+    def xa(self, ea_expr, write):
+        """The address a data access uses: through the game's page table for the paging games
+        (needs_mmu: ppc_mmu_ea), as it is otherwise. Only the access is translated: an update
+        form's base register still gets the virtual address."""
+        return f'ppc_mmu_ea(ctx, base, {ea_expr}, {1 if write else 0})' if self.mmu else ea_expr
+
     def ld(self, size, ea_expr, base_reg, signed=False):
         safe = base_reg in MMIO_SAFE_BASES
         fn = {1: 'ld8', 2: 'ld16', 4: 'ld32'}[size]
         if safe:
             fn = fn + 'n'
+        else:
+            ea_expr = self.xa(ea_expr, False)   # (r1/r2/r13: stack and small data, in MEM1)
         e = f'{fn}(base, {ea_expr})'
         if signed and size == 2:
             e = f'(uint32_t)(int32_t)(int16_t){e}'
@@ -183,6 +207,8 @@ class FuncGen:
         fn = {1: 'st8', 2: 'st16', 4: 'st32'}[size]
         if safe:
             fn = fn + 'n'
+        else:
+            ea_expr = self.xa(ea_expr, True)
         return f'{fn}(base, {ea_expr}, {val});'
 
     def cr_record(self, val):
@@ -731,16 +757,16 @@ class FuncGen:
                 e(self.st(4, f'ea + {4 * k}', R(reg), A))
             return False
         if op == 'lswi':
-            e(f'ppc_lswi(ctx, base, {self.ra0(A)}, {d}, {i.nb});')
+            e(f'ppc_lswi(ctx, base, {self.xa(self.ra0(A), False)}, {d}, {i.nb});')
             return False
         if op == 'stswi':
-            e(f'ppc_stswi(ctx, base, {self.ra0(A)}, {d}, {i.nb});')
+            e(f'ppc_stswi(ctx, base, {self.xa(self.ra0(A), True)}, {d}, {i.nb});')
             return False
         if op == 'lswx':
-            e(f'ppc_lswx(ctx, base, {self.ra0(A)} + {R(B)}, {d});')
+            e(f'ppc_lswx(ctx, base, {self.xa(f"{self.ra0(A)} + {R(B)}", False)}, {d});')
             return False
         if op == 'stswx':
-            e(f'ppc_stswx(ctx, base, {self.ra0(A)} + {R(B)}, {d});')
+            e(f'ppc_stswx(ctx, base, {self.xa(f"{self.ra0(A)} + {R(B)}", True)}, {d});')
             return False
         if op == 'lwarx':
             e(f'ea = {self.ra0(A)} + {R(B)}; ctx.reserve = 1; ctx.reserve_addr = ea; {R(d)} = {self.ld(4, "ea", -1)};')
@@ -754,9 +780,9 @@ class FuncGen:
             ea = f'{self.ra0(A)} + {h(i.ps_d)}' if not (op.endswith('u')) else f'{R(A)} + {h(i.ps_d)}'
             e(f'ea = {ea};')
             if op.startswith('psq_l'):
-                e(f'ppc_psq_load(ctx, base, ea, {i.ps_w}, {i.ps_i}, {d});')
+                e(f'ppc_psq_load(ctx, base, {self.xa("ea", False)}, {i.ps_w}, {i.ps_i}, {d});')
             else:
-                e(f'ppc_psq_store(ctx, base, ea, {i.ps_w}, {i.ps_i}, {d});')
+                e(f'ppc_psq_store(ctx, base, {self.xa("ea", True)}, {i.ps_w}, {i.ps_i}, {d});')
             if op.endswith('u'):
                 e(f'{R(A)} = ea;')
             return False
@@ -765,9 +791,9 @@ class FuncGen:
             ea = f'{R(A)} + {R(B)}' if (A or upd) else R(B)
             e(f'ea = {ea};')
             if op.startswith('psq_l'):
-                e(f'ppc_psq_load(ctx, base, ea, {i.psx_w}, {i.psx_i}, {d});')
+                e(f'ppc_psq_load(ctx, base, {self.xa("ea", False)}, {i.psx_w}, {i.psx_i}, {d});')
             else:
-                e(f'ppc_psq_store(ctx, base, ea, {i.psx_w}, {i.psx_i}, {d});')
+                e(f'ppc_psq_store(ctx, base, {self.xa("ea", True)}, {i.psx_w}, {i.psx_i}, {d});')
             if upd:
                 e(f'{R(A)} = ea;')
             return False
@@ -777,6 +803,9 @@ class FuncGen:
             # changed code made live: the runtime looks for a patch (cpu.cpp ppc_icbi)
             e(f'ppc_icbi(base, {self.ra0(A)} + {R(B)});')
             return False
+        if op in ('tlbie', 'tlbia') and self.mmu:
+            e(f'ppc_tlbie(ctx); // {op}: the paging game changed its page table')
+            return False
         if op in ('dcbf', 'dcbst', 'dcbt', 'dcbtst', 'sync', 'isync', 'eieio',
                   'tlbie', 'tlbsync', 'tlbia', 'eciwx', 'ecowx'):
             e(f'PPC_NOP(); // {op}')
@@ -785,7 +814,7 @@ class FuncGen:
             e(f'ppc_dcbi(base, {self.ra0(A)} + {R(B)});')
             return False
         if op in ('dcbz', 'dcbz_l'):
-            e(f'ppc_dcbz(base, {self.ra0(A)} + {R(B)});')
+            e(f'ppc_dcbz(base, {self.xa(f"{self.ra0(A)} + {R(B)}", True)});')
             return False
 
         # ------------------------------------------------------ SPR / MSR / CR
@@ -827,14 +856,16 @@ class FuncGen:
         if op == 'mfsr':
             e(f'{R(d)} = ctx.sr[{i.sr}];')
             return False
+        # a segment change makes the paging games' cached translations stale (needs_mmu)
+        flush = ' ppc_tlbie(ctx);' if self.mmu else ''
         if op == 'mtsr':
-            e(f'ctx.sr[{i.sr}] = {R(S)};')
+            e(f'ctx.sr[{i.sr}] = {R(S)};{flush}')
             return False
         if op == 'mfsrin':
             e(f'{R(d)} = ctx.sr[{R(B)} >> 28];')
             return False
         if op == 'mtsrin':
-            e(f'ctx.sr[{R(B)} >> 28] = {R(S)};')
+            e(f'ctx.sr[{R(B)} >> 28] = {R(S)};{flush}')
             return False
         if op == 'mfcr':
             e(f'{R(d)} = ppc_get_cr(ctx);')
@@ -911,15 +942,15 @@ class FuncGen:
         elif op == 'sthbrx':
             e(self.st(2, 'ea', f'ppc_bswap16((uint16_t){R(d)})', breg))
         elif op == 'lfs':
-            e(f'{{ double v_ = (double)ldf32(base, ea); ctx.f[{d}].f64 = v_; ctx.f[{d}].ps1 = v_; }}')
+            e(f'{{ double v_ = (double)ldf32(base, {self.xa("ea", False)}); ctx.f[{d}].f64 = v_; ctx.f[{d}].ps1 = v_; }}')
         elif op == 'lfd':
-            e(f'ctx.f[{d}].u64 = ld64(base, ea);')
+            e(f'ctx.f[{d}].u64 = ld64(base, {self.xa("ea", False)});')
         elif op == 'stfs':
-            e(f'stf32(base, ea, (float)ctx.f[{d}].f64);')
+            e(f'stf32(base, {self.xa("ea", True)}, (float)ctx.f[{d}].f64);')
         elif op == 'stfd':
-            e(f'st64(base, ea, ctx.f[{d}].u64);')
+            e(f'st64(base, {self.xa("ea", True)}, ctx.f[{d}].u64);')
         elif op == 'stfiwx':
-            e(f'st32(base, ea, (uint32_t)ctx.f[{d}].u64);')
+            e(f'st32(base, {self.xa("ea", True)}, (uint32_t)ctx.f[{d}].u64);')
         else:
             raise ValueError(op)
         if upd:
@@ -1156,6 +1187,7 @@ class Release:
         self.region = region
         self.index = REGIONS.index(region)   # its g_ppcRelease value
         self.fprf = needs_fprf(region.game_id)
+        self.mmu = needs_mmu(region.game_id)
         self.dol = Dol(region.dol())
         self.funcs = json.load(open(region.out('functions.json')))
         self.main_funcs = [(f['start'], f['end']) for f in self.funcs]

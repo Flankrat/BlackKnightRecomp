@@ -13,6 +13,28 @@
 
 static constexpr uint32_t RETURN_MAGIC = 0xFFFFFFF0u;
 
+// The paging games (g_mmuGame, Dolphin's MMU = True: main.cpp) translate their accesses here
+// as their recompiled code does (ppc_mmu_ea): every memory helper below takes the address
+// through it first. A function-like macro isn't expanded again inside itself, so ld32(b, ea)
+// becomes ld32(b, translated) and still calls the real helper.
+static inline uint32_t Xl(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t write)
+{
+    return g_mmuGame ? ppc_mmu_ea(ctx, base, ea, write) : ea;
+}
+#define ld8(b, ea) ld8(b, Xl(ctx, b, ea, 0))
+#define ld16(b, ea) ld16(b, Xl(ctx, b, ea, 0))
+#define ld32(b, ea) ld32(b, Xl(ctx, b, ea, 0))
+#define ld64(b, ea) ld64(b, Xl(ctx, b, ea, 0))
+#define ldf32(b, ea) ldf32(b, Xl(ctx, b, ea, 0))
+#define st8(b, ea, v) st8(b, Xl(ctx, b, ea, 1), v)
+#define st16(b, ea, v) st16(b, Xl(ctx, b, ea, 1), v)
+#define st32(b, ea, v) st32(b, Xl(ctx, b, ea, 1), v)
+#define st64(b, ea, v) st64(b, Xl(ctx, b, ea, 1), v)
+#define stf32(b, ea, v) stf32(b, Xl(ctx, b, ea, 1), v)
+#define ppc_dcbz(b, ea) ppc_dcbz(b, Xl(ctx, b, ea, 1))
+#define ppc_psq_load(c, b, ea, w, i, d) ppc_psq_load(c, b, Xl(c, b, ea, 0), w, i, d)
+#define ppc_psq_store(c, b, ea, w, i, d) ppc_psq_store(c, b, Xl(c, b, ea, 1), w, i, d)
+
 static inline int32_t SExt16(uint32_t v) { return (int16_t)(v & 0xFFFF); }
 static inline uint32_t Mask(uint32_t mb, uint32_t me)
 {
@@ -339,9 +361,12 @@ static bool Interp_RunTo(PPCContext& ctx, uint8_t* base, uint32_t entry, uint32_
             case 597: ppc_lswi(ctx, base, RA0(), rd, rb); break;
             case 725: ppc_stswi(ctx, base, RA0(), rd, rb); break;
             case 982: ppc_icbi(base, X()); break;   // a code patch is being made live (cpu.cpp)
-            case 54: case 86: case 246: case 278: case 470: case 598: case 854: case 306: case 566: case 370: break;
+            case 54: case 86: case 246: case 278: case 470: case 598: case 854: case 566: break;
+            case 306: case 370: ppc_tlbie(ctx); break;   // tlbie / tlbia: the translation cache
             case 595: ctx.r[rd] = ctx.sr[(w >> 16) & 15]; break;
-            case 210: ctx.sr[(w >> 16) & 15] = S; break;
+            case 659: ctx.r[rd] = ctx.sr[ctx.r[rb] >> 28]; break;   // mfsrin
+            case 210: ctx.sr[(w >> 16) & 15] = S; ppc_tlbie(ctx); break;   // mtsr: a segment changed
+            case 242: ctx.sr[ctx.r[rb] >> 28] = S; ppc_tlbie(ctx); break;   // mtsrin
             default: FATAL("interp: unhandled op31 xo {} at {:08x}", xo, pc);
             }
             break;

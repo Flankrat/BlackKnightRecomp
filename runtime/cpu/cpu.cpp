@@ -801,6 +801,8 @@ bool WarnSpr(uint32_t spr)
     static uint8_t count[1024] = {};
     return count[spr & 1023] < 4 && ++count[spr & 1023];
 }
+
+void TlbFlush();   // the paging games' translation cache (below)
 }   // namespace
 
 extern "C" uint32_t ppc_mfspr(PPCContext& ctx, uint32_t spr)
@@ -880,14 +882,141 @@ extern "C" void ppc_mtspr(PPCContext& ctx, uint8_t* base, uint32_t spr, uint32_t
     case 1017: s_spr.l2cr = v; break;
     case 1019: ctx.ictc = v; break;
     case 1020: case 1021: case 1022: ctx.thrm[spr - 1020] = v; break;
-    case 25: s_spr.sdr1 = v; break;
+    case 25: s_spr.sdr1 = v; TlbFlush(); break;
     default:
-        // BAT registers: kept for reads; no MMU emulation (memory is mapped the same anyway)
-        if ((spr >= 528 && spr <= 543) || (spr >= 560 && spr <= 575)) { s_spr.Bat(spr) = v; break; }
+        // BAT registers: kept for reads, and for the paging games' translation (ppc_mmu_translate)
+        if ((spr >= 528 && spr <= 543) || (spr >= 560 && spr <= 575))
+        {
+            // a paging game's own BAT layout decides its translation: logged (first few)
+            static int logged = 0;
+            if (g_mmuGame && s_spr.Bat(spr) != v && logged < 24 && ++logged)
+                LOG_INFO("MMU: BAT spr {} = {:08x} (was {:08x}), lr {:08x}", spr, v, s_spr.Bat(spr), ctx.lr);
+            s_spr.Bat(spr) = v;
+            TlbFlush();
+            break;
+        }
         if (WarnSpr(spr)) LOG_WARN("mtspr unhandled spr {} = {:08x} (lr={:08x})", spr, v, ctx.lr);
         break;
     }
 }
+
+// ---------------------------------------------------------------- MMU (paging games)
+// Games that keep data in virtual memory paged in from ARAM (Pokemon XD, Spider-Man 2,
+// Clone Wars, TimeSplitters Future Perfect, Call of Duty 2: Dolphin's MMU = True) have
+// their accesses outside the usual BAT areas translated here (tools/recomp.py needs_mmu ->
+// ppc_mmu_ea): the data BATs as the game set them, then the hashed page table (SDR1 and the
+// segment registers), as a PowerPC 750 does and Dolphin's MMU.cpp does. A page with no
+// entry is a DSI: DAR/DSISR are set and the game's handler runs (it loads the page from
+// ARAM and writes its entry), then the access is tried again. Results are kept in a small
+// translation cache, emptied by tlbie/tlbia, mtsr, SDR1 or BAT changes.
+namespace
+{
+struct TlbEntry { uint32_t vpage = ~0u, ppage = 0; bool changed = false; };
+TlbEntry s_tlb[1024];
+
+void TlbFlush() { for (TlbEntry& t : s_tlb) t.vpage = ~0u; }
+
+// the data BATs (0-3, and 4-7): BEPI/BL in the upper word, BRPN in the lower
+bool BatTranslate(uint32_t ea, uint32_t& pa)
+{
+    for (int i = 0; i < 8; i++)
+    {
+        uint32_t spr = i < 4 ? 536 + 2 * i : 568 + 2 * (i - 4);
+        uint32_t u = s_spr.Bat(spr), l = s_spr.Bat(spr + 1);
+        if (!(u & 2)) continue;   // not valid in supervisor mode (the game runs supervisor)
+        uint32_t mask = ((u >> 2) & 0x7FF) << 17 | 0x1FFFF;
+        if ((ea & ~mask) != (u & 0xFFFE0000 & ~mask)) continue;
+        pa = (l & 0xFFFE0000 & ~mask) | (ea & mask);
+        return true;
+    }
+    return false;
+}
+
+// the hashed page table: primary then secondary PTEG, 8 entries of 8 bytes each
+bool PageTableTranslate(PPCContext& ctx, uint32_t ea, bool write, uint32_t& pa)
+{
+    uint32_t sr = ctx.sr[ea >> 28];
+    if (sr & 0x80000000) return false;   // a direct-store segment: not used by games
+    uint32_t vsid = sr & 0xFFFFFF;
+    uint32_t pageIndex = (ea >> 12) & 0xFFFF, api = (ea >> 22) & 0x3F;
+    uint32_t htabOrg = s_spr.sdr1 & 0xFFFF0000, hashMask = ((s_spr.sdr1 & 0x1FF) << 10) | 0x3FF;
+    uint32_t hash = (vsid & 0x7FFFF) ^ pageIndex;
+    for (int h = 0; h < 2; h++, hash = ~hash)
+    {
+        uint32_t pteg = htabOrg | ((hash & hashMask) << 6);
+        uint32_t want = 0x80000000u | (vsid << 7) | ((uint32_t)h << 6) | api;
+        for (int k = 0; k < 8; k++)
+        {
+            uint32_t pteAddr = 0x80000000u | (pteg + 8 * k);
+            if (Read32(pteAddr) != want) continue;
+            uint32_t pte1 = Read32(pteAddr + 4);
+            // referenced, and changed on a write: the game's pager reads these
+            uint32_t upd = pte1 | 0x100 | (write ? 0x80 : 0);
+            if (upd != pte1) Write32(pteAddr + 4, upd);
+            pa = (pte1 & 0xFFFFF000) | (ea & 0xFFF);
+            return true;
+        }
+    }
+    return false;
+}
+}   // namespace
+
+void Threads_TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc);   // kernel/threads.cpp
+
+extern "C" uint32_t ppc_mmu_translate(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t write)
+{
+    // translation off (MSR[DR] clear: an exception vector's real mode): the address is
+    // physical. TimeSplitters' DSI vector saves the registers at physical 005A8FE0.
+    if (!(ctx.msr & 0x10))
+        return ea < 0x14000000 && (ea < MEM1_SIZE || ea >= 0x10000000) ? 0x80000000u | ea : ea;
+    for (int attempt = 0; attempt < 4; attempt++)
+    {
+        uint32_t vpage = ea >> 12;
+        TlbEntry& t = s_tlb[vpage & 1023];
+        if (t.vpage == vpage && (!write || t.changed))
+            return 0x80000000u | (t.ppage << 12) | (ea & 0xFFF);
+        uint32_t pa;
+        if (BatTranslate(ea, pa))
+        {
+            // A BAT onto RAM (MEM1, or the Wii's MEM2 at 0x10000000) gives the cached mirror
+            // the runtime keeps it at. Anything else isn't RAM: the locked cache the OS maps
+            // at 0xE0000000 (DBAT3 = E0000000) is the runtime's own area at that address, so
+            // the address stays. (Masking it into RAM put Pokemon XD's scratchpad writes on
+            // low memory at 0x80000000: the OS globals, interrupt handlers and all.)
+            return pa < 0x14000000 ? 0x80000000u | pa : ea;
+        }
+        if (PageTableTranslate(ctx, ea, write != 0, pa))
+        {
+            t.vpage = vpage;
+            t.ppage = (pa >> 12) & 0x1FFFF;
+            t.changed = write != 0;
+            return 0x80000000u | (pa & 0x1FFFFFFF);
+        }
+        // no entry: a DSI for the game's handler (DSISR: page not found, store), then again
+        static int logged = 0;
+        if (logged < 8 && ++logged)
+        {
+            LOG_INFO("MMU: page fault (DSI) at {:08x} ({}), lr {:08x}, SDR1 {:08x}, SR {:08x}, DSI handler {:08x}, "
+                     "vector {:08x}, msr {:08x}", ea, write ? "write" : "read", ctx.lr, s_spr.sdr1, ctx.sr[ea >> 28],
+                     Read32(0x80003008), Read32(0x80000300), ctx.msr);
+            // and the primary PTEG it searched (empty: the game maps pages in its own handler)
+            uint32_t sr = ctx.sr[ea >> 28], vsid = sr & 0xFFFFFF;
+            uint32_t hash = (vsid & 0x7FFFF) ^ ((ea >> 12) & 0xFFFF);
+            uint32_t pteg = (s_spr.sdr1 & 0xFFFF0000) | ((hash & (((s_spr.sdr1 & 0x1FF) << 10) | 0x3FF)) << 6);
+            LOG_INFO("  want {:08x}; PTEG {:08x}: {:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x}",
+                     0x80000000u | (vsid << 7) | ((ea >> 22) & 0x3F), pteg, Read32(0x80000000 | pteg),
+                     Read32(0x80000000 | (pteg + 8)), Read32(0x80000000 | (pteg + 16)), Read32(0x80000000 | (pteg + 24)),
+                     Read32(0x80000000 | (pteg + 32)), Read32(0x80000000 | (pteg + 40)), Read32(0x80000000 | (pteg + 48)),
+                     Read32(0x80000000 | (pteg + 56)));
+        }
+        ctx.dar = ea;
+        ctx.dsisr = 0x40000000u | (write ? 0x02000000u : 0);
+        Threads_TakeException(ctx, base, 2 /* OS_ERROR_DSI */);
+    }
+    FATAL("MMU: nothing maps {:08x} even after the game's DSI handler (lr={:08x})", ea, ctx.lr);
+}
+
+extern "C" void ppc_tlbie(PPCContext&) { TlbFlush(); }
 
 extern bool g_irqDeferred;   // threads.cpp: interrupt arrived while MSR[EE] was off
 extern "C" void ppc_mtmsr(PPCContext& ctx, uint8_t* base, uint32_t v)
