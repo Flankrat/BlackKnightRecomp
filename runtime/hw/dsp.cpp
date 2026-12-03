@@ -55,6 +55,18 @@ static void GenerateDSPInterrupt(uint64_t delayTicks = 0)
 
 void DSP_RaiseInterrupt() { GenerateDSPInterrupt(0); }
 
+// For the hang watchdog (kernel/crash.cpp): the DSP's control register, whether it is
+// halted, and the mails waiting for the CPU (a game's handler that waits for a mail which
+// never comes spins in its DSP interrupt handler)
+std::string DSP_DebugState()
+{
+    std::string s = std::format("control={:04x} halted={} mails={}", s_control, s_halted, s_mails.size());
+    for (size_t i = 0; i < std::min<size_t>(s_mails.size(), 4); i++)
+        s += std::format(" {:08x}{}", s_mails[i].value, s_mails[i].interrupt ? "!" : "");
+    s += std::format(" last={:08x}", s_lastMail);
+    return s;
+}
+
 void DSP_PushMail(uint32_t mail, bool interrupt, uint64_t delayTicks)
 {
     if (interrupt)
@@ -105,6 +117,19 @@ static int s_axUploadStep = 0;
 
 static void SetUCode(UCode u)
 {
+    // A ucode change (reset, reboot to ROM) drops the old ucode's mails, so a DSP
+    // interrupt announcing one of them must go too: both one still scheduled (AX's
+    // DSP_YIELD comes a few us after its command list) and one already raised that the
+    // game has not taken yet (libdsp's DSPHalt/DSPReset run with interrupts off).
+    // Otherwise the game's __DSPHandler runs after the reset, finds no mail (the DSP is
+    // halted, and only the ROM's greeting is queued) and waits in it forever.
+    // Seen in Spider-Man (2002), which halts and resets the DSP before each movie.
+    Sched_Cancel(s_evtDspInt);
+    if (s_control & CTL_DSP)
+    {
+        s_control &= ~CTL_DSP;
+        UpdateInterrupts();
+    }
     s_mails.clear();
     s_ucode = u;
     switch (u)

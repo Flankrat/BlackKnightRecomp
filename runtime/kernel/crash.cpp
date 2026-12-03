@@ -179,6 +179,8 @@ static void WatchdogThread()
             LOG_INFO("  DEC armed={} remaining={}", armed, (int64_t)(dl - Timebase_Now()));
             extern std::string GX_DebugState();
             LOG_INFO("  GX: {}", GX_DebugState());
+            extern std::string DSP_DebugState();
+            LOG_INFO("  DSP: {}", DSP_DebugState());
             if (g_curThread)
             {
                 const PPCContext& c = g_curThread->ctx;
@@ -186,6 +188,24 @@ static void WatchdogThread()
                 uint32_t fp = c.r[1];
                 for (int i = 0; i < 12 && fp >= 0x80000000 && fp < 0x93600000; i++) { uint32_t nx = Read32(fp); if (nx < 0x80000000 || nx >= 0x93600000) break; bt += std::format("{:08x} ", Read32(nx + 4)); fp = nx; }
                 LOG_INFO("  current fiber: lr={:08x} msr={:08x} r1={:08x} r3={:08x} chain: {}", c.lr, c.msr, c.r[1], c.r[3], bt);
+                // registers that point at text in RAM (a file name a game keeps trying to
+                // open, a message it waits on): up to 48 printable characters each
+                std::string texts;
+                for (int r = 3; r < 32; r++)
+                {
+                    uint32_t a = c.r[r];
+                    if (a < 0x80000000 || a >= 0x80000000 + MEM1_SIZE - 64) continue;
+                    std::string s;
+                    for (uint32_t i = 0; i < 48; i++)
+                    {
+                        uint8_t ch = Read8(a + i);
+                        if (!ch) break;
+                        if (ch < 0x20 || ch > 0x7E) { s.clear(); break; }
+                        s += (char)ch;
+                    }
+                    if (s.size() >= 4) texts += std::format(" r{}=\"{}\"", r, s);
+                }
+                if (!texts.empty()) LOG_INFO("  text in registers:{}", texts);
             }
             extern void Crash_DumpThreads();
             Crash_DumpThreads();
