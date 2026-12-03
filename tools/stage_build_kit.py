@@ -29,6 +29,7 @@ import sys
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
+import code_stamp  # noqa: E402  (the kit's file list, KIT_LIST)
 import fetch_toolchain  # noqa: E402
 
 
@@ -59,6 +60,10 @@ def main():
         dst = os.path.join(a.dest, *rel.split('/'))
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(os.path.join(REPO, *rel.split('/')), dst)
+    # the kit's own list: staged over an older kit (an update), files it no longer has may
+    # stay behind; tools/code_stamp.py and the override scan only count the listed ones
+    with open(os.path.join(a.dest, code_stamp.KIT_LIST), 'w', encoding='utf-8', newline='\n') as f:
+        f.write('\n'.join(sorted(files)) + '\n')
     print(f'{len(files)} project files in {a.dest}')
     sys.argv = [sys.argv[0], '--dest', a.dest, '--app', a.app, '--platform', a.platform, '--cache', a.cache]
     fetch_toolchain.main()

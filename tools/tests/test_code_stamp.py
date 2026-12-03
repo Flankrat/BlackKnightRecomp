@@ -72,6 +72,21 @@ class CodeStampTest(unittest.TestCase):
         self.write('tools/recomp.py', 'print(1)\r\n', newline='')
         self.assertEqual(self.stamp(), before)
 
+    def test_kit_list_ignores_leftovers(self):
+        # a kit staged over an older one (an update): files it no longer has stay behind
+        listed = ['tools/recomp.py', 'runtime/cpu/ppc_context.h', 'runtime/cpu/game_dll_support.cpp',
+                  'runtime/ui/thing.cpp', 'recipes/wii/brawl/recipe.json', 'recipes/wii/brawl/symbols/main.txt',
+                  'recipes/gc/melee/recipe.json']
+        self.write(cs.KIT_LIST, '\n'.join(listed) + '\n')
+        before = self.stamp()
+        self.write('tools/old_tool.py', 'gone\n')
+        self.write('runtime/old.cpp', 'PPC_OVERRIDE(OSFatal) { }\n')
+        self.write('recipes/wii/brawl/old_notes.txt', 'x\n')
+        self.assertEqual(self.stamp(), before)
+        self.assertNotIn('OSFatal', cs.scan_overrides(self.root))
+        self.write('tools/recomp.py', 'print(3)\n')                  # a listed file still counts
+        self.assertNotEqual(self.stamp(), before)
+
     def test_cpp_table_lists_every_recipe(self):
         text = cs.cpp_table(self.root)
         self.assertIn(f'{{ "brawl", "{self.stamp()}" }}', text)

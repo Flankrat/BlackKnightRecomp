@@ -32,13 +32,18 @@ build\pkg-<game>\package.log. Exit code 1 if any game failed.
             their own disc (tools\stage_build_kit.py: build scripts, runtime sources,
             recipes, clang, lld, Python, their licences). No game data, saves or generated
             code go in, and generated\<game>\ isn't needed. Needs Python 3.14+ (py -3).
+  -OutDir   with -Publish: the folder the program folders go into instead of
+            dist\publish (e.g. a player-test folder outside the checkout). Packaging
+            again over an existing folder keeps what the player added (game\, saves,
+            settings, mods, the built game code).
 #>
-param([string[]]$Games = @(), [switch]$Help, [switch]$Publish)
+param([string[]]$Games = @(), [switch]$Help, [switch]$Publish, [string]$OutDir = '')
 if ($Help) { Get-Help $MyInvocation.MyCommand.Path -Detailed; exit 0 }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 # "a,b" arrives as one string through powershell -File: split it
 $Games = @($Games | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$publishDir = if ($OutDir) { [IO.Path]::GetFullPath($OutDir) } else { Join-Path $root 'dist\publish' }
 
 # the MSVC x64 developer environment (cl, link, Windows SDK, VS's CMake and Ninja)
 if (-not $env:VSCMD_VER) {
@@ -83,7 +88,7 @@ foreach ($json in Get-ChildItem (Join-Path $root 'recipes\*\*\recipe.json') | So
     $bin = Join-Path $root $(if ($Publish) { "build\pub-$game" } else { "build\pkg-$game" })
     # the published program's folder gets no game code: its library isn't even built there
     $gameCode = if ($Publish) { '-DRECOMP_BUILD_GAME_CODE=OFF' } else { '' }
-    "== $game -> $(if ($Publish) { 'dist\publish' } else { 'dist' })\$app"
+    "== $game -> $(if ($Publish) { $publishDir } else { 'dist' })\$app"
     New-Item -ItemType Directory -Force $bin | Out-Null
     $log = Join-Path $bin 'package.log'
     # cmd does the redirection: the log gets the tools' own bytes, and stderr isn't an error
@@ -91,11 +96,11 @@ foreach ($json in Get-ChildItem (Join-Path $root 'recipes\*\*\recipe.json') | So
     if ($LASTEXITCODE -ne 0) { "   build FAILED (log: $log)"; $failed += $game; continue }
     $pkg = Join-Path $PSScriptRoot 'package.ps1'
     if ($Publish) {
-        & powershell -ExecutionPolicy Bypass -File $pkg -App $app -From (Join-Path $bin 'out') -Kit -DistDir (Join-Path $root 'dist\publish')
+        & powershell -ExecutionPolicy Bypass -File $pkg -App $app -From (Join-Path $bin 'out') -Kit -DistDir $publishDir
     } else {
         & powershell -ExecutionPolicy Bypass -File $pkg -App $app -From (Join-Path $bin 'out') -LinkGameData -CopySaves -GameCode
     }
     if ($LASTEXITCODE -ne 0) { "   packaging FAILED"; $failed += $game }
 }
 if ($failed.Count) { "failed: $($failed -join ', ')"; exit 1 }
-"done: the game folders are in $(Join-Path $root $(if ($Publish) { 'dist\publish' } else { 'dist' }))"
+"done: the game folders are in $(if ($Publish) { $publishDir } else { Join-Path $root 'dist' })"

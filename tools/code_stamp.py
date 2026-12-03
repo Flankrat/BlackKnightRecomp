@@ -31,13 +31,34 @@ LIB_FILES = ('runtime/cpu/ppc_context.h', 'runtime/cpu/game_dll_support.cpp')
 NONE = 'none'   # the gen part of code generated before stamps (or never)
 
 
+KIT_LIST = 'kit_files.txt'   # a build kit's own file list (tools/stage_build_kit.py)
+
+
+def kit_files(root=ROOT):
+    """The project files of a build kit next to a program ('/' separated), or None in a
+    source checkout. A newer kit staged over an older one (an update) can leave files it no
+    longer has; only the listed ones count, so leftovers change neither the stamp nor the
+    overrides the code is generated with."""
+    try:
+        with open(os.path.join(root, KIT_LIST), encoding='utf-8') as f:
+            return {ln.strip() for ln in f if ln.strip()}
+    except OSError:
+        return None
+
+
+def _listed(root, rel, kit):
+    return kit is None or rel in kit
+
+
 def scan_overrides(root=ROOT):
     """The names the runtime overrides (PPC_OVERRIDE(name) in runtime/), sorted."""
     pat = re.compile(r'PPC_OVERRIDE\(\s*(\w+)\s*\)')
     found = set()
+    kit = kit_files(root)
     for d, _, files in os.walk(os.path.join(root, 'runtime')):
         for f in files:
-            if f.endswith(('.cpp', '.h')) and f != 'game_addrs.h':
+            rel = os.path.relpath(os.path.join(d, f), root).replace(os.sep, '/')
+            if f.endswith(('.cpp', '.h')) and f != 'game_addrs.h' and _listed(root, rel, kit):
                 with open(os.path.join(d, f), encoding='utf-8', errors='ignore') as fp:
                     found.update(pat.findall(fp.read()))
     return sorted(found)
@@ -65,11 +86,15 @@ def gen_part(game, root=ROOT):
     rd = games(root).get(game)
     if not rd:
         raise KeyError(f'no recipe named {game}')
-    tools = sorted('tools/' + f for f in os.listdir(os.path.join(root, 'tools')) if f.endswith('.py'))
+    kit = kit_files(root)
+    tools = sorted(r for r in ('tools/' + f for f in os.listdir(os.path.join(root, 'tools')) if f.endswith('.py'))
+                   if _listed(root, r, kit))
     recipe = []
     for d, _, files in os.walk(rd):
         for f in files:
-            recipe.append(os.path.relpath(os.path.join(d, f), root).replace(os.sep, '/'))
+            rel = os.path.relpath(os.path.join(d, f), root).replace(os.sep, '/')
+            if _listed(root, rel, kit):
+                recipe.append(rel)
     return _hash(root, tools + sorted(recipe), '\n'.join(scan_overrides(root)).encode())
 
 
