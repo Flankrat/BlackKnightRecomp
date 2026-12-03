@@ -37,6 +37,19 @@ bool Platform_StartProgram(const std::filesystem::path& exe, const std::vector<s
                            const std::filesystem::path& workDir, const std::filesystem::path& log, std::string& error);
 // The full path of a program on the PATH (Windows: with .exe), or empty.
 std::filesystem::path Platform_FindProgram(const std::string& name);
+// A program this one runs and watches (the game's code build, runtime/cpu/game_build.cpp):
+// no window, its output (and error output) appended to log, and everything it starts in turn
+// stopped together with it (Windows: a job object; Linux: its process group). nullptr with
+// error when it can't be started.
+struct PlatformChild;
+PlatformChild* Platform_StartChild(const std::filesystem::path& exe, const std::vector<std::string>& args,
+                                   const std::filesystem::path& workDir, const std::filesystem::path& log,
+                                   std::string& error);
+// True once it has ended, with its exit code; the handle is then freed and must not be used.
+bool Platform_ChildDone(PlatformChild* child, int& exitCode);
+// Stops it and everything it started; the handle stays valid until Platform_ChildDone says
+// it has ended.
+void Platform_ChildStop(PlatformChild* child);
 
 // ---------------------------------------------------------------- paths and files
 // The directory of the executable (read-only files shipped with it).

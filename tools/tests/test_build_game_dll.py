@@ -63,5 +63,51 @@ class BuildGameDllTest(unittest.TestCase):
         self.assertTrue(b.stale(src, obj, obj + '.d'))           # a header went away
 
 
+class InstallTest(unittest.TestCase):
+    """Putting a new library in place while the program has the old one loaded (Windows
+    refuses to overwrite it, but lets it be renamed)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.out = os.path.join(self.tmp.name, 'brawl.dll')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def put(self, path, text):
+        with open(path, 'w') as f:
+            f.write(text)
+
+    def test_plain_replace(self):
+        self.put(self.out, 'old')
+        self.put(self.out + '.tmp', 'new')
+        b.install(self.out + '.tmp', self.out)
+        self.assertEqual(open(self.out).read(), 'new')
+        self.assertEqual(sorted(os.listdir(self.tmp.name)), ['brawl.dll'])
+
+    def test_loaded_library_moves_aside(self):
+        self.put(self.out, 'old')
+        self.put(self.out + '.tmp', 'new')
+        real = os.replace
+
+        def loaded(src, dst):   # overwriting the loaded file fails; renaming it works
+            if dst == self.out and os.path.exists(dst) and src.endswith('.tmp'):
+                raise PermissionError('in use')
+            real(src, dst)
+        os.replace = loaded
+        try:
+            b.install(self.out + '.tmp', self.out)
+        finally:
+            os.replace = real
+        self.assertEqual(open(self.out).read(), 'new')
+        aside = [f for f in os.listdir(self.tmp.name) if f.startswith('brawl.dll.old-')]
+        self.assertEqual(len(aside), 1)
+        self.assertEqual(open(os.path.join(self.tmp.name, aside[0])).read(), 'old')
+        # the next build removes it (the program has let go of it by then)
+        self.put(self.out + '.tmp', 'newer')
+        b.install(self.out + '.tmp', self.out)
+        self.assertEqual(sorted(os.listdir(self.tmp.name)), ['brawl.dll'])
+
+
 if __name__ == '__main__':
     unittest.main()

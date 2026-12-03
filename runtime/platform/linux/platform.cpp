@@ -13,7 +13,9 @@
 #include <fcntl.h>
 #include <mutex>
 #include <pthread.h>
+#include <signal.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <time.h>
@@ -169,6 +171,57 @@ bool Platform_StartProgram(const fs::path& exe, const std::vector<std::string>& 
     }
     return true;
 }
+
+struct PlatformChild
+{
+    pid_t pid;   // also its process group (setsid): stopping the group stops what it started
+};
+
+PlatformChild* Platform_StartChild(const fs::path& exe, const std::vector<std::string>& args, const fs::path& workDir,
+                                   const fs::path& log, std::string& error)
+{
+    // everything the child needs, made before fork (only async-signal-safe calls after it)
+    std::string path = exe.string(), dir = workDir.string(), logPath = log.string();
+    std::vector<std::string> all = { path };
+    all.insert(all.end(), args.begin(), args.end());
+    std::vector<char*> argv;
+    for (auto& a : all) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    pid_t pid = fork();
+    if (pid < 0)
+    {
+        error = std::string("cannot start ") + path + ": " + strerror(errno);
+        return nullptr;
+    }
+    if (pid == 0)
+    {
+        setsid();   // its own process group, so Platform_ChildStop reaches its children too
+        int fd = open(logPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+        int null = open("/dev/null", O_RDONLY);
+        if (null >= 0) dup2(null, 0);
+        if (fd >= 0)
+        {
+            dup2(fd, 1);
+            dup2(fd, 2);
+        }
+        if (chdir(dir.c_str()) != 0) _exit(127);
+        execv(path.c_str(), argv.data());
+        _exit(127);
+    }
+    return new PlatformChild{ pid };
+}
+
+bool Platform_ChildDone(PlatformChild* child, int& exitCode)
+{
+    int st = 0;
+    pid_t r = waitpid(child->pid, &st, WNOHANG);
+    if (r == 0) return false;   // still running
+    exitCode = r < 0 ? 1 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+    delete child;
+    return true;
+}
+
+void Platform_ChildStop(PlatformChild* child) { kill(-child->pid, SIGTERM); }
 
 fs::path Platform_FindProgram(const std::string& name)
 {

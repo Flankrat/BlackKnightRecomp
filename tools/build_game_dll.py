@@ -172,15 +172,35 @@ def main():
         f.write('\n'.join('"' + obj_of(s).replace('\\', '/') + '"' for s in srcs))
     tmp = a.out + '.tmp'
     if a.target == 'windows':
-        cmd = [os.path.join(llvm, exe('lld-link')), '/dll', '/noentry', '/nodefaultlib', '/out:' + tmp, '@' + rsp]
+        # (no import library: nothing links against it, the program finds RecompGame_Init itself)
+        cmd = [os.path.join(llvm, exe('lld-link')), '/dll', '/noentry', '/nodefaultlib', '/noimplib',
+               '/out:' + tmp, '@' + rsp]
     else:
         cmd = [os.path.join(llvm, exe('ld.lld')), '-shared', '-z', 'defs', '-z', 'now', '-o', tmp, '@' + rsp]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode:
         sys.exit(f'build_game_dll: link failed:\n{(r.stdout + r.stderr)[:4000]}')
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    os.replace(tmp, a.out)                      # a finished library or the old one, never half
+    install(tmp, a.out)
     print(f'built {a.out} in {time.time() - t0:.0f} s', flush=True)
+
+
+def install(new, out):
+    """Puts the new library in place: a finished one or the old one, never half. A library
+    the program has loaded can't be overwritten on Windows, but it can be renamed: then the
+    old one moves aside (<out>.old-<time>) and is removed by a later build once the program
+    has let go of it (it restarts after building)."""
+    for old in [f for f in os.listdir(os.path.dirname(os.path.abspath(out)))
+                if f.startswith(os.path.basename(out) + '.old-')]:
+        try:
+            os.remove(os.path.join(os.path.dirname(os.path.abspath(out)), old))
+        except OSError:
+            pass                                # still loaded somewhere: next time
+    try:
+        os.replace(new, out)
+    except PermissionError:
+        os.replace(out, f'{out}.old-{int(time.time())}')
+        os.replace(new, out)
 
 
 if __name__ == '__main__':

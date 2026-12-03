@@ -161,6 +161,79 @@ bool Platform_StartProgram(const fs::path& exe, const std::vector<std::string>& 
     return true;
 }
 
+struct PlatformChild
+{
+    HANDLE process, job;
+};
+
+PlatformChild* Platform_StartChild(const fs::path& exe, const std::vector<std::string>& args, const fs::path& workDir,
+                                   const fs::path& log, std::string& error)
+{
+    std::wstring cmd = QuoteArg(exe.wstring());
+    for (auto& a : args)   // in quotes only when needed (as Platform_StartProgram: the py launcher)
+    {
+        std::wstring w = Wide(a);
+        cmd += L" " + (w.empty() || w.find_first_of(L" \t\"") != std::wstring::npos ? QuoteArg(w) : w);
+    }
+    // its output goes to the log (an inheritable handle the child writes to)
+    SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
+    HANDLE out = CreateFileW(log.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_ALWAYS,
+                             FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out == INVALID_HANDLE_VALUE)
+    {
+        error = "cannot write " + log.string() + " (error " + std::to_string(GetLastError()) + ")";
+        return nullptr;
+    }
+    STARTUPINFOW si{ sizeof(si) };
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = nullptr;
+    si.hStdOutput = out;
+    si.hStdError = out;
+    PROCESS_INFORMATION pi{};
+    // no window; suspended until it is in the job, so nothing it starts escapes the job
+    BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr,
+                             workDir.c_str(), &si, &pi);
+    DWORD err = GetLastError();
+    CloseHandle(out);
+    if (!ok)
+    {
+        error = "cannot start " + exe.string() + " (error " + std::to_string(err) + ")";
+        return nullptr;
+    }
+    // the job: stopping it stops the program and everything it started (the compilers); also
+    // when this program ends, since the job closes with it
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{};
+    lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (job && (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof(lim)) ||
+                !AssignProcessToJobObject(job, pi.hProcess)))
+    {
+        CloseHandle(job);   // runs anyway, just without stopping its children with it
+        job = nullptr;
+    }
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    return new PlatformChild{ pi.hProcess, job };
+}
+
+bool Platform_ChildDone(PlatformChild* child, int& exitCode)
+{
+    if (WaitForSingleObject(child->process, 0) != WAIT_OBJECT_0) return false;
+    DWORD code = 1;
+    GetExitCodeProcess(child->process, &code);
+    exitCode = (int)code;
+    CloseHandle(child->process);
+    if (child->job) CloseHandle(child->job);   // stops anything it left running
+    delete child;
+    return true;
+}
+
+void Platform_ChildStop(PlatformChild* child)
+{
+    if (child->job) TerminateJobObject(child->job, 1);
+    else TerminateProcess(child->process, 1);
+}
+
 fs::path Platform_FindProgram(const std::string& name)
 {
     std::wstring w = Wide(name);

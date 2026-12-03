@@ -15,6 +15,9 @@
 #include "../platform/platform.h"
 #include "../platform/ui.h"
 #include "../region.h"
+#ifdef PPC_HOST_DLL
+#include "../cpu/game_build.h"
+#endif
 
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
@@ -25,6 +28,7 @@
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -102,6 +106,13 @@ struct State
     VerifyProgress verify;
     std::atomic<bool> verifying{ false };
     std::string verifyResult;
+#ifdef PPC_HOST_DLL
+    // the program holds no game code: it builds the game's code from the installed disc
+    // (runtime/cpu/game_build.cpp) when it is missing, outdated or lacks this release
+    bool canBuild = false;
+    GameBuildState build;
+    std::string buildResult;        // why the last build failed
+#endif
 };
 
 void Check(State& st)
@@ -109,6 +120,9 @@ void Check(State& st)
     st.status = Install_QuickCheck(st.data, st.problem);
     st.release.clear();
     st.releaseError.clear();
+#ifdef PPC_HOST_DLL
+    st.canBuild = false;
+#endif
     if (st.status == DataStatus::Ok)
     {
         std::string id = Release_InstalledId(st.data);
@@ -125,6 +139,10 @@ void Check(State& st)
         {
             Region_Select(id, st.releaseError);
             SettingsUI_SetRelease(id, st.data.string());
+#ifdef PPC_HOST_DLL
+            // a known release this program can't play yet: building the game's code fixes it
+            st.canBuild = r && !st.releaseError.empty();
+#endif
         }
     }
     LOG_INFO("launcher: game data {} {}", st.data.string(),
@@ -172,6 +190,87 @@ void StartVerify(State& st)
     });
 }
 
+// the game's code is being built (nothing else may change the install meanwhile)
+bool Building(const State& st)
+{
+#ifdef PPC_HOST_DLL
+    return st.build.running;
+#else
+    (void)st;
+    return false;
+#endif
+}
+
+#ifdef PPC_HOST_DLL
+// The running build, every frame whichever tab is showing. When it has worked the launcher
+// starts again, which loads the new code.
+void PollBuild(State& st)
+{
+    GameBuildState b = GameBuild_Poll();
+    if (b.finished)
+    {
+        if (b.ok)
+        {
+            LOG_INFO("launcher: {}; starting again to load it", b.message);
+            Platform_Restart(false, false);
+        }
+        st.buildResult = b.message;
+    }
+    st.build = b;
+}
+
+// The game's code isn't built on this PC (or not for this release, or for another version of
+// the program): build it here from the installed disc, with a progress bar.
+void DrawBuild(State& st)
+{
+    const ImVec4 amber(0.95f, 0.75f, 0.30f, 1), red(0.90f, 0.40f, 0.30f, 1);
+    const GameBuildState& b = st.build;
+    const GameRelease* rel = Release_Find(Release_InstalledId(st.data));
+    float width = ImGui::GetFontSize() * 24;
+    ImGui::PushTextWrapPos(0);
+    if (b.running)
+    {
+        std::string label = std::format("Step {} of {}: {}", b.step, b.steps, b.text);
+        if (b.total) label += std::format(" ({} / {})", b.done, b.total);
+        ImGui::TextUnformatted(label.c_str());
+        // no count while it reads the game: a moving bar shows it is working
+        float frac = b.total ? (float)b.done / b.total : -1.0f * (float)ImGui::GetTime();
+        ImGui::ProgressBar(frac, ImVec2(width, 0), b.total ? nullptr : "");
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) GameBuild_Cancel();
+        ImGui::TextDisabled("This takes a few minutes. The game can be played as soon as it is done.");
+    }
+    else
+    {
+        ImGui::TextColored(amber, "The game's code needs to be built on this PC first.");
+        ImGui::TextWrapped("It is made from your own installed disc, once (a few minutes; again only after "
+                           "an update, or when another version of the game is installed). Nothing is downloaded.");
+        ImGui::TextDisabled("(%s)", st.releaseError.c_str());
+        std::string why;
+        bool can = rel && GameBuild_Available(why);
+        ImGui::BeginDisabled(!can || st.verifying);
+        // test aid: BKR_UI_BUILD=1 starts the build as if the button was clicked (once)
+        static bool autoBuild = getenv("BKR_UI_BUILD") != nullptr;
+        bool start = can && autoBuild;
+        autoBuild = false;
+        if (ImGui::Button("Build the game's code", ImVec2(width * 0.6f, ImGui::GetFontSize() * 2.0f)) || start)
+        {
+            std::string error;
+            if (GameBuild_Start(*rel->gameInfo, error)) st.buildResult.clear();
+            else st.buildResult = error;
+        }
+        ImGui::EndDisabled();
+        if (!can && !why.empty()) ImGui::TextColored(red, "It can't be built here: %s.", why.c_str());
+        if (!st.buildResult.empty())
+        {
+            ImGui::TextColored(red, "The build didn't work: %s", st.buildResult.c_str());
+            if (rel) ImGui::TextDisabled("Its log: %s", GameBuild_Log(*rel->gameInfo).string().c_str());
+        }
+    }
+    ImGui::PopTextWrapPos();
+}
+#endif
+
 void DrawHome(State& st, bool& play, const std::string& isoPath)
 {
     ImGui::Spacing();
@@ -187,7 +286,7 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
         if (ImGui::BeginCombo("Game", label(st.data).c_str()))
         {
             for (auto& p : st.installs)
-                if (ImGui::Selectable(label(p).c_str(), p == st.data) && p != st.data && !st.verifying)
+                if (ImGui::Selectable(label(p).c_str(), p == st.data) && p != st.data && !st.verifying && !Building(st))
                 {
                     st.data = p;
                     st.verifyResult.clear();
@@ -204,6 +303,10 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     case DataStatus::Missing: ImGui::TextColored(red, "Game data not installed"); break;
     case DataStatus::Corrupt: ImGui::TextColored(red, "Game data damaged: %s", st.problem.c_str()); break;
     }
+#ifdef PPC_HOST_DLL
+    if (st.canBuild) DrawBuild(st);
+    else
+#endif
     if (!st.releaseError.empty()) ImGui::TextColored(red, "%s", st.releaseError.c_str());
     ImGui::TextDisabled("%s", st.data.string().c_str());
     const GameInfo* cur = Game_Current();
@@ -256,7 +359,7 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
 
     ImGui::Spacing();
     ImGui::SeparatorText("Game data");
-    ImGui::BeginDisabled(st.verifying);
+    ImGui::BeginDisabled(st.verifying || Building(st));
     if (ImGui::Button(st.status == DataStatus::Missing ? "Install from disc image..." : "Reinstall from disc image..."))
         RunInstall(st, isoPath, st.status == DataStatus::Missing);
     if (st.status != DataStatus::Missing && kGameCount > 1)   // only where several games can be played
@@ -378,6 +481,9 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
             RunInstall(st, isoPath, st.status == DataStatus::Missing);
         }
 
+#ifdef PPC_HOST_DLL
+        PollBuild(st);
+#endif
         ImGui_ImplDX11_NewFrame();
         UiBackend_NewFrame();
         if (shot) ShotKeys();
