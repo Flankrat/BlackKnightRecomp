@@ -45,6 +45,7 @@ uint64_t Timebase_Now();
 void Timebase_Set(uint64_t v);
 
 uint32_t Dec_Read();
+extern uint32_t g_lastDecWrite, g_lastDecWriteLr;   // the last mtdec and where it came from
 void Dec_Write(uint32_t v);
 bool Dec_Expired();
 void Dec_Ack();

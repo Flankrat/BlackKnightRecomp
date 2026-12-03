@@ -739,6 +739,7 @@ extern "C" uint32_t ppc_mftb(PPCContext& ctx, uint32_t tbr)
 // ---------------------------------------------------------------- decrementer
 static uint64_t s_decDeadline = 0;
 static bool s_decArmed = false;
+uint32_t g_lastDecWrite = 0, g_lastDecWriteLr = 0;   // for the decrementer-storm report (threads.cpp)
 
 uint32_t Dec_Read()
 {
@@ -857,7 +858,7 @@ extern "C" void ppc_mtspr(PPCContext& ctx, uint8_t* base, uint32_t spr, uint32_t
     {
     case 18: ctx.dsisr = v; break;
     case 19: ctx.dar = v; break;
-    case 22: Dec_Write(v); break;
+    case 22: g_lastDecWrite = v; g_lastDecWriteLr = ctx.lr; Dec_Write(v); break;
     case 26: ctx.srr0 = v; break;
     case 27: ctx.srr1 = v; break;
     case 284: Timebase_Set((Timebase_Now() & 0xFFFFFFFF00000000ull) | v); break;

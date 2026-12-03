@@ -187,20 +187,36 @@ uint32_t g_excCount[16];
 // A game that put its own code in an exception vector (0x80000000 + 0x100 * (exception + 1))
 // instead of the OS's: the paging games' DSI handlers (TimeSplitters: Future Perfect copies
 // 256 bytes of its main.dol to 0x80000300). The copy isn't recompiled, but its original is:
-// found by its first eight instructions in the game's code, once per vector content. The
-// OS's own vector starts with mtsprg0 r4 (7C9043A6) and goes through the handler table as
-// before. Only the page faults (DSI 2, ISI 3) look: the other vectors always go through the
-// OS's table. Returns the address to run (0: the OS's vector): the recompiled original if
+// found by its instructions in the game's code, once per vector content. The OS's own
+// vector (it jumps through the handler table) goes through the table as before. Only the
+// page faults (DSI 2, ISI 3) and the decrementer (8: NFS Most Wanted's timer) look; the
+// other vectors always go through the OS's table. Returns the address to run (0: the OS's vector): the recompiled original if
 // there is one, else the branch target or the vector itself (run in the interpreter).
 static uint32_t GameVector(uint32_t exc)
 {
-    if (exc != 2 && exc != 3) return 0;
+    if (exc != 2 && exc != 3 && exc != 8) return 0;
     uint32_t vec = 0x80000000u + 0x100 * (exc + 1);   // the OS numbers them from 0x100 (reset)
-    uint32_t w[8];
-    for (int i = 0; i < 8; i++) w[i] = Read32(vec + 4 * i);
-    if (w[0] == 0 || w[0] == 0x7C9043A6) return 0;
-    static uint32_t cachedWords[4][8], cached[4];
-    if (!memcmp(w, cachedWords[exc], sizeof(w))) return cached[exc];
+    // the vector's first 32 instructions: what it was last time decides it (an OS vector and
+    // a game's can share their first several instructions)
+    uint32_t w[32];
+    for (int i = 0; i < 32; i++) w[i] = Read32(vec + 4 * i);
+    if (w[0] == 0) return 0;
+    static uint32_t cachedWords[16][32], cached[16];
+    static bool known[16];
+    if (known[exc] && !memcmp(w, cachedWords[exc], sizeof(w))) return cached[exc];
+    known[exc] = true;
+    memcpy(cachedWords[exc], w, sizeof(w));
+    cached[exc] = 0;
+    // The OS's vector saves a few registers and jumps through its handler table
+    // (lwz rX,0x3000(rY): OSExceptionTable at 0x80003000). A game's own vector doesn't:
+    // NFS Most Wanted's decrementer vector starts like the OS's but jumps to its own code.
+    uint32_t len = 8;   // instructions to match the original by: the whole vector, up to its rfi
+    for (uint32_t i = 0; i < 64; i++)
+    {
+        uint32_t ins = Read32(vec + 4 * i);
+        if ((ins & 0xFC00FFFF) == 0x80003000) return 0;
+        if (ins == 0x4C000064) { len = std::max<uint32_t>(i + 1, 8); break; }   // rfi: the end
+    }
     uint32_t found = 0;
     if ((w[0] & 0xFC000003) == 0x48000000)
     {
@@ -215,7 +231,7 @@ static uint32_t GameVector(uint32_t exc)
     {
         if (Read32(a) != w[0]) continue;
         bool same = true;
-        for (int i = 1; i < 8 && same; i++) same = Read32(a + 4 * i) == w[i];
+        for (uint32_t i = 1; i < len && same; i++) same = Read32(a + 4 * i) == Read32(vec + 4 * i);
         if (same && ppc_lookup(a))
         {
             found = a;
@@ -228,7 +244,6 @@ static uint32_t GameVector(uint32_t exc)
         LOG_INFO("exception {}: the game's own vector ({:08x} {:08x} ...) runs in the interpreter", exc, w[0], w[1]);
     }
     cached[exc] = found;
-    memcpy(cachedWords[exc], w, sizeof(w));
     return found;
 }
 
@@ -248,11 +263,26 @@ static bool TakeGameVector(PPCContext& ctx, uint8_t* base, uint32_t exc, uint32_
     if (depth >= 8) FATAL("exception nesting too deep");
     ctx.srr0 = srr0 ? srr0 : saved.lr;
     ctx.srr1 = (saved.msr & 0x87C0FFFF) | srr1Bits;
-    ctx.msr &= ~(MSR_EE | 0x4000 /*PR*/ | 0x0400 /*SE*/ | 0x0100 /*FE1*/ | 0x0800 /*FE0*/ | 0x30 /*IR, DR*/);
-    if (PPCFunc f = ppc_lookup(vector))
-        f(ctx, base);
-    else
-        Interp_RunVector(ctx, base, vector);   // the copy itself, or a branch into a function
+    // A vector that saves the registers in the OS's current context and ends in the OS's
+    // way (OSLoadContext of that context; NFS Most Wanted's) returns here like an OS
+    // handler does: the OSLoadContext override jumps back.
+    uint32_t context = Read32(ADDR_OS_CURRENT_CONTEXT);
+    if (context && !s_byContext.count(context))
+    {
+        s_byContext[context] = t;
+        t->osContext = context;
+    }
+    jmp_buf jb;
+    t->irqContext[depth] = context;
+    t->irqJmp[depth] = &jb;
+    if (setjmp(jb) == 0)
+    {
+        ctx.msr &= ~(MSR_EE | 0x4000 /*PR*/ | 0x0400 /*SE*/ | 0x0100 /*FE1*/ | 0x0800 /*FE0*/ | 0x30 /*IR, DR*/);
+        if (PPCFunc f = ppc_lookup(vector))
+            f(ctx, base);
+        else
+            Interp_RunVector(ctx, base, vector);   // the copy itself, or a branch into a function
+    }
     g_curThread->irqDepth = depth;
     ctx = saved;
     return true;
@@ -373,6 +403,12 @@ extern "C" void ppc_check_irq(PPCContext& ctx, uint8_t* base)
         if (Dec_Expired())
         {
             Dec_Ack();
+            // a decrementer firing hundreds of thousands of times means the game keeps
+            // setting it to (nearly) now: say what it last wrote and from where
+            static uint64_t decs = 0;
+            if (++decs % 500000 == 0 && decs <= 1500000)
+                LOG_WARN("decrementer: {} exceptions so far; last set to {:08x} from {:08x}", decs, g_lastDecWrite,
+                         g_lastDecWriteLr);
             TakeException(ctx, base, EXC_DECREMENTER);
             continue;
         }
