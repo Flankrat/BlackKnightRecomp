@@ -37,6 +37,19 @@ struct EXIDevice
 
 void OpenCards();   // below: the memory cards, whose flash IDs are part of SRAM
 
+// The boot ROM's Western font where the SDK reads it (0x1FCF00, at most 0x3000 bytes), made
+// from a free font (tools/rom_font.py): Yay0-compressed, as on a console
+constexpr uint32_t kRomFontAnsi = 0x1FCF00;
+const uint8_t kRomFontAnsiData[] = {
+#include "rom_font_ansi.inc"
+};
+
+uint8_t RomByte(uint32_t addr)
+{
+    if (addr >= kRomFontAnsi && addr - kRomFontAnsi < sizeof(kRomFontAnsiData)) return kRomFontAnsiData[addr - kRomFontAnsi];
+    return 0;
+}
+
 struct IPLDevice : EXIDevice
 {
     uint32_t cmd = 0;
@@ -77,7 +90,10 @@ struct IPLDevice : EXIDevice
         uint32_t addr = (cmd >> 6) & 0x1FFFFFF;
         if (addr < 0x200000)
         {
-            if (!write) data = 0;   // no IPL ROM (fonts come from the disc/NAND on Wii)
+            // the boot ROM: there is none, but GameCube games read its Western font
+            // (OSInitFont; rom_font_ansi.inc, tools/rom_font.py); everything else reads 0
+            // (the Japanese font too, for now; on Wii fonts come from the NAND)
+            if (!write) data = RomByte(addr + cursor++);
         }
         else if (addr >= 0x800000 && addr < 0x800000 + 0x44)
         {

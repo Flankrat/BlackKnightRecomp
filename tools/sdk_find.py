@@ -416,6 +416,15 @@ def find_func(name, tgt, refs, known=None):
             else:
                 # one side only, other code: a hint
                 vote(a, f'position next to a neighbour as in {game} (check)')
+    # a function the signature database names as another function, and as the only one with
+    # that name, isn't this one, whatever its place says (4x4 Evolution 2 has no OSInitContext
+    # where other games have it: its neighbours there are named OSClearContext and
+    # OSDumpContext). A name several functions share says less (same code, other names).
+    for a in list(votes):
+        other = base_name(tgt.funcs[tgt.index[a]].get('sig')) if a in tgt.index else None
+        if other and other != name and len(tgt.by_sig.get(other, ())) == 1 \
+                and not any('same code' in e for e in votes[a]):
+            del votes[a]
     return votes
 
 
