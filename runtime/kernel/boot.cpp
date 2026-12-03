@@ -41,15 +41,30 @@ static void SetupGameCubeGlobals()
     Write32(L | 0x0024, 0x00000001);   // boot info version
     Write32(L | 0x0028, MEM1_SIZE);    // physical memory size
     Write32(L | 0x002C, 0x00000003);   // console type: retail (production board)
-    Write32(L | 0x00CC, 0);            // TV mode: NTSC (the OS switches to the game's mode itself)
+    // 0x00CC (TV mode) is set by SetBootTvFormat from the release's region.
     Write32(L | 0x00D0, 0x01000000);   // ARAM size: 16 MiB, no expansion
     Write32(L | 0x00F0, MEM1_SIZE);    // simulated memory size
-    // Clock speeds. The game derives its timer rate from the bus speed (OS_BUS_CLOCK / 4),
-    // and the runtime's timebase runs at the Wii's rate (TB_FREQ, cpu/cpu.h), so the Wii's
-    // bus speed keeps the game's time right even though a GameCube's bus is slower.
-    Write32(L | 0x00F8, 0x0E7BE2C0);
-    Write32(L | 0x00FC, 0x2B73A840);
+    // Clock speeds: a GameCube's 162 MHz bus and 486 MHz CPU. The game derives its timer rate
+    // from the bus speed (OS_BUS_CLOCK / 4), so the timebase runs at the GameCube's rate too.
+    // The Wii's bus speed with a Wii-rate timebase kept time right as well, but other values
+    // derived from the bus speed were then 1.5x too high: ARInit's ARAM refresh setting went
+    // over its limit and Batman: Vengeance stopped in an assert (OSPanic) at boot.
+    Write32(L | 0x00F8, 162000000);
+    Write32(L | 0x00FC, 486000000);
+    Timebase_SetFrequency(162000000ull / 4);
     Write16(L | 0x30E0, 0);            // no buttons held at boot (PAD, reset handling)
+}
+
+// The TV format of a console of the release's region, in both places the game's OS reads it:
+// the boot ROM's global at 0x800000CC and the format bits of the VI's display config
+// register (left there by the boot ROM / system menu). VIInit takes the register's format as
+// the current mode, and newer SDKs' VIConfigure panic ("Tried to change mode from (0) to (1)")
+// when the game's render mode doesn't match 0x800000CC, so the two must agree.
+static void SetBootTvFormat()
+{
+    bool pal = strcmp(Region_Current().video, "PAL") == 0;
+    Write32(0x80000000 | 0x00CC, pal ? 1 : 0);
+    VI_SetBootFormat(pal);
 }
 
 uint32_t Boot_Setup(const std::string& dataDir)
@@ -59,6 +74,7 @@ uint32_t Boot_Setup(const std::string& dataDir)
     if (g_isGameCube)
     {
         SetupGameCubeGlobals();
+        SetBootTvFormat();
         memcpy(GuestPtr(L), Disc_Header(), 0x20);   // disc id
         return LoadDolAndFst(dataDir, 0x81800000);   // the FST goes at the very top of MEM1
     }
@@ -113,12 +129,7 @@ uint32_t Boot_Setup(const std::string& dataDir)
     Write16(L | 0x30E0, 0);
     Write32(L | 0x3184, 0x80000000);
     Write32(L | 0x3188, 0x0037161F);   // IOS version required by the title (set by the apploader)
-    // TV format of a console of the release's region (setting.txt VIDEO=); was always PAL
-    {
-        bool pal = strcmp(Region_Current().video, "PAL") == 0;
-        Write32(L | 0x00CC, pal ? 1 : 0);
-        VI_SetBootFormat(pal);
-    }
+    SetBootTvFormat();   // matches setting.txt VIDEO=
     auto setting = BuildSettingTxt();
     memcpy(GuestPtr(L | 0x3800), setting.data(), setting.size());
     Write32(L | 0x3194, 0);

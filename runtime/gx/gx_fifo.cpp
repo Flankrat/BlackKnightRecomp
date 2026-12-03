@@ -5,6 +5,7 @@
 #include "../log.h"
 #include "../platform/platform.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <mutex>
@@ -159,6 +160,78 @@ static uint32_t s_cpFifoBase, s_cpFifoEnd, s_cpHiWM, s_cpLoWM, s_cpRWDist, s_cpW
 
 std::unique_lock<std::mutex> GX_SyncGPU();
 
+// ---- FIFO breakpoint (CP control bit 1 = breakpoint on, bit 5 = its interrupt on; status
+// bit 4 = hit). The GP stops at the FIFO address in 0x3C/0x3E and raises the CP interrupt.
+// Games that render ahead hand frames over with it (GXEnableBreakPt at the end of a frame's
+// commands, GXSetBreakPtCallback): Batman: Dark Tomorrow's renderer waited for its callback
+// forever while it was never raised. Our GP doesn't read the FIFO from RAM, so the break
+// address is turned into a position in the gather-pipe byte stream when it is armed, and
+// the GPU thread checks that position as it executes commands.
+static std::atomic<int64_t> s_streamW{ 0 };       // CPU: bytes sent to the GP (not display lists)
+// GPU: bytes read from the FIFO (executed, or the start of a command still waiting for the
+// rest of its bytes: the hardware's breakpoint is on the read address, not on commands, and a
+// frame-end breakpoint can land in the middle of one whose end is still in the gather pipe)
+static std::atomic<int64_t> s_streamDone{ 0 };
+static int s_breakLogs = 0;                       // first few arm/hit lines go to the log
+static std::atomic<int64_t> s_breakAt{ -1 };      // stream position of the breakpoint, -1 = off
+static std::atomic<bool> s_breakHit{ false };
+// Where the GP stops reading: the breakpoint's position from the moment it is armed until the
+// game turns it off or moves it (-1 = no stop). The hardware stops at the breakpoint, and
+// games depend on it: Dark Tomorrow's pre-retrace callback shows a frame only when the PE
+// token is exactly one more than the last one shown, and a GP that ran on into the next
+// frame's token made that never true again.
+static std::atomic<int64_t> s_gpStopAt{ -1 };
+static void GX_KickGPU();   // the GP may read on: process what it holds (GPU thread section)
+static std::recursive_mutex s_breakMutex;
+static uint32_t s_gatherCount = 0;                // bytes in the current 32-byte burst
+
+static void CP_UpdateInterrupts()
+{
+    std::lock_guard lk(s_breakMutex);
+    uint16_t ctrl = s_cpRegs[1];
+    PI_SetInterrupt(INT_CAUSE_CP, s_breakHit.load() && (ctrl & 0x22) == 0x22);
+}
+
+// The GP has executed up to s_streamDone: hit an armed breakpoint it has reached.
+static void CP_CheckBreakpoint()
+{
+    int64_t at = s_breakAt.load();
+    if (at < 0 || s_streamDone.load() < at) return;
+    std::lock_guard lk(s_breakMutex);
+    if (s_breakAt.load() != at) return;   // re-armed meanwhile
+    s_breakAt.store(-1);
+    s_breakHit.store(true);
+    if (s_breakLogs < 6) { s_breakLogs++; LOG_INFO("GX: FIFO breakpoint hit at stream byte {}", at); }
+    CP_UpdateInterrupts();
+}
+
+// (Re)arm the breakpoint at the address in s_cpBreak: how far behind the CPU's FIFO write
+// pointer it is (the FIFO wraps between the PI base and end) gives its stream position.
+static void CP_ArmBreakpoint()
+{
+    {
+        std::lock_guard lk(s_breakMutex);
+        uint32_t base = PI_GetFifoBase(), end = PI_GetFifoEnd();
+        uint32_t wptr = PI_GetFifoWptr() & 0x1FFFFFFF, brk = s_cpBreak & 0x1FFFFFE0;
+        uint32_t size = end > base ? end - base : 0;
+        uint32_t behind = wptr >= brk ? wptr - brk : (size ? wptr + size - brk : 0);
+        // the PI write pointer only moves in whole bursts: the partial one is after it
+        int64_t at = s_streamW.load() - s_gatherCount - (int64_t)behind;
+        s_breakHit.store(false);
+        s_breakAt.store(at < 0 ? 0 : at);
+        int64_t oldStop = s_gpStopAt.exchange(at < 0 ? 0 : at);
+        if (oldStop >= 0 && at > oldStop) GX_KickGPU();   // moved on: read up to the new one
+        if (s_breakLogs < 6)
+        {
+            s_breakLogs++;
+            LOG_INFO("GX: FIFO breakpoint at {:08x} (write pointer {:08x}, {} bytes behind): stream byte {}, "
+                     "read so far {}", brk, wptr, behind, at, s_streamDone.load());
+        }
+        CP_UpdateInterrupts();
+    }
+    CP_CheckBreakpoint();   // already executed past it
+}
+
 uint16_t CP_Read16(uint32_t off)
 {
     // status and FIFO pointers describe GPU progress: let it catch up first
@@ -172,7 +245,7 @@ uint16_t CP_Read16(uint32_t off)
         // with a read pointer that never moves (ours equals the write pointer) decides
         // the GP has hung (Thousand-Year Door's DEMO library did, and its diagnosis
         // overflowed a thread stack)
-        return 0x0002 | 0x0004 | 0x0008;
+        return 0x0002 | 0x0004 | 0x0008 | (s_breakHit.load() ? 0x0010 : 0);
     case 0x02: return s_cpRegs[1];
     case 0x20: return (uint16_t)s_cpFifoBase;
     case 0x22: return (uint16_t)(s_cpFifoBase >> 16);
@@ -215,8 +288,26 @@ void CP_Write16(uint32_t off, uint16_t v)
     case 0x36: hi(s_cpWptr); break;
     case 0x38: lo(s_cpRptr); break;
     case 0x3A: hi(s_cpRptr); break;
+    // the SDK writes the low half, then the high half: re-arm once the address is whole
     case 0x3C: lo(s_cpBreak); break;
-    case 0x3E: hi(s_cpBreak); break;
+    case 0x3E: hi(s_cpBreak); if (s_cpRegs[1] & 2) CP_ArmBreakpoint(); break;
+    case 0x02:
+    {
+        // control: turning the breakpoint on arms it; off clears a hit (the SDK's CP
+        // interrupt handler turns it off before calling the game's callback)
+        uint16_t old = s_cpRegs[1];
+        s_cpRegs[1] = v;
+        if ((v & 2) && !(old & 2)) CP_ArmBreakpoint();
+        else if (!(v & 2))
+        {
+            std::lock_guard lk(s_breakMutex);
+            s_breakAt.store(-1);
+            s_breakHit.store(false);
+            if (s_gpStopAt.exchange(-1) >= 0) GX_KickGPU();   // the GP reads on
+        }
+        CP_UpdateInterrupts();
+        break;
+    }
     default:
         s_cpRegs[(off / 2) & 0x3F] = v;
         break;
@@ -226,6 +317,7 @@ void CP_Write16(uint32_t off, uint16_t v)
 // ------------------------------------------------------------------ opcode decoder
 static std::vector<uint8_t> s_fifo;    // pending bytes from the gather pipe
 static size_t s_fifoPos = 0;
+static int64_t s_fifoAppended = 0;     // bytes ever appended to s_fifo (GPU side)
 
 static inline uint16_t BE16(const uint8_t* p) { return (uint16_t)((p[0] << 8) | p[1]); }
 static inline uint32_t BE32(const uint8_t* p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
@@ -451,8 +543,18 @@ static size_t RunCommands(const uint8_t* p, size_t n, bool inDisplayList)
 static void ProcessFifo()
 {
     size_t avail = s_fifo.size() - s_fifoPos;
+    // stopped at the FIFO breakpoint: execute nothing past it (commands that cross it wait)
+    int64_t stop = s_gpStopAt.load();
+    if (stop >= 0)
+    {
+        int64_t pos = s_fifoAppended - (int64_t)avail;   // stream position of s_fifo[s_fifoPos]
+        avail = stop <= pos ? 0 : (size_t)std::min<int64_t>((int64_t)avail, stop - pos);
+    }
     size_t used = RunCommands(s_fifo.data() + s_fifoPos, avail, false);
     s_fifoPos += used;
+    // everything appended has been read: executed, or waiting for the rest of a command
+    s_streamDone.store(s_fifoAppended);
+    CP_CheckBreakpoint();
     if (s_fifoPos > 1 << 20 || s_fifoPos == s_fifo.size())
     {
         s_fifo.erase(s_fifo.begin(), s_fifo.begin() + s_fifoPos);
@@ -487,23 +589,43 @@ static PlatformEvent* s_cpuWake;
 static std::mutex s_gpuLock;                    // held while the GPU executes commands
 static bool s_threadStarted = false;
 
+static std::atomic<bool> s_gpKick{ false };   // the FIFO breakpoint let the GP read on
+
+static void GX_KickGPU()
+{
+    if (!s_threadStarted)
+    {
+        ProcessFifo();
+        return;
+    }
+    s_gpKick.store(true);
+    s_gpuWake->Set();
+}
+
 static void GpuThread()
 {
     Thread_SetName("GX");
     { void Crash_SetGxThread(); Crash_SetGxThread(); }
     for (;;)
     {
+        if (s_gpKick.exchange(false))
+        {
+            // bytes it already holds that were past the breakpoint
+            std::lock_guard lk(s_gpuLock);
+            ProcessFifo();
+        }
         size_t r = s_ringR.load(std::memory_order_relaxed);
         size_t w = s_ringW.load(std::memory_order_acquire);
         if (w == r)
         {
             if (s_cpuWaiting.load()) s_cpuWake->Set();
             // brief spin before sleeping: commands usually arrive in quick bursts
-            for (int i = 0; i < 2000 && s_ringW.load(std::memory_order_acquire) == r; i++) YieldProcessor();
-            if (s_ringW.load(std::memory_order_acquire) == r)
+            for (int i = 0; i < 2000 && s_ringW.load(std::memory_order_acquire) == r && !s_gpKick.load(); i++)
+                YieldProcessor();
+            if (s_ringW.load(std::memory_order_acquire) == r && !s_gpKick.load())
             {
                 s_gpuSleeping.store(true);
-                if (s_ringW.load(std::memory_order_acquire) == r) s_gpuWake->Wait(2);
+                if (s_ringW.load(std::memory_order_acquire) == r && !s_gpKick.load()) s_gpuWake->Wait(2);
                 s_gpuSleeping.store(false);
             }
             continue;
@@ -514,6 +636,7 @@ static void GpuThread()
         size_t first = std::min(n, RING_SIZE - off);
         s_fifo.insert(s_fifo.end(), s_ring + off, s_ring + off + first);
         if (first < n) s_fifo.insert(s_fifo.end(), s_ring, s_ring + (n - first));
+        s_fifoAppended += (int64_t)n;
         s_ringR.store(w, std::memory_order_release);
         ProcessFifo();
     }
@@ -540,8 +663,6 @@ std::unique_lock<std::mutex> GX_SyncGPU()
     s_cpuWaiting--;
     return std::unique_lock<std::mutex>(s_gpuLock);
 }
-
-static uint32_t s_gatherCount = 0;
 
 // Display list recording: GXBeginDisplayList points the CPU FIFO (PI registers) at a
 // RAM buffer while the GP keeps reading its own FIFO (CP registers). Gather-pipe data
@@ -593,7 +714,11 @@ static inline void Gather(const uint8_t* b, int n)
         s_localW += n;
     }
     else
+    {
         s_fifo.insert(s_fifo.end(), b, b + n);
+        s_fifoAppended += n;
+    }
+    s_streamW += n;   // stream position, for the FIFO breakpoint
     s_gatherCount += n;
     if (s_gatherCount >= 32)
     {

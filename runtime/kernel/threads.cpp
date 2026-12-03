@@ -173,7 +173,10 @@ PPC_OVERRIDE(OSInitContext)
 // idle loop -- block the host thread until something can wake the guest.
 PPC_OVERRIDE(OSEnableInterrupts)
 {
-    if (Read32(ADDR_OS_CURRENT_THREAD) == 0)
+    // Not inside an interrupt handler, though: one that arrived in the idle loop also runs
+    // with no current thread, and MusyX's audio handler (Batman: Dark Tomorrow) turns
+    // interrupts back on in the middle of its work; it must carry on, not sleep.
+    if (Read32(ADDR_OS_CURRENT_THREAD) == 0 && g_curThread->irqDepth == 0)
         Sched_IdleWait();
     PPC_ORIGINAL(OSEnableInterrupts);
 }
@@ -184,11 +187,26 @@ static void TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc)
 {
     g_excCount[exc & 15]++;
     GuestThread* t = g_curThread;
-    uint32_t table = Read32(GameAddr(GA::OSExceptionTable));
+    // OSExceptionTable is the SDK's pointer to the handler table, which its OS always puts at
+    // 0x80003000 (OSPhysicalToCached(0x3000)). A recipe made on the player's PC may not have
+    // found the pointer (Batman: Vengeance): use that address then, not low memory at 0
+    // (which holds the disc ID: "GBVE" was taken for a handler table and the game crashed).
+    uint32_t tableAddr = GameAddr(GA::OSExceptionTable);
+    uint32_t table = tableAddr ? Read32(tableAddr) : 0x80003000;
     uint32_t handler = table ? Read32(table + 4 * exc) : 0;
     uint32_t context = Read32(ADDR_OS_CURRENT_CONTEXT);
     if (!handler || !context)
+    {
+        // nothing runs, so a pending interrupt would be retried forever: say so once
+        static bool logged = false;
+        if (!logged)
+        {
+            logged = true;
+            LOG_WARN("exception {} not taken: handler {:08x} (table {:08x}), current context {:08x}, "
+                     "interrupt depth {}, lr {:08x}", exc, handler, table, context, t->irqDepth, ctx.lr);
+        }
         return;
+    }
     if (t->irqDepth >= 8)
         FATAL("exception nesting too deep");
 
@@ -230,8 +248,17 @@ extern "C" void ppc_check_irq(PPCContext& ctx, uint8_t* base)
 {
     g_lastIrqCheckTb.store(Timebase_Now(), std::memory_order_relaxed);
     Cpu_PauseIfRequested();
+    uint32_t taken = 0;   // interrupts delivered in this call: a stuck one shows as a storm
     for (;;)
     {
+        if (++taken == 100000)
+        {
+            static int storms = 0;
+            if (storms++ < 3)
+                LOG_WARN("interrupt storm: 100000 interrupts in a row; PI cause {:08x} mask {:08x}, DSP control {:04x}, "
+                         "VI DI0 {:04x} DI1 {:04x}, lr {:08x}", PI_Read32(0x00), PI_Read32(0x04), DSP_Read16(0x0A),
+                         VI_Read16(0x30), VI_Read16(0x34), ctx.lr);
+        }
         g_ppcIrqPending = 0;
         Sched_RunDue();
         if (!(ctx.msr & MSR_EE))

@@ -713,6 +713,13 @@ void Timebase_Set(uint64_t v)
     s_tbOffset = v - Timebase_Now();
 }
 
+void Timebase_SetFrequency(uint64_t ticksPerSecond)
+{
+    uint64_t now = Timebase_Now();
+    TB_FREQ = ticksPerSecond;
+    Timebase_Set(now);   // continue from the same value at the new rate
+}
+
 extern "C" uint32_t ppc_mftb(PPCContext& ctx, uint32_t tbr)
 {
     uint64_t tb = Timebase_Now();

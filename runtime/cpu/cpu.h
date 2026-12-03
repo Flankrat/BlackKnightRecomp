@@ -4,7 +4,11 @@
 #include <string>
 
 constexpr uint32_t MSR_EE = 0x8000;
-constexpr uint64_t TB_FREQ = 243000000ull / 4;   // 60.75 MHz
+// Timebase ticks per second: bus clock / 4. A Wii's bus runs at 243 MHz (60.75 MHz); a
+// GameCube's at 162 MHz (40.5 MHz), set by Timebase_SetFrequency when a GameCube disc boots.
+inline uint64_t TB_FREQ = 243000000ull / 4;
+// Change the tick rate, keeping the timebase continuous (no jump in game time).
+void Timebase_SetFrequency(uint64_t ticksPerSecond);
 
 void Cpu_Init();
 void Cpu_SetFunction(uint32_t guest, PPCFunc f);
