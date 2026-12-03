@@ -53,6 +53,8 @@ static void GenerateDSPInterrupt(uint64_t delayTicks = 0)
     }
 }
 
+void DSP_RaiseInterrupt() { GenerateDSPInterrupt(0); }
+
 void DSP_PushMail(uint32_t mail, bool interrupt, uint64_t delayTicks)
 {
     if (interrupt)
@@ -87,7 +89,7 @@ static uint16_t ReadMailLow()
 }
 
 // ------------------------------------------------------------------ microcodes
-enum class UCode { ROM, INIT, AX };
+enum class UCode { ROM, INIT, AX, ZELDA };
 static UCode s_ucode = UCode::ROM;
 
 // ROM ucode boot parameters
@@ -153,6 +155,16 @@ static void HandleMail(uint32_t mail)
                     crc ^= p[i];
                     crc = (crc << 3) | (crc >> 29);
                 }
+                // Nintendo's own ucode (Dolphin's "Zelda") by its CRC, AX otherwise
+                if (const char* games = DSPZelda_Version(crc))
+                {
+                    LOG_INFO("DSP: booting ucode from {:08x} len {:04x} crc {:08x} -> Zelda HLE ({}; silent for now)",
+                             s_romRamAddr, s_romLength, crc, games);
+                    s_mails.clear();
+                    s_ucode = UCode::ZELDA;
+                    DSPZelda_Start(crc);
+                    return;
+                }
                 LOG_INFO("DSP: booting ucode from {:08x} len {:04x} crc {:08x} -> AX HLE", s_romRamAddr, s_romLength, crc);
                 AX_SetUCodeCRC(crc);
                 SetUCode(UCode::AX);
@@ -163,6 +175,22 @@ static void HandleMail(uint32_t mail)
         }
         break;
     case UCode::INIT:
+        break;
+    case UCode::ZELDA:
+        switch (DSPZelda_HandleMail(mail))
+        {
+        case DSPZeldaResult::NewUCode:
+            // the game uploads another ucode with the boot mails (0x80F3xxxx), as to the ROM
+            // but without the ROM's greeting; its CRC then picks the handler again
+            s_ucode = UCode::ROM;
+            s_romNextParam = 0;
+            break;
+        case DSPZeldaResult::Reset:
+            SetUCode(UCode::ROM);
+            break;
+        case DSPZeldaResult::None:
+            break;
+        }
         break;
     case UCode::AX:
         if (s_axUploadInProgress)
