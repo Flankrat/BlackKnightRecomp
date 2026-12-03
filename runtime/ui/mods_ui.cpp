@@ -967,6 +967,18 @@ void ModsUI_SetRelease(const std::string& gameId, const std::string& dataDir)
     Scan();
 }
 
+std::vector<fs::path> ModsUI_CodeMods()
+{
+    if (!s_scanned) Scan();
+    std::vector<fs::path> dirs;
+    for (auto& m : s_mods)
+    {
+        auto c = s_code.find(m.folder);
+        if (c != s_code.end() && c->second.HasCode() && m.enabled && m.forRelease) dirs.push_back(m.dir);
+    }
+    return dirs;
+}
+
 std::vector<std::string> ModsUI_ActiveMods()
 {
     if (!s_scanned) Scan();

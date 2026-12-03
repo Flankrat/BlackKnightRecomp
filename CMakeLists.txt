@@ -544,8 +544,8 @@ target_include_directories(RecompArch PRIVATE runtime runtime/cpu)
 # Off for the program that gets published (tools/package_all.ps1 -Publish): its folder must
 # hold no game code, so none is built next to it.
 option(RECOMP_BUILD_GAME_CODE "Also build each game's code library from generated/<game>/" ON)
+find_package(Python3 3.10 COMPONENTS Interpreter)
 if(GENERATED_GAMES AND RECOMP_BUILD_GAME_CODE)
-    find_package(Python3 3.10 COMPONENTS Interpreter)
     if(Python3_FOUND)
         if(WIN32)
             set(GAME_LIB_EXT .dll)
@@ -572,6 +572,23 @@ add_custom_target(bkr_version
     BYPRODUCTS ${BKR_VERSION_CPP} VERBATIM)
 target_sources(RecompArch PRIVATE ${BKR_VERSION_CPP})
 add_dependencies(RecompArch bkr_version)
+# the stamp a game code library made from these sources has (tools/code_stamp.py), so the
+# launcher can tell an older one and offer to build it again; checked on every build, the
+# file is only rewritten when a stamp changed. Without Python: an empty table (no check).
+set(BKR_CODE_STAMPS_CPP ${CMAKE_BINARY_DIR}/code_stamps.cpp)
+if(Python3_FOUND)
+    add_custom_target(bkr_code_stamps
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/code_stamp.py --cpp ${BKR_CODE_STAMPS_CPP}
+        BYPRODUCTS ${BKR_CODE_STAMPS_CPP} VERBATIM)
+    add_dependencies(RecompArch bkr_code_stamps)
+    if(NOT EXISTS ${BKR_CODE_STAMPS_CPP})   # (a source must exist when the build is generated)
+        execute_process(COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/code_stamp.py --cpp ${BKR_CODE_STAMPS_CPP})
+    endif()
+else()
+    file(WRITE ${BKR_CODE_STAMPS_CPP} "struct CodeStamp { const char* game; const char* stamp; };\n"
+                                      "extern const CodeStamp g_codeStamps[] = { { nullptr, nullptr } };\n")
+endif()
+target_sources(RecompArch PRIVATE ${BKR_CODE_STAMPS_CPP})
 if(WIN32)
     # hid + setupapi: real Wii Remotes (runtime/platform/win32/hid.cpp); SDL3: non-XInput controllers
     target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json bkr_xdelta winhttp windowscodecs bcrypt d3d11 dxgi d3dcompiler xinput SDL3::SDL3-static winmm ole32 uuid shell32 xaudio2 dbghelp hid setupapi)

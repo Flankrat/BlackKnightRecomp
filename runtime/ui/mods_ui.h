@@ -1,6 +1,7 @@
 #pragma once
 #include "settings_ui.h"
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -14,3 +15,6 @@
 bool ModsUI_Draw(SettingsHost host, const char*& help);
 void ModsUI_SetRelease(const std::string& gameId, const std::string& dataDir);
 std::vector<std::string> ModsUI_ActiveMods();
+// The folders of the code mods that are on for this release, in load order: every build of
+// the game's code includes them (the launcher's and the Mods tab's)
+std::vector<std::filesystem::path> ModsUI_CodeMods();

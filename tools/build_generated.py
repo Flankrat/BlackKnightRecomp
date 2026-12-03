@@ -23,7 +23,7 @@ files are only rewritten when their content changes). With every release here it
 refreshes recipes/<console>/<game>/game_addrs.inc (tools/game_addrs.py). Last, the program's icon from the
 game's own banner goes to generated/<game>/icon/ (tools/game_icon.py; the recipe's "icon" picks the pictures
 when the automatic choice is wrong). Code mods (--mod <folder>, tools/stage.py) are built in too: their
-main.dol changes, C++ hooks and modded code modules. The exe contains the code of the
+main.dol changes, C++ hooks and modded code modules. The game's code library contains the code of the
 releases generated here; --require-all stops unless that is all of them (releases).
 
 SDK function names only matter for tools/xref.py, reports and tools/sdk_find.py (which
@@ -35,7 +35,6 @@ the matching functions. Dolphin is not needed.
 import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
 
@@ -43,6 +42,8 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 from recipes import all_games, recipe_dir   # noqa: E402  (every game with a recipe, as CMake builds them)
+import code_stamp                            # noqa: E402  (the override scan; the stamp of the inputs)
+from code_stamp import scan_overrides       # noqa: E402
 if os.environ.get('RECOMP_GAME'):
     import dtk_symbols                           # noqa: E402  (a decompilation's symbols)
     import symbol_maps                           # noqa: E402  (.map files: recipe, disc, out/<id>/maps)
@@ -66,17 +67,6 @@ def _short(path):
 def run(*args):
     print('>', ' '.join(_short(a) for a in args), flush=True)
     subprocess.check_call([sys.executable, *args], cwd=ROOT)
-
-
-def scan_overrides():
-    pat = re.compile(r'PPC_OVERRIDE\(\s*(\w+)\s*\)')
-    found = set()
-    for d, _, files in os.walk(os.path.join(ROOT, 'runtime')):
-        for f in files:
-            if f.endswith(('.cpp', '.h')) and f != 'game_addrs.h':
-                txt = open(os.path.join(d, f), encoding='utf-8', errors='ignore').read()
-                found.update(pat.findall(txt))
-    return sorted(found)
 
 
 def find_dsy():
@@ -286,10 +276,13 @@ def main():
     # all releases in one run: the code of the functions they share is generated once
     run(os.path.join(TOOLS, 'recomp.py'), *(r.game_id for r in present))
     print('releases in this build: ' + ', '.join(f'{r.game_id} ({r.name})' for r in present))
+    # what this code was made from (tools/code_stamp.py): the library carries it, and the
+    # launcher offers a new build when the program was made from other scripts or recipes
+    code_stamp.write_gen(os.environ['RECOMP_GAME'], os.path.join(ROOT, 'generated', os.environ['RECOMP_GAME']))
 
-    # the program's icon from the game itself (tools/game_icon.py): the first release's
-    # banner, into generated/<game>/icon/ (not committed: it is the game's picture; CMake
-    # puts it into the exe). A game without one keeps the default icon.
+    # the game's icon from the game itself (tools/game_icon.py): the first release's banner,
+    # into generated/<game>/icon/ (not committed: it is the game's picture; build_game_dll.py
+    # puts it next to the library). A game without one keeps the default icon.
     import game_icon
     out = os.path.join(ROOT, 'generated', os.environ['RECOMP_GAME'], 'icon')
     src = REFERENCE if REFERENCE in present else present[0]

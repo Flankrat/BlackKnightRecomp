@@ -32,6 +32,8 @@ PPCHostApi g_ppcHost = {};
 // ppc_regions.cpp)
 extern const PPCHostOverride g_ppcHostOverrides[];
 extern const PPCRegionCode* const g_ppcGameCodes[];
+// what it was made from (tools/build_game_dll.py writes it, tools/code_stamp.py)
+extern const char g_ppcCodeStamp[];
 #ifdef _WIN32
 // the C library would define this when floating point is used (MSVC's convention)
 int _fltused = 0;
@@ -88,6 +90,7 @@ PPC_EXPORT const PPCGameModule* RecompGame_Init(const PPCHostApi* host)
 #else
     m.callCounts = nullptr;
 #endif
+    m.codeStamp = g_ppcCodeStamp;
     m.error = nullptr;
     // a program and a library built from different runtime versions don't fit together
     if (!host || host->version != PPC_HOST_API_VERSION || host->size != sizeof(PPCHostApi))

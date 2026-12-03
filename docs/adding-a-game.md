@@ -28,7 +28,11 @@ There is no default single game. Details:
   `tools/build_game_dll.py` compiles them into the game's code library,
   `game_code/<game>.dll` (`.so` on Linux), which the program loads; a development build does
   that for every game with generated code, and a player's launcher does it from their own
-  disc (`tools/build_game_code.py`). The program itself holds no game code; CMake writes
+  disc (`tools/build_game_code.py`). Each library carries a stamp of what it was made from
+  (`tools/code_stamp.py`: the build scripts, the game's recipe, the names the runtime
+  overrides, and the two runtime files it is compiled against); the program's build makes
+  the same stamps, and when the loaded library's differs the launcher says it was built by
+  an older version and offers **Build it again** (it still plays). The program itself holds no game code; CMake writes
   `game_addr_names.inc` (the union of every recipe's address names) into the build folder. The other
   `tools/` scripts work on one game and need `RECOMP_GAME=<game>`.
 - **Addresses**: the runtime's `GA` enum is the union of every recipe's names (also games

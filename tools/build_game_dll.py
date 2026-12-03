@@ -30,6 +30,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, 'tools'))
+import code_stamp  # noqa: E402  (what the library is made from)
 
 # The flags every source is compiled with. Freestanding: clang's own headers only (stdint.h,
 # stddef.h, limits.h); ppc_context.h maps memcpy, fabs and the like to compiler builtins and
@@ -112,6 +114,26 @@ def stale(src, obj, depfile):
     return False
 
 
+def write_stamp(gen, runtime, objs):
+    """objs/code_stamp.cpp: what this library is made from (tools/code_stamp.py: the
+    generator's part from generated/<game>/stamp.txt, plus the runtime files it is compiled
+    against), which the program compares with its own. Rewritten only when it changes, so it
+    doesn't make itself compile again."""
+    root = os.path.dirname(os.path.abspath(runtime))
+    stamp = code_stamp.combine(code_stamp.read_gen(gen), code_stamp.lib_part(root))
+    path = os.path.join(objs, 'code_stamp.cpp')
+    text = f'extern "C" const char g_ppcCodeStamp[] = "{stamp}";\n'
+    try:
+        with open(path, encoding='utf-8') as f:
+            if f.read() == text:
+                return path
+    except OSError:
+        pass
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(text)
+    return path
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--game', required=True, help='recipe name, e.g. brawl')
@@ -138,7 +160,7 @@ def main():
     flags = COMMON + TARGET[a.target] + ['-I' + cpu, '-I' + a.runtime, '-I' + gen]
     if a.call_counts:   # (part of the flags signature: switching it compiles everything again)
         flags.append('-DBKR_CALL_COUNTS')
-    srcs = sources(gen) + [os.path.join(cpu, 'game_dll_support.cpp')]
+    srcs = sources(gen) + [os.path.join(cpu, 'game_dll_support.cpp'), write_stamp(gen, a.runtime, objs)]
 
     # flags changed (another compiler, another runtime folder): everything again
     sig = hashlib.sha1(('\n'.join([clang] + flags)).encode()).hexdigest()

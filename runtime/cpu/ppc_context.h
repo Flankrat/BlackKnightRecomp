@@ -339,13 +339,14 @@ struct PPCGuestVars
 
 // What the game's library gives the program from RecompGame_Init(const PPCHostApi*)
 // (runtime/cpu/game_dll_support.cpp): its releases' code and where its shared variables are.
-#define PPC_GAME_MODULE_VERSION 2
+#define PPC_GAME_MODULE_VERSION 3
 struct PPCGameModule
 {
     uint32_t version, size;              // PPC_GAME_MODULE_VERSION, sizeof(PPCGameModule)
     const PPCRegionCode* const* codes;   // this game's releases, ends with nullptr
     PPCGuestVars vars;
     uint32_t* callCounts;                // PPC_CALL_COUNTS counters, or null (not counting)
+    const char* codeStamp;               // what it was made from (tools/code_stamp.py)
     const char* error;                   // why it can't be used (null: it can)
 };
 

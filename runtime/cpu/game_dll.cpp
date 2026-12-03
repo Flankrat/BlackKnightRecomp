@@ -28,6 +28,11 @@
 #undef g_ppcModDelta
 #undef g_cfgFrameRate
 
+// every recipe's stamp, made with this program (tools/code_stamp.py --cpp, run by CMake;
+// empty when the build had no Python)
+struct CodeStamp { const char* game; const char* stamp; };
+extern const CodeStamp g_codeStamps[];
+
 namespace
 {
 // The shared variables until a library is loaded (what the runtime sets before that, e.g. the
@@ -140,11 +145,23 @@ const PPCRegionCode* const* GameDll_Load(const GameInfo& game, std::string& erro
     else if (m->error)
         error = std::format("the game's code ({}): {}", path.string(), m->error);
     if (!error.empty()) return nullptr;   // (left loaded: unloading code that ran is not worth the risk)
-    LOG_INFO("game code: {}", path.string());
+    LOG_INFO("game code: {} ({})", path.string(), m->codeStamp ? m->codeStamp : "no stamp");
     s_loaded[game.id] = m;
     UseVars(m->vars);
     s_current = m;
+    if (GameDll_Outdated(game))
+        LOG_WARN("game code: made from other scripts or recipes than this program; build it again");
     return m->codes;
+}
+
+bool GameDll_Outdated(const GameInfo& game)
+{
+    auto it = s_loaded.find(game.id);
+    if (it == s_loaded.end()) return false;
+    for (const CodeStamp* s = g_codeStamps; s->game; s++)
+        if (!std::strcmp(s->game, game.id))
+            return !it->second->codeStamp || std::strcmp(s->stamp, it->second->codeStamp) != 0;
+    return false;   // this program has no stamp for it
 }
 
 uint32_t* GameDll_CallCounts() { return s_current ? s_current->callCounts : nullptr; }

@@ -16,6 +16,8 @@
 #include "../platform/ui.h"
 #include "../region.h"
 #include "../cpu/game_build.h"
+#include "../cpu/game_dll.h"
+#include "mods_ui.h"
 
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
@@ -107,6 +109,7 @@ struct State
     // the program holds no game code: it builds the game's code from the installed disc
     // (runtime/cpu/game_build.cpp) when it is missing, outdated or lacks this release
     bool canBuild = false;
+    bool outdated = false;          // it plays, but was made from older scripts (GameDll_Outdated)
     GameBuildState build;
     std::string buildResult;        // why the last build failed
 };
@@ -117,6 +120,7 @@ void Check(State& st)
     st.release.clear();
     st.releaseError.clear();
     st.canBuild = false;
+    st.outdated = false;
     if (st.status == DataStatus::Ok)
     {
         std::string id = Release_InstalledId(st.data);
@@ -135,6 +139,8 @@ void Check(State& st)
             SettingsUI_SetRelease(id, st.data.string());
             // a known release this program can't play yet: building the game's code fixes it
             st.canBuild = r && !st.releaseError.empty();
+            // it plays, but this program was made from newer scripts, recipes or headers
+            st.outdated = r && st.releaseError.empty() && GameDll_Outdated(*r->gameInfo);
         }
     }
     LOG_INFO("launcher: game data {} {}", st.data.string(),
@@ -223,12 +229,22 @@ void DrawBuild(State& st)
         if (ImGui::Button("Cancel")) GameBuild_Cancel();
         ImGui::TextDisabled("This takes a few minutes. The game can be played as soon as it is done.");
     }
+    else if (st.outdated)
+    {
+        // it plays as it is; the newer build has this version's fixes to the game's code
+        ImGui::TextColored(amber, "The game's code was built by an older version of this program.");
+        ImGui::TextWrapped("The game still plays, but building its code again gives you this version's fixes "
+                           "(a few minutes, from your installed disc; nothing is downloaded).");
+    }
     else
     {
         ImGui::TextColored(amber, "The game's code needs to be built on this PC first.");
         ImGui::TextWrapped("It is made from your own installed disc, once (a few minutes; again only after "
                            "an update, or when another version of the game is installed). Nothing is downloaded.");
         ImGui::TextDisabled("(%s)", st.releaseError.c_str());
+    }
+    if (!b.running)
+    {
         std::string why;
         bool can = rel && GameBuild_Available(why);
         ImGui::BeginDisabled(!can || st.verifying);
@@ -236,10 +252,12 @@ void DrawBuild(State& st)
         static bool autoBuild = getenv("BKR_UI_BUILD") != nullptr;
         bool start = can && autoBuild;
         autoBuild = false;
-        if (ImGui::Button("Build the game's code", ImVec2(width * 0.6f, ImGui::GetFontSize() * 2.0f)) || start)
+        const char* label = st.outdated ? "Build it again" : "Build the game's code";
+        if (ImGui::Button(label, ImVec2(width * 0.6f, ImGui::GetFontSize() * 2.0f)) || start)
         {
             std::string error;
-            if (GameBuild_Start(*rel->gameInfo, error)) st.buildResult.clear();
+            // with the code mods that are on, so a build never drops them
+            if (GameBuild_Start(*rel->gameInfo, error, ModsUI_CodeMods())) st.buildResult.clear();
             else st.buildResult = error;
         }
         ImGui::EndDisabled();
@@ -285,7 +303,7 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     case DataStatus::Missing: ImGui::TextColored(red, "Game data not installed"); break;
     case DataStatus::Corrupt: ImGui::TextColored(red, "Game data damaged: %s", st.problem.c_str()); break;
     }
-    if (st.canBuild) DrawBuild(st);
+    if (st.canBuild || st.outdated) DrawBuild(st);
     else if (!st.releaseError.empty()) ImGui::TextColored(red, "%s", st.releaseError.c_str());
     ImGui::TextDisabled("%s", st.data.string().c_str());
     const GameInfo* cur = Game_Current();
