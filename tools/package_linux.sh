@@ -22,14 +22,17 @@ stage() {   # stage <AppDir>: everything except the shader cache
     local exe=$out/RecompArch bin=$1/usr/bin lic=$1/usr/share/licenses/RecompArch
     [ -x "$exe" ] || { echo "build first (cmake --build --preset linux-clang)"; exit 1; }
     rm -rf "$appdir"
-    mkdir -p "$bin/shadercache" "$lic" "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor/scalable/apps"
+    mkdir -p "$bin/shadercache" "$lic" "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor/512x512/apps"
     cp "$exe" "$bin/"
     strip --strip-debug "$bin/RecompArch"
     cp -L "$out/libSDL3.so.0" "$out/libdxvk_d3d11.so.0" "$out/libdxvk_dxgi.so.0" "$bin/"
     printf '#!/bin/sh\nhere=$(dirname "$(readlink -f "$0")")\nexec "$here/usr/bin/RecompArch" "$@"\n' > "$appdir/AppRun"
-    cp "$root/data/linux/blackknightrecomp.desktop" "$root/data/linux/blackknightrecomp.svg" "$appdir/"
-    cp "$root/data/linux/blackknightrecomp.desktop" "$appdir/usr/share/applications/"
-    cp "$root/data/linux/blackknightrecomp.svg" "$appdir/usr/share/icons/hicolor/scalable/apps/"
+    # RecompArch's icon: the AppImage's (AppDir root), the desktop's, and the window's
+    # fallback next to the program (runtime/platform/linux/app_icon.cpp)
+    cp "$root/data/linux/recomparch.desktop" "$root/data/icons/recomparch.png" "$appdir/"
+    cp "$root/data/linux/recomparch.desktop" "$appdir/usr/share/applications/"
+    cp "$root/data/icons/recomparch.png" "$appdir/usr/share/icons/hicolor/512x512/apps/"
+    cp "$root/data/icons/recomparch.png" "$bin/"
     # licences: the game (GPL-2.0) and the libraries inside the AppImage
     cp "$root/LICENSE" "$lic/LICENSE"
     cp "$root/README.md" "$lic/README.md"

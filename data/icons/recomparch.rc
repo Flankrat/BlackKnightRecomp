@@ -1,0 +1,4 @@
+// RecompArch's own icon (the program file's icon in Explorer, the launcher's window, and a
+// game's window when the game has no icon of its own). Resource 1: the first icon of the
+// file is the one Explorer shows.
+1 ICON "recomparch.ico"

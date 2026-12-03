@@ -1,8 +1,10 @@
 // The window icon on Linux: the game's picture, made from its banner when its code was
 // built and put next to its library as game_code/<game>.png (tools/game_icon.py,
-// tools/build_game_dll.py); the program holds none.
+// tools/build_game_dll.py); without one RecompArch's own, recomparch.png next to the
+// program (data/icons, copied there by the build).
 #include "sdl.h"
 #include "../image.h"
+#include "../platform.h"
 #include "../../cpu/game_dll.h"
 
 #include <fstream>
@@ -13,7 +15,8 @@
 void Sdl_SetAppIcon(SDL_Window* window)
 {
     std::filesystem::path icon = GameDll_IconPath(".png");
-    if (icon.empty() || !window) return;
+    if (icon.empty()) icon = Platform_ExeDir() / "recomparch.png";
+    if (!window) return;
     std::ifstream f(icon, std::ios::binary);
     if (!f) return;
     std::vector<char> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());

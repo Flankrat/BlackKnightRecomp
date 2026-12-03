@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=RecompArch
+Comment=Runs your own GameCube and Wii games as native programs (needs your own disc images)
+Exec=RecompArch
+Icon=recomparch
+Categories=Game;Emulator;
+Terminal=false

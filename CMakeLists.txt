@@ -5,6 +5,9 @@ cmake_minimum_required(VERSION 3.21)
 # Win32, Direct3D 11, XInput (SDL3 for other controllers) and XAudio2 on Windows; SDL3,
 # dxvk-native (Direct3D 11 on Vulkan) and vkd3d-shader on Linux (docs/linux.md).
 project(RecompArch LANGUAGES CXX)
+if(WIN32)
+    enable_language(RC)   # the program's icon (data/icons/recomparch.rc)
+endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(LINUX ON)
     enable_language(C)   # the libraries built from source (SDL3, vkd3d, libarchive, ...)
@@ -262,6 +265,9 @@ if(WIN32 OR LINUX)
     # recomparch_install <image>: installs game/extracted/DATA before the first build_generated.py
     add_executable(recomparch_install tools/recomparch_install/main.cpp)
     target_link_libraries(recomparch_install PRIVATE bkr_installer)
+    if(WIN32)
+        target_sources(recomparch_install PRIVATE data/icons/recomparch.rc)   # RecompArch's icon
+    endif()
     if(MSVC_FRONTEND)
         target_compile_options(recomparch_install PRIVATE /EHsc /utf-8)
     endif()
@@ -699,10 +705,22 @@ endforeach()
 if(WIN32)
     target_compile_definitions(RecompArch PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 endif()
-# The program's icon: no game picture goes into the program (it comes from the disc). The
-# game's own icon is made when its code is built (tools/game_icon.py via
-# tools/build_generated.py) and put next to its library as game_code/<game>.ico/.png, where
-# the windows load it (GameDll_IconPath).
+# The program's icon: RecompArch's own (data/icons), in the exe on Windows (resource 1: the
+# file's icon, the launcher's window) and next to the program as recomparch.png elsewhere.
+# No game picture goes into the program (it comes from the disc): a game's own icon is made
+# when its code is built (tools/game_icon.py via tools/build_generated.py) and put next to
+# its library as game_code/<game>.ico/.png, where its game window loads it
+# (GameDll_IconPath); without one the game window shows RecompArch's.
+if(WIN32)
+    target_sources(RecompArch PRIVATE data/icons/recomparch.rc)
+    set_source_files_properties(data/icons/recomparch.rc PROPERTIES
+                                OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/data/icons/recomparch.ico")
+else()
+    add_custom_command(TARGET RecompArch POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/data/icons/recomparch.png"
+                "$<TARGET_FILE_DIR:RecompArch>/recomparch.png"
+        VERBATIM)
+endif()
 if(MSVC_FRONTEND)
     target_compile_options(RecompArch PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/EHsc> $<$<COMPILE_LANGUAGE:CXX>:/std:c++latest>
                            $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:RelWithDebInfo>>:/Ob2>)
