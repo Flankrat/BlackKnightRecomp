@@ -36,10 +36,11 @@ build\pkg-<game>\package.log. Exit code 1 if any game failed.
             dist\publish (e.g. a player-test folder outside the checkout). Packaging
             again over an existing folder keeps what the player added (game\, saves,
             settings, mods, the built game code).
-  -Hub      with -Publish: also the hub, RecompArch\RecompArch.exe: one launcher for every
-            GameCube / Wii game (or the -Games ones), with the same build kit; it installs
+  -Hub      with -Publish: the hub only, RecompArch\RecompArch.exe: one launcher for every
+            GameCube / Wii game (or the -Games ones), with the build kit; it installs
             whichever game's disc image it is given and builds that game's code
-            (build\pub-hub\).
+            (build\pub-hub\). This is what players get; the standalone programs are for
+            developers.
 #>
 param([string[]]$Games = @(), [switch]$Help, [switch]$Publish, [string]$OutDir = '', [switch]$Hub)
 if ($Help) { Get-Help $MyInvocation.MyCommand.Path -Detailed; exit 0 }
@@ -75,6 +76,7 @@ $failed = @()
 foreach ($json in Get-ChildItem (Join-Path $root 'recipes\*\*\recipe.json') | Sort-Object FullName) {
     $game = $json.Directory.Name
     if ($Games.Count -and $game -notin $Games) { continue }
+    if ($Publish -and $Hub) { continue }   # the hub only (built below)
     $r = Get-Content $json.FullName -Raw | ConvertFrom-Json
     $app = $r.app_name
     # what this game needs before its folder can be made
