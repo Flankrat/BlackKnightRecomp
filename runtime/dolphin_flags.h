@@ -1,0 +1,32 @@
+#pragma once
+// What a game needs beyond the defaults, as the Dolphin emulator's per-game settings say
+// (runtime/dolphin_game_flags.inc, made by tools/dolphin_flags.py). Logged at start-up, so a
+// crash report shows which of these hardware corners the game is known to use; single-core
+// is acted on (graphics on the CPU thread).
+#include <cstdint>
+#include <string>
+
+enum : uint32_t
+{
+    DF_SINGLE_CORE = 1u << 0,            // CPU and GPU in step (Dolphin: CPUThread = False)
+    DF_MMU = 1u << 1,                    // real MMU page faults
+    DF_FPRF = 1u << 2,                   // FPSCR FPRF result flags
+    DF_DSP_LLE = 1u << 3,                // Dolphin's DSP HLE isn't enough (unusual ucode)
+    DF_DIV_BY_ZERO = 1u << 4,            // floating-point divide-by-zero exceptions
+    DF_ACCURATE_NANS = 1u << 5,          // exact NaN results
+    DF_NO_IDLE_SKIP = 1u << 6,           // idle skipping breaks it
+    DF_PAGETABLE_CHANGES = 1u << 7,      // page table mappings change at run time
+    DF_EFB_ACCESS = 1u << 8,             // CPU reads/writes EFB pixels
+    DF_EFB_COPY_TO_RAM = 1u << 9,        // EFB copies must be written to RAM
+    DF_XFB_TO_RAM = 1u << 10,            // the XFB must be written to RAM
+    DF_NO_DEFER_EFB_COPIES = 1u << 11,   // EFB copies in RAM at once
+    DF_EFB_FORMAT_CHANGES = 1u << 12,    // EFB pixel format changes matter
+    DF_BBOX = 1u << 13,                  // bounding box registers
+    DF_PERF_QUERIES = 1u << 14,          // PE performance counters
+};
+
+// The needs for a game ID (RENE8P): Dolphin's files for its first letter, first three
+// characters and whole ID, later ones overriding earlier ones.
+uint32_t DolphinFlags_For(const std::string& gameId);
+// "single core, real MMU page faults, ..." for the log
+std::string DolphinFlags_Describe(uint32_t flags);

@@ -4,6 +4,7 @@
 #include "app_info.h"
 #include "config.h"
 #include "crash_report.h"
+#include "dolphin_flags.h"
 #include "gx/video.h"
 #include "cpu/cpu.h"
 #include "kernel/memory.h"
@@ -240,6 +241,19 @@ int main(int argc, char** argv)
     if (release && release->gameInfo) GameFolder_UseSettings(*release->gameInfo);
     g_cfgFrameRate = fps60 ? 60 : g_config.frameRate;
     { extern bool g_gpuThread; g_gpuThread = g_config.gpuThread && !singleCore; }
+    // what Dolphin's settings say this game needs (dolphin_flags.h): logged, so a crash
+    // report shows it; single-core is acted on (Dolphin runs those games with the GPU on
+    // the CPU thread because they depend on the two staying in step)
+    if (uint32_t df = DolphinFlags_For(gameId))
+    {
+        LOG_INFO("Dolphin's settings for {}: needs {}", gameId, DolphinFlags_Describe(df));
+        extern bool g_gpuThread;
+        if ((df & DF_SINGLE_CORE) && g_gpuThread)
+        {
+            g_gpuThread = false;
+            LOG_INFO("GX: running on the CPU thread (single core, as Dolphin runs this game)");
+        }
+    }
     g_videoConfig.internalScale = scaleOverride ? scaleOverride : g_config.internalScale;
     g_videoConfig.windowWidth = g_config.windowWidth;
     g_videoConfig.windowHeight = g_config.windowHeight;
