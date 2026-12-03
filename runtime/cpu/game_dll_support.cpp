@@ -1,0 +1,97 @@
+// The game's code as its own library (PPC_GAME_DLL): what the library needs besides the
+// recompiled code. It is built on the player's PC with only the bundled clang and lld
+// (tools/build_game_dll.py), with no C library: the variables the recompiled code shares
+// with the runtime, the table of the program's functions it is handed, the few functions the
+// compiler itself may call (memcpy, memset, memmove), and RecompGame_Init, which the program
+// calls when it loads the library (runtime/cpu/game_dll.cpp).
+// Empty in the program itself (every runtime file is compiled into it).
+#ifdef PPC_GAME_DLL
+#include "ppc_context.h"
+
+#ifdef _WIN32
+#define PPC_EXPORT extern "C" __declspec(dllexport)
+#else
+#define PPC_EXPORT extern "C" __attribute__((visibility("default")))
+#endif
+
+// the variables the recompiled code shares with the runtime (ppc_context.h PPC_GUEST_VARS):
+// the library's own, so the code reaches them directly; the program gets their addresses
+extern "C" {
+volatile uint32_t g_ppcIrqPending = 0;
+uint32_t g_tasProbe[16] = {};
+volatile uint8_t g_ppcOptions[PPC_MAX_OPTIONS] = {};
+uint32_t g_ppcRelease = 0;
+uint32_t g_ppcDelta[PPC_MAX_DELTAS] = {};
+uint32_t g_ppcModDelta[PPC_MAX_MOD_DELTAS] = {};
+uint32_t g_cfgFrameRate = 30;
+// the program's functions (copied in by RecompGame_Init)
+PPCHostApi g_ppcHost = {};
+// the runtime's overrides the code calls and the game's releases (tools/recomp.py,
+// ppc_regions.cpp)
+extern const PPCHostOverride g_ppcHostOverrides[];
+extern const PPCRegionCode* const* const g_ppcGameCodes;
+#ifdef _WIN32
+// the C library would define this when floating point is used (MSVC's convention)
+int _fltused = 0;
+#endif
+}
+
+// The compiler may call these by itself (a copy or clear of a size it doesn't inline).
+// Built with -fno-builtin, so these loops stay loops instead of calling themselves.
+// (ppc_context.h maps the names to the compiler's builtins; these are the real functions)
+#undef memcpy
+#undef memmove
+#undef memset
+extern "C" void* memcpy(void* d, const void* s, size_t n)
+{
+    unsigned char* o = (unsigned char*)d;
+    const unsigned char* i = (const unsigned char*)s;
+    while (n--) *o++ = *i++;
+    return d;
+}
+extern "C" void* memmove(void* d, const void* s, size_t n)
+{
+    unsigned char* o = (unsigned char*)d;
+    const unsigned char* i = (const unsigned char*)s;
+    if (o < i)
+        while (n--) *o++ = *i++;
+    else
+        while (n--) o[n] = i[n];
+    return d;
+}
+extern "C" void* memset(void* d, int v, size_t n)
+{
+    unsigned char* o = (unsigned char*)d;
+    while (n--) *o++ = (unsigned char)v;
+    return d;
+}
+
+// The program calls this once, right after loading the library: it hands over its functions
+// (copied, so the code calls them through the library's own table) and gets the releases.
+PPC_EXPORT const PPCGameModule* RecompGame_Init(const PPCHostApi* host)
+{
+    static PPCGameModule m;
+    m.version = PPC_GAME_MODULE_VERSION;
+    m.size = sizeof(PPCGameModule);
+    m.codes = g_ppcGameCodes;
+#define PPC_GUEST_ADDR(t, n, c) m.vars.n = (t*)&n;
+    PPC_GUEST_VARS(PPC_GUEST_ADDR)
+#undef PPC_GUEST_ADDR
+    m.error = nullptr;
+    // a program and a library built from different runtime versions don't fit together
+    if (!host || host->version != PPC_HOST_API_VERSION || host->size != sizeof(PPCHostApi))
+    {
+        m.error = "the game's code was built for another version of the program (rebuild it)";
+        return &m;
+    }
+    g_ppcHost = *host;
+    // the runtime's overrides the code calls, by name
+    for (const PPCHostOverride* o = g_ppcHostOverrides; o->name; o++)
+        if (!(*o->slot = host->override_(o->name)))
+        {
+            m.error = "the program lacks a function the game's code calls (rebuild the game's code)";
+            return &m;
+        }
+    return &m;
+}
+#endif

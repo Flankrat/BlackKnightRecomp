@@ -18,7 +18,9 @@
 #include <tuple>
 #include <vector>
 
+#ifndef PPC_HOST_DLL   // (with the game's code in a library, the library holds it: game_dll.cpp)
 extern "C" uint32_t g_tasProbe[16] = {};
+#endif
 #ifdef BKR_CALL_COUNTS
 extern "C" uint32_t g_callCounts[0x200000] = {};
 #endif

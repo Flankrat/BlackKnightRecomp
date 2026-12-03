@@ -1,16 +1,45 @@
 #pragma once
 // Guest CPU state and the primitives used by recompiled code.
 
+#ifdef PPC_GAME_DLL
+// The game's code as its own library (tools/build_game_dll.py), built on the player's PC
+// with only the bundled clang: no C or C++ library headers (Microsoft's can't be shipped),
+// just clang's own. The few library functions the code uses are compiler builtins here,
+// and the runtime's functions are called through the table the program hands the library
+// when it loads it (PPCHostApi below).
+#include <stdint.h>
+#include <stddef.h>
+#include <limits.h>
+#define PPC_FORCEINLINE inline __attribute__((always_inline))
+#define ppc_bswap16 __builtin_bswap16
+#define ppc_bswap32 __builtin_bswap32
+#define ppc_bswap64 __builtin_bswap64
+#define ppc_rotl32 __builtin_rotateleft32
+// the same instructions MSVC's intrinsics and the C library give (fixed sizes are inlined;
+// any other size calls the library's own memcpy/memset, runtime/cpu/game_dll_support.cpp)
+#define memcpy(d, s, n) __builtin_memcpy((d), (s), (n))
+#define memset(d, v, n) __builtin_memset((d), (v), (n))
+#define fabs(x) __builtin_fabs(x)
+#define sqrt(x) __builtin_sqrt(x)   // a sqrtsd instruction (built with -fno-math-errno)
+// rounding the same way the program's C library does it: its own functions (the table)
+#define nearbyint(x) g_ppcHost.nearbyint_(x)
+#define trunc(x) g_ppcHost.trunc_(x)
+#define ceil(x) g_ppcHost.ceil_(x)
+#define floor(x) g_ppcHost.floor_(x)
+#else
 #include <cstdint>
 #include <cstring>
 #include <bit>
 #include <cmath>
 #include <climits>
 #include <stdlib.h>
+#endif
 
 // The recompiled code builds with MSVC, clang-cl, clang and GCC; the runtime itself
 // is Windows-only for now.
-#ifdef _MSC_VER
+#ifdef PPC_GAME_DLL
+// (macros above)
+#elif defined(_MSC_VER)
 #include <intrin.h>
 #define PPC_FORCEINLINE __forceinline
 #define ppc_bswap16 _byteswap_ushort
@@ -140,8 +169,7 @@ struct PPCRelModule
     uint32_t maskedCount;
     const PPCFuncMapping* funcs;     // by stand-in address, ends with { 0, nullptr }
 };
-#define PPC_MAX_MOD_DELTAS 1024
-extern "C" uint32_t g_ppcModDelta[PPC_MAX_MOD_DELTAS];
+#define PPC_MAX_MOD_DELTAS 1024   // (g_ppcModDelta: with the other shared variables below)
 
 struct PPCGamePreset
 {
@@ -190,6 +218,20 @@ struct PPCModuleCode
 };
 
 #define PPC_EXTERN_FUNC(x) extern "C" void x(PPCContext& __restrict ctx, uint8_t* __restrict base)
+// A runtime override the recompiled code calls (ovr_<NAME>, runtime/game_addrs.h): the
+// program's own function, or, in the game's library, a call through a pointer the program
+// fills in by name when it loads the library (tools/recomp.py writes them in ppc_regions.cpp)
+struct PPCHostOverride
+{
+    const char* name;                // "ovr_OSReport"
+    PPCFunc* slot;                   // where the library keeps the program's function
+};
+#ifdef PPC_GAME_DLL
+#define PPC_HOST_OVERRIDE(x) extern "C" PPCFunc g_ppcOvr_##x; \
+    PPC_FORCEINLINE void x(PPCContext& __restrict ctx, uint8_t* __restrict base) { g_ppcOvr_##x(ctx, base); }
+#else
+#define PPC_HOST_OVERRIDE(x) PPC_EXTERN_FUNC(x)
+#endif
 #define PPC_FUNC(x) extern "C" void x(PPCContext& __restrict ctx, uint8_t* __restrict base)
 // a recompiled function, inside its release's namespace
 #define PPC_GEN_FUNC(x) void x(PPCContext& __restrict ctx, uint8_t* __restrict base)
@@ -205,56 +247,147 @@ extern "C" uint32_t g_callCounts[0x200000];
 #define PPC_NOP() ((void)0)
 
 // ------------------------------------------------------------------ runtime hooks
+#define PPC_MAX_OPTIONS 256
+#define PPC_OPTION_ON(n) (g_ppcOptions[n] != 0)
+#define PPC_MAX_DELTAS 65536
+
+// The runtime's functions the recompiled code calls, X(return type, name, parameters,
+// arguments). Linked directly into the program, or, for the game's code as its own library
+// (PPC_GAME_DLL), called through the PPCHostApi table the program hands it.
+//   Gecko_HookOn: a Gecko insert-assembly code inside an if-block, compiled in by
+//     tools/recomp.py: true once the code engine has reached it with the execution on
+//   ppc_icbi: the game made changed code live (a plugin loader's hook): cpu.cpp notes patched
+//     main.dol instructions and re-checks a linked module
+//   ppc_patch_site: a patch site (tools/recomp.py): the instruction at addr was patched; runs
+//     it in the interpreter (ret: the lr the function was called with). True: the function
+//     returned there (the recompiled one returns too)
+#define PPC_HOST_FUNCS(X) \
+    X(bool, Gecko_HookOn, (uint32_t key), (key)) \
+    X(PPCFunc, ppc_lookup, (uint32_t addr), (addr)) \
+    X(void, ppc_call_indirect, (PPCContext& ctx, uint8_t* base, uint32_t addr), (ctx, base, addr)) \
+    X(void, ppc_check_irq, (PPCContext& ctx, uint8_t* base), (ctx, base)) \
+    X(uint32_t, mmio_read8, (uint32_t ea), (ea)) \
+    X(uint32_t, mmio_read16, (uint32_t ea), (ea)) \
+    X(uint32_t, mmio_read32, (uint32_t ea), (ea)) \
+    X(void, mmio_write8, (uint32_t ea, uint32_t v), (ea, v)) \
+    X(void, mmio_write16, (uint32_t ea, uint32_t v), (ea, v)) \
+    X(void, mmio_write32, (uint32_t ea, uint32_t v), (ea, v)) \
+    X(uint32_t, ppc_mfspr, (PPCContext& ctx, uint32_t spr), (ctx, spr)) \
+    X(void, ppc_mtspr, (PPCContext& ctx, uint8_t* base, uint32_t spr, uint32_t v), (ctx, base, spr, v)) \
+    X(uint32_t, ppc_mftb, (PPCContext& ctx, uint32_t tbr), (ctx, tbr)) \
+    X(void, ppc_mtmsr, (PPCContext& ctx, uint8_t* base, uint32_t v), (ctx, base, v)) \
+    X(void, ppc_sc, (PPCContext& ctx, uint8_t* base, uint32_t addr), (ctx, base, addr)) \
+    X(void, ppc_rfi, (PPCContext& ctx, uint8_t* base), (ctx, base)) \
+    X(void, ppc_trap, (PPCContext& ctx, uint8_t* base, uint32_t addr, uint32_t to, uint32_t a, uint32_t b), (ctx, base, addr, to, a, b)) \
+    X(void, ppc_illegal, (PPCContext& ctx, uint8_t* base, uint32_t addr, uint32_t insn), (ctx, base, addr, insn)) \
+    X(void, ppc_lswi, (PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t rd, uint32_t nb), (ctx, base, ea, rd, nb)) \
+    X(void, ppc_stswi, (PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t rs, uint32_t nb), (ctx, base, ea, rs, nb)) \
+    X(void, ppc_lswx, (PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t rd), (ctx, base, ea, rd)) \
+    X(void, ppc_stswx, (PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t rs), (ctx, base, ea, rs)) \
+    X(double, ppc_fres, (double v), (v)) \
+    X(double, ppc_frsqrte, (double v), (v)) \
+    X(void, ppc_icbi, (uint8_t* base, uint32_t ea), (base, ea)) \
+    X(bool, ppc_patch_site, (PPCContext& ctx, uint8_t* base, uint32_t addr, uint32_t ret), (ctx, base, addr, ret))
+
+// What the program hands the game's library (PPC_GAME_DLL) when it loads it: its functions,
+// the C library's rounding functions (so the library rounds exactly as the program does), and
+// the runtime's overrides of game functions by name ("ovr_OSReport", runtime/game_addrs.h).
+#define PPC_HOST_API_VERSION 1
+struct PPCHostApi
+{
+    uint32_t version, size;          // PPC_HOST_API_VERSION, sizeof(PPCHostApi)
+#define PPC_HOST_MEMBER(r, n, p, a) r (*n) p;
+    PPC_HOST_FUNCS(PPC_HOST_MEMBER)
+#undef PPC_HOST_MEMBER
+    double (*nearbyint_)(double);
+    double (*trunc_)(double);
+    double (*ceil_)(double);
+    double (*floor_)(double);
+    PPCFunc (*override_)(const char* name);   // nullptr if the runtime has none by that name
+};
+
+// The variables the recompiled code shares with the runtime: X(type, name, element count;
+// 0 = a single value)
+//   g_ppcIrqPending: an interrupt is waiting (PPC_CHECK_IRQ)
+//   g_tasProbe: read-only test probes (tools/recomp.py PROBES)
+//   g_ppcOptions: game options (PPCGameOption): 1 while option n is on. Written by the code
+//     engine at the start of a frame (runtime/gecko/gecko.cpp), read by the code compiled
+//     both ways
+//   g_ppcRelease, g_ppcDelta: set by Region_Select for the shared code: the release being
+//     played, and per address that differs between a game's releases its offset from the
+//     first one's (fixed capacity: shared by every game in the program)
+//   g_ppcModDelta: per module recompiled for any load address, where it is minus its
+//     stand-in address (PPCRelModule)
+//   g_cfgFrameRate: the frame rate the game's 60 FPS patches pick
+#define PPC_GUEST_VARS(V) \
+    V(volatile uint32_t, g_ppcIrqPending, 0) \
+    V(uint32_t, g_tasProbe, 16) \
+    V(volatile uint8_t, g_ppcOptions, PPC_MAX_OPTIONS) \
+    V(uint32_t, g_ppcRelease, 0) \
+    V(uint32_t, g_ppcDelta, PPC_MAX_DELTAS) \
+    V(uint32_t, g_ppcModDelta, PPC_MAX_MOD_DELTAS) \
+    V(uint32_t, g_cfgFrameRate, 0)
+
+// Where those variables are: in the game's library they are its own (the recompiled code
+// reaches them directly, as when linked into the program); the program sees them through
+// these pointers, set when it loads the library (runtime/cpu/game_dll.cpp)
+struct PPCGuestVars
+{
+#define PPC_GUEST_PTR(t, n, c) t* n;
+    PPC_GUEST_VARS(PPC_GUEST_PTR)
+#undef PPC_GUEST_PTR
+};
+
+// What the game's library gives the program from RecompGame_Init(const PPCHostApi*)
+// (runtime/cpu/game_dll_support.cpp): its releases' code and where its shared variables are.
+#define PPC_GAME_MODULE_VERSION 1
+struct PPCGameModule
+{
+    uint32_t version, size;              // PPC_GAME_MODULE_VERSION, sizeof(PPCGameModule)
+    const PPCRegionCode* const* codes;   // this game's releases, ends with nullptr
+    PPCGuestVars vars;
+    const char* error;                   // why it can't be used (null: it can)
+};
+
+#if defined(PPC_GAME_DLL)
+// the table the library was handed (runtime/cpu/game_dll_support.cpp), and each function
+// under its own name, so the recompiled code is the same as when linked into the program
+extern "C" PPCHostApi g_ppcHost;
+#define PPC_HOST_WRAPPER(r, n, p, a) PPC_FORCEINLINE r n p { return g_ppcHost.n a; }
+PPC_HOST_FUNCS(PPC_HOST_WRAPPER)
+#undef PPC_HOST_WRAPPER
+#elif defined(PPC_HOST_DLL)
+// the program, with the game's code in its own library: the variables are the library's
+extern "C" PPCGuestVars g_ppcGuest;
+#define g_ppcIrqPending (*g_ppcGuest.g_ppcIrqPending)
+#define g_tasProbe (g_ppcGuest.g_tasProbe)
+#define g_ppcOptions (g_ppcGuest.g_ppcOptions)
+#define g_ppcRelease (*g_ppcGuest.g_ppcRelease)
+#define g_ppcDelta (g_ppcGuest.g_ppcDelta)
+#define g_ppcModDelta (g_ppcGuest.g_ppcModDelta)
+#define g_cfgFrameRate (*g_ppcGuest.g_cfgFrameRate)
+#endif
+
+#if !defined(PPC_GAME_DLL)
+extern "C" {
+#define PPC_HOST_DECL(r, n, p, a) r n p;
+PPC_HOST_FUNCS(PPC_HOST_DECL)
+#undef PPC_HOST_DECL
+}
+#endif
+#if !defined(PPC_HOST_DLL)
+// linked into the program, or the library's own (defined by the runtime: cpu.cpp, gecko.cpp,
+// tas.cpp; or by runtime/cpu/game_dll_support.cpp in the library)
 extern "C" {
 extern volatile uint32_t g_ppcIrqPending;
-extern uint32_t g_tasProbe[16];   // read-only test probes (tools/recomp.py PROBES)
-// a Gecko insert-assembly code inside an if-block, compiled in by tools/recomp.py: true once
-// the code engine has reached it with the execution on (runtime/gecko/gecko.cpp)
-bool Gecko_HookOn(uint32_t key);
-// Game options (PPCGameOption): 1 while option n is on. Written by the code engine at the
-// start of a frame (runtime/gecko/gecko.cpp), read by the code compiled both ways.
-#define PPC_MAX_OPTIONS 256
+extern uint32_t g_tasProbe[16];
 extern volatile uint8_t g_ppcOptions[PPC_MAX_OPTIONS];
-#define PPC_OPTION_ON(n) (g_ppcOptions[n] != 0)
-// Set by Region_Select for the shared code: the release being played, and per address that
-// differs between a game's releases its offset from the first one's. Defined by the runtime
-// (cpu.cpp) and shared by every game in the exe, so the array has a fixed capacity.
-#define PPC_MAX_DELTAS 65536
 extern uint32_t g_ppcRelease;
 extern uint32_t g_ppcDelta[PPC_MAX_DELTAS];
-PPCFunc ppc_lookup(uint32_t addr);
-void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr);
-void ppc_check_irq(PPCContext& ctx, uint8_t* base);
-
-uint32_t mmio_read8(uint32_t ea);
-uint32_t mmio_read16(uint32_t ea);
-uint32_t mmio_read32(uint32_t ea);
-void mmio_write8(uint32_t ea, uint32_t v);
-void mmio_write16(uint32_t ea, uint32_t v);
-void mmio_write32(uint32_t ea, uint32_t v);
-
-uint32_t ppc_mfspr(PPCContext& ctx, uint32_t spr);
-void ppc_mtspr(PPCContext& ctx, uint8_t* base, uint32_t spr, uint32_t v);
-uint32_t ppc_mftb(PPCContext& ctx, uint32_t tbr);
-void ppc_mtmsr(PPCContext& ctx, uint8_t* base, uint32_t v);
-void ppc_sc(PPCContext& ctx, uint8_t* base, uint32_t addr);
-void ppc_rfi(PPCContext& ctx, uint8_t* base);
-void ppc_trap(PPCContext& ctx, uint8_t* base, uint32_t addr, uint32_t to, uint32_t a, uint32_t b);
-void ppc_illegal(PPCContext& ctx, uint8_t* base, uint32_t addr, uint32_t insn);
-void ppc_lswi(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t rd, uint32_t nb);
-void ppc_stswi(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t rs, uint32_t nb);
-void ppc_lswx(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t rd);
-void ppc_stswx(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t rs);
-double ppc_fres(double v);
-double ppc_frsqrte(double v);
-// icbi: the game made changed code live (a plugin loader's hook): cpu.cpp notes patched
-// main.dol instructions and re-checks a linked module
-void ppc_icbi(uint8_t* base, uint32_t ea);
-// a patch site (tools/recomp.py): the instruction at addr was patched; runs it in the
-// interpreter (ret: the lr the function was called with). True: the function returned
-// there (the recompiled one returns too)
-bool ppc_patch_site(PPCContext& ctx, uint8_t* base, uint32_t addr, uint32_t ret);
+extern uint32_t g_ppcModDelta[PPC_MAX_MOD_DELTAS];
+extern uint32_t g_cfgFrameRate;
 }
+#endif
 
 #define PPC_CALL_INDIRECT(addr) ppc_call_indirect(ctx, base, (addr))
 #define PPC_CHECK_IRQ() do { if (g_ppcIrqPending) ppc_check_irq(ctx, base); } while (0)
@@ -355,7 +488,11 @@ PPC_FORCEINLINE uint32_t ppc_divwu(uint32_t a, uint32_t b)
 }
 PPC_FORCEINLINE uint32_t ppc_cntlzw(uint32_t v)
 {
+#ifdef PPC_GAME_DLL
+    return v ? (uint32_t)__builtin_clz(v) : 32u;   // (std::countl_zero: 32 for 0)
+#else
     return (uint32_t)std::countl_zero(v);
+#endif
 }
 PPC_FORCEINLINE uint32_t ppc_sraw(PPCContext& ctx, uint32_t s, uint32_t b)
 {

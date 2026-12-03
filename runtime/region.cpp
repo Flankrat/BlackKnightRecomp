@@ -8,8 +8,12 @@
 #include <iterator>
 #include <format>
 
+#ifdef PPC_HOST_DLL
+#include "cpu/game_dll.h"
+#else
 // every game in this build, each a null-terminated list of its releases (generated/games.cpp)
 extern const PPCRegionCode* const* const g_ppcGames[];
+#endif
 
 namespace
 {
@@ -43,6 +47,13 @@ bool Region_Select(const std::string& gameId, std::string& error)
     // the release's code, in whichever game's table it is
     const PPCRegionCode* code = nullptr;
     std::string built;
+#ifdef PPC_HOST_DLL
+    // the game's code is a library built on this PC (cpu/game_dll.cpp): just this game's
+    const PPCRegionCode* const* dll = GameDll_Load(*rel->gameInfo, error);
+    if (!dll) return false;
+    const PPCRegionCode* const* const games[] = {dll, nullptr};
+    const PPCRegionCode* const* const* g_ppcGames = games;
+#endif
     for (const PPCRegionCode* const* const* g = g_ppcGames; *g; g++)
         for (const PPCRegionCode* const* c = *g; *c; c++)
         {

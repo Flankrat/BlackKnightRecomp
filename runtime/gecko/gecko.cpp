@@ -126,7 +126,9 @@ extern "C" bool Gecko_HookOn(uint32_t key)
 
 // ------------------------------------------------------------------ game options
 
+#ifndef PPC_HOST_DLL   // (with the game's code in a library, the library holds it: game_dll.cpp)
 extern "C" volatile uint8_t g_ppcOptions[PPC_MAX_OPTIONS] = {};
+#endif
 
 namespace
 {
@@ -281,7 +283,7 @@ void Gecko_Init(const std::string& gameId, const std::string& dataDir)
     s_extraEngines.clear();
     s_optionEngine.reset();
     std::fill(std::begin(s_optionApplied), std::end(s_optionApplied), false);
-    for (auto& v : g_ppcOptions) v = 0;
+    for (uint32_t i = 0; i < PPC_MAX_OPTIONS; i++) g_ppcOptions[i] = 0;   // (a pointer in PPC_HOST_DLL builds)
     s_optionsReady = GameOptions_Count() > 0;
     if (s_optionsReady)
     {

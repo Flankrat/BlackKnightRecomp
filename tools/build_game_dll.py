@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Compiles a game's recompiled code (generated/<game>/, from tools/build_generated.py) into
+the library the program loads (runtime/cpu/game_dll.cpp): <game>.dll on Windows, <game>.so on
+Linux. This is how the game's code is made on the player's PC from their own disc, so the
+published program holds none of it; developers use it too.
+
+It needs only clang and lld (shipped with the program; for developers Visual Studio's own
+LLVM or any LLVM 17+ works): the code is built freestanding, without the C library or any
+Microsoft or system headers, and the library imports nothing. The program hands it its
+functions when it loads it (ppc_context.h PPCHostApi).
+
+Incremental: a source is compiled again only when it or a header it uses changed (clang's
+dependency files) or the compile flags did. Prints "progress <done> <total>" lines for the
+launcher's progress bar, then "built <library> in <s> s".
+
+Usage:
+  python tools/build_game_dll.py --game brawl --out <user dir>/game_code/brawl.dll
+      [--generated generated/brawl] [--runtime runtime] [--objs <folder>]
+      [--llvm <folder with clang and lld>] [--jobs N] [--target windows|linux]
+"""
+import argparse
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# The flags every source is compiled with. Freestanding: clang's own headers only (stdint.h,
+# stddef.h, limits.h); ppc_context.h maps memcpy, fabs and the like to compiler builtins and
+# rounding to the program's functions. -fno-strict-aliasing: the code reads the same memory as
+# different types (clang-cl and MSVC never assume otherwise either). Unwind tables: the runtime
+# leaves guest code with longjmp (OSLoadContext), which on Windows walks every frame with them.
+COMMON = ['-ffreestanding', '-nostdlibinc', '-fno-math-errno', '-fno-strict-aliasing',
+          '-fasynchronous-unwind-tables', '-fno-stack-protector', '-fno-exceptions', '-fno-rtti',
+          '-O2', '-std=c++20', '-DPPC_GAME_DLL', '-w']
+TARGET = {
+    # no __chkstk calls (it lives in the C library): the program's threads have committed stacks
+    'windows': ['--target=x86_64-pc-windows-msvc', '-mno-stack-arg-probe'],
+    'linux': ['--target=x86_64-unknown-linux-gnu', '-fPIC', '-fvisibility=hidden'],
+}
+
+
+def exe(name):
+    return name + ('.exe' if os.name == 'nt' else '')
+
+
+def find_llvm(given):
+    """The folder with clang and lld: --llvm, $RECOMP_LLVM, the copy shipped next to the
+    program (tools/llvm/bin), Visual Studio's LLVM, or PATH."""
+    cands = [given, os.environ.get('RECOMP_LLVM'), os.path.join(REPO, 'tools', 'llvm', 'bin')]
+    if os.name == 'nt':
+        vswhere = os.path.expandvars(r'%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe')
+        if os.path.exists(vswhere):
+            vs = subprocess.run([vswhere, '-latest', '-products', '*', '-property', 'installationPath'],
+                                capture_output=True, text=True).stdout.strip()
+            if vs:
+                cands.append(os.path.join(vs, 'VC', 'Tools', 'Llvm', 'x64', 'bin'))
+    clang = shutil.which('clang++') or shutil.which('clang')
+    if clang:
+        cands.append(os.path.dirname(clang))
+    for d in filter(None, cands):
+        if any(os.path.exists(os.path.join(d, exe(c))) for c in ('clang++', 'clang')):
+            return d
+    sys.exit('build_game_dll: clang not found (pass --llvm <folder with clang and lld>)')
+
+
+def sources(gen):
+    """generated/<game>/sources.cmake's list (heaviest first, so the slowest start first)."""
+    with open(os.path.join(gen, 'sources.cmake')) as f:
+        names = re.findall(r'\$\{CMAKE_CURRENT_LIST_DIR\}/(\S+\.cpp)', f.read())
+    if not names:
+        sys.exit(f'build_game_dll: no sources in {gen}/sources.cmake (run tools/build_generated.py)')
+    return [os.path.join(gen, *n.split('/')) for n in names]
+
+
+def deps(depfile):
+    """The files a compile used, from clang's Make-style dependency file (None: none yet)."""
+    try:
+        with open(depfile) as f:
+            text = f.read()
+    except OSError:
+        return None
+    text = text.replace('\\\n', ' ')
+    text = text[text.find(': ') + 2:]               # after "<object>: " (a drive's ':' has no space)
+    return [p.replace('\\ ', ' ') for p in re.split(r'(?<!\\)\s+', text) if p]
+
+
+def stale(src, obj, depfile):
+    """True if obj must be compiled again."""
+    if not os.path.exists(obj):
+        return True
+    used = deps(depfile)
+    if not used:
+        return True
+    t = os.path.getmtime(obj)
+    for p in used:
+        try:
+            if os.path.getmtime(p) > t:
+                return True
+        except OSError:
+            return True                            # a header that went away
+    return False
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--game', required=True, help='recipe name, e.g. brawl')
+    ap.add_argument('--out', required=True, help='the library to write (.dll / .so)')
+    ap.add_argument('--generated', help='the generated code (default generated/<game>)')
+    ap.add_argument('--runtime', default=os.path.join(REPO, 'runtime'), help='the runtime sources (ppc_context.h)')
+    ap.add_argument('--objs', help='object files folder (default <out>.objs)')
+    ap.add_argument('--llvm', help='folder with clang and lld')
+    ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
+    ap.add_argument('--target', choices=sorted(TARGET), default='windows' if os.name == 'nt' else 'linux')
+    a = ap.parse_args()
+
+    t0 = time.time()
+    gen = a.generated or os.path.join(REPO, 'generated', a.game)
+    objs = a.objs or a.out + '.objs'
+    os.makedirs(objs, exist_ok=True)
+    llvm = find_llvm(a.llvm)
+    clang = os.path.join(llvm, exe('clang++'))
+    if not os.path.exists(clang):
+        clang = os.path.join(llvm, exe('clang'))
+    cpu = os.path.join(a.runtime, 'cpu')
+    flags = COMMON + TARGET[a.target] + ['-I' + cpu, '-I' + a.runtime, '-I' + gen]
+    srcs = sources(gen) + [os.path.join(cpu, 'game_dll_support.cpp')]
+
+    # flags changed (another compiler, another runtime folder): everything again
+    sig = hashlib.sha1(('\n'.join([clang] + flags)).encode()).hexdigest()
+    sig_file = os.path.join(objs, 'flags.sha1')
+    same_flags = os.path.exists(sig_file) and open(sig_file).read() == sig
+
+    def obj_of(src):
+        rel = os.path.relpath(src, gen) if src.startswith(gen) else 'runtime_' + os.path.basename(src)
+        return os.path.join(objs, rel.replace(os.sep, '_').replace('/', '_') + '.o')
+
+    todo = [s for s in srcs if not same_flags or stale(s, obj_of(s), obj_of(s) + '.d')]
+
+    def compile_one(src):
+        obj = obj_of(src)
+        # the support file's own memcpy/memset must stay loops, not calls to themselves
+        extra = ['-fno-builtin'] if src.endswith('game_dll_support.cpp') else []
+        r = subprocess.run([clang, *flags, *extra, '-MD', '-MF', obj + '.d', '-c', src, '-o', obj],
+                           capture_output=True, text=True)
+        return src, r.returncode, r.stderr
+
+    total, done, failed = len(todo), 0, []
+    print(f'compiling {total} of {len(srcs)} files with {clang}', flush=True)
+    print(f'progress 0 {total}', flush=True)
+    with ThreadPoolExecutor(a.jobs) as ex:
+        for fut in as_completed([ex.submit(compile_one, s) for s in todo]):
+            src, rc, err = fut.result()
+            done += 1
+            if rc:
+                failed.append(src)
+                sys.stderr.write(f'{src}:\n{err[:3000]}\n')
+            print(f'progress {done} {total}', flush=True)
+    if failed:
+        sys.exit(f'build_game_dll: {len(failed)} files failed to compile')
+    with open(sig_file, 'w') as f:
+        f.write(sig)
+
+    # link: no C library, no entry point; the only export is RecompGame_Init
+    rsp = os.path.join(objs, 'link.rsp')
+    with open(rsp, 'w') as f:
+        f.write('\n'.join('"' + obj_of(s).replace('\\', '/') + '"' for s in srcs))
+    tmp = a.out + '.tmp'
+    if a.target == 'windows':
+        cmd = [os.path.join(llvm, exe('lld-link')), '/dll', '/noentry', '/nodefaultlib', '/out:' + tmp, '@' + rsp]
+    else:
+        cmd = [os.path.join(llvm, exe('ld.lld')), '-shared', '-z', 'defs', '-z', 'now', '-o', tmp, '@' + rsp]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f'build_game_dll: link failed:\n{(r.stdout + r.stderr)[:4000]}')
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    os.replace(tmp, a.out)                      # a finished library or the old one, never half
+    print(f'built {a.out} in {time.time() - t0:.0f} s', flush=True)
+
+
+if __name__ == '__main__':
+    main()

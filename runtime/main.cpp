@@ -33,7 +33,7 @@ void Crash_Init();
 void Crash_StartWatchdog();
 extern bool g_noMessageBox;
 extern int g_logLevel;
-extern "C" uint32_t g_cfgFrameRate;
+// g_cfgFrameRate: ppc_context.h (through region.h)
 
 // Restarts the game (settings that need a restart): same command line, no launcher.
 void App_Restart()

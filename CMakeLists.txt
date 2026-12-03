@@ -187,6 +187,11 @@ option(BKR_CALL_COUNTS "Count calls to every recompiled function" OFF)
 if(BKR_CALL_COUNTS)
     add_compile_definitions(BKR_CALL_COUNTS)
 endif()
+# RECOMP_GAME_DLL: the program without any game code (what gets published): it loads the
+# game's code as a library the player's PC builds from their own disc with the bundled
+# compiler (tools/build_game_dll.py; runtime/cpu/game_dll.cpp). Nothing from generated/ goes
+# into the program, not even the game's icon.
+option(RECOMP_GAME_DLL "Leave the game's code out of the program (it loads a library built on the player's PC)" OFF)
 
 # MSVC_FRONTEND: cl or clang-cl (MSVC-style flags); CLANG: clang-cl or clang
 set(MSVC_FRONTEND ${MSVC})
@@ -522,18 +527,23 @@ file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/game/game_addr_names.inc CONTENT "${NA
 file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/game/games.cpp
      CONTENT "${GAMES_CPP}\nextern const PPCRegionCode* const* const g_ppcGames[] = {\n${GAMES_LIST}    nullptr\n};\n")
 list(LENGTH EXTERNAL_GAMES EXTERNAL_COUNT)
-if(NOT GENERATED_GAMES AND NOT EXTERNAL_COUNT EQUAL GAME_COUNT)
+if(NOT GENERATED_GAMES AND NOT EXTERNAL_COUNT EQUAL GAME_COUNT AND NOT RECOMP_GAME_DLL)
     # reconfigures by itself once tools/build_generated.py has filled generated/<game>/
     message(WARNING "no recompiled game code in generated/: only recomparch_install is built. Install the game data "
                     "(out/recomparch_install <disc image>), run tools/build_generated.py, then build again.")
     return()
 endif()
-message(STATUS "Recompiled code in this build: ${GENERATED_GAMES}")
+if(RECOMP_GAME_DLL)
+    message(STATUS "Recompiled code in this build: none (the program loads the game's code built on the player's PC)")
+else()
+    message(STATUS "Recompiled code in this build: ${GENERATED_GAMES}")
+endif()
 if(EXTERNAL_GAMES)
     message(STATUS "Games run by their own program (cores/x360, cores/xbox): ${EXTERNAL_GAMES}")
 endif()
 
 # ---------------------------------------------------------------- recompiled game code
+if(NOT RECOMP_GAME_DLL)
 add_library(ppcrecomp OBJECT ${PPC_RECOMP_SOURCES})
 target_include_directories(ppcrecomp PUBLIC runtime/cpu generated)
 if(MSVC_FRONTEND)
@@ -546,6 +556,7 @@ if(MSVC_FRONTEND)
     endif()
 else()
     target_compile_options(ppcrecomp PRIVATE -O2 -fno-exceptions -fno-strict-aliasing -w)
+endif()
 endif()
 
 if(NOT WIN32 AND NOT LINUX)
@@ -566,7 +577,12 @@ list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/sha1[.]cpp$")   # in bkr_installer
 list(APPEND RUNTIME_SOURCES ${PLATFORM_SOURCES})
 add_executable(RecompArch ${RUNTIME_SOURCES})
 target_include_directories(RecompArch PRIVATE runtime runtime/cpu generated)
-target_sources(RecompArch PRIVATE $<TARGET_OBJECTS:ppcrecomp>)
+if(RECOMP_GAME_DLL)
+    # the game's code is the library runtime/cpu/game_dll.cpp loads
+    target_compile_definitions(RecompArch PRIVATE PPC_HOST_DLL)
+else()
+    target_sources(RecompArch PRIVATE $<TARGET_OBJECTS:ppcrecomp>)
+endif()
 # version shown in the launcher and the overlay, refreshed on every build
 set(BKR_VERSION_CPP ${CMAKE_BINARY_DIR}/bkr_version.cpp)
 add_custom_target(bkr_version
@@ -611,7 +627,7 @@ add_custom_command(TARGET RecompArch POST_BUILD
 foreach(json ${GAME_JSONS})
     get_filename_component(dir ${json} DIRECTORY)
     get_filename_component(id ${dir} NAME)
-    if(id IN_LIST GENERATED_GAMES AND EXISTS ${dir}/options/LICENSE)
+    if((id IN_LIST GENERATED_GAMES OR RECOMP_GAME_DLL) AND EXISTS ${dir}/options/LICENSE)
         add_custom_command(TARGET RecompArch POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy ${dir}/options/LICENSE ${RECOMP_OUT_DIR}/licenses/${id}-options-LICENSE.txt
             VERBATIM)
@@ -624,7 +640,7 @@ endif()
 # written to generated/<game>/icon/ by tools/build_generated.py from the installed game; not
 # in the repository). Windows: in the exe (resource 1, which the windows load); Linux: next
 # to the program as <name>.png (the windows load it, a .desktop file can name it).
-if(GAME_COUNT EQUAL 1 AND GENERATED_GAMES)
+if(GAME_COUNT EQUAL 1 AND GENERATED_GAMES AND NOT RECOMP_GAME_DLL)
     set(BKR_ICON_DIR ${CMAKE_SOURCE_DIR}/generated/${GENERATED_GAMES}/icon)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${BKR_ICON_DIR})
     if(WIN32 AND EXISTS ${BKR_ICON_DIR}/icon.ico)
