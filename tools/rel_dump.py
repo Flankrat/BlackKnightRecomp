@@ -73,7 +73,11 @@ def main():
     mem = open(region.dump('mem1_dump.bin'), 'rb').read()
     mods = modules(mem)
     if not mods:
-        sys.exit('no linked module in the dump (was it taken after the game linked one?)')
+        # code the game loaded its own way (NFS Underground's, at 80A20824), not an SDK
+        # module: nothing to recompile from it, and the build goes on (it stays interpreted)
+        print('no linked module in the dump (code the game loaded without the SDK, or a dump '
+              'taken before it linked one): nothing to recompile from it')
+        return
     for mod_id, hdr, secs in mods:
         print(f'module {mod_id} at {hdr:08x}: ' + ', '.join(f'{a:08x}+{s:x}{"x" if x else ""}' for a, s, x in secs if a and s))
     if len(mods) > 1:

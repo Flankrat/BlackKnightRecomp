@@ -112,6 +112,11 @@ def print_recipe_entry(region, rso, mem, load_base, img):
 
 def main():
     region = by_id(sys.argv[1])
+    if not region.rso():
+        # code in MEM2 from a release with no known .rso module (Metroid Prime 3, Super Mario
+        # Galaxy): nothing to recompile from the dump, and the build goes on (it's interpreted)
+        print(f'{region.game_id}: no .rso module known for this release: nothing to recompile from mem2_dump.bin')
+        return
     rso = open(region.rso(), 'rb').read()
     mem = open(region.dump('mem2_dump.bin'), 'rb').read()
     nsec, secoff = struct.unpack_from('>II', rso, 8)

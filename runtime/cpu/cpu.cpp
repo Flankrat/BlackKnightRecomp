@@ -686,8 +686,11 @@ extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
             }
         }
         // linked module code (above main.dol in MEM1, or in MEM2) and no module recompiled
-        // for this release: keep what the next build needs
-        if (s_rsoBegin == 0 && s_mods.empty() && s_rel.empty() && (addr >= 0x90000000 || (addr >= CODE_END && addr < 0x80000000 + MEM1_SIZE)))
+        // for this release: keep what the next build needs. In MEM1 only once the SDK has
+        // linked a module (its list at 0x800030C8): code a game loads its own way (NFS
+        // Underground's at 80A20824) gives tools/rel_dump.py nothing to recompile
+        if (s_rsoBegin == 0 && s_mods.empty() && s_rel.empty() &&
+            (addr >= 0x90000000 || (addr >= CODE_END && addr < 0x80000000 + MEM1_SIZE && Read32(0x800030C8) != 0)))
             SaveModuleDump(base, addr);
         static std::unordered_map<uint32_t, int> seen;
         if (seen[addr]++ == 0)
