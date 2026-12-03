@@ -145,6 +145,17 @@ PPC_OVERRIDE(OSLoadContext)
 
     if (target == self)
     {
+        // Inside a game's own exception vector (a page fault): its handler saved the
+        // interrupted registers in this thread's context and loads them back to return (Call
+        // of Duty 2's DSI handler). The real OSLoadContext restores them and its rfi goes back
+        // to the interrupted address, which ends the exception (Threads_VectorReturn).
+        // Returning to the caller instead ran its "b OSLoadContext" again, forever.
+        // (only a game's vector: irqVecRet is its interrupted address, 0 for the OS's path)
+        if (self->irqDepth > 0 && self->irqVecRet[self->irqDepth - 1] && (Read16(oc + 0x1A2) & 2))
+        {
+            PPC_ORIGINAL(OSLoadContext);
+            return;
+        }
         // Resuming our own saved context: the caller (SelectThread) simply returns.
         return;
     }
