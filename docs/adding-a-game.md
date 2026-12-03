@@ -659,7 +659,8 @@ DirectSound, the APU and input. Version 0.18.0 is the one this was set up with.
 - GameCube controllers: the PAD library is replaced (`runtime/input/pad_hle.cpp`) for games
   whose `game_addrs.txt` lists `PADInit`/`PADRead`/...; the SI ports themselves still
   report no controllers, so a game that talks to SI directly would see none.
-- `tools/tas/`: the TAS scripts are Black Knight's stages and missions.
+- `tools/tas/missions/`: the TAS mission scripts are Black Knight's (other games' TAS
+  scripts live outside the repository).
 - The `BKR_*` environment variables and CMake options keep their names (debugging aids).
-- The README's detailed sections and `.recomp.json` still describe Black Knight only. (The
-  release workflow, which needed the upstream's private build-input repository, was removed.)
+- The README's detailed sections still describe Black Knight first. (The release
+  workflow, which needed the upstream's private build-input repository, was removed.)

@@ -1,7 +1,12 @@
 # Linux
 
-The native Linux build (desktop Linux and the Steam Deck without Proton). Background and
-the choices behind it: [linux-native.md](linux-native.md).
+The native Linux build (desktop Linux and the Steam Deck without Proton).
+
+Why it renders through DXVK: the Direct3D 11 renderer is kept and runs on Vulkan through
+dxvk-native, with the generated HLSL compiled by vkd3d-shader (the compiler Wine and Proton
+use). That reuses the one renderer for both platforms; the other routes (SDL3's GPU API or
+plain Vulkan) would have meant rewriting the renderer and generating SPIR-V shaders, about
+three times the work. Everything else that differs is in `runtime/platform/linux`.
 
 ## How it is put together
 

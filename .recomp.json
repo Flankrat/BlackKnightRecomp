@@ -1,17 +1,20 @@
 {
   "$schema": "https://recomp.fyi/schema/v1.json",
-  "game": "Sonic and the Black Knight",
-  "project": "BlackKnightRecomp",
-  "wikidata": "Q2454500",
-  "system": "Wii",
+  "project": "RecompArch",
+  "system": ["GameCube", "Wii", "Xbox 360", "Xbox"],
   "type": "recomp",
-  "status": "released",
-  "targets": ["Windows"],
-  "toolchain": ["clang-cl", "CMake"],
+  "status": "in-progress",
+  "targets": ["Windows", "Linux"],
+  "toolchain": ["clang", "CMake"],
   "original": [
+    {"region": "USA", "serial": "GALE01"},
+    {"region": "USA", "serial": "G8ME01"},
     {"region": "USA", "serial": "RENE8P"},
     {"region": "Europe", "serial": "RENP8P"},
-    {"region": "Japan", "serial": "RENJ8P"}
+    {"region": "Japan", "serial": "RENJ8P"},
+    {"region": "USA", "serial": "RSBE01"},
+    {"region": "USA", "serial": "R8PE01"},
+    {"region": "USA", "serial": "RS9E8P"}
   ],
-  "notes": "v1.0.1: one exe plays the USA, Europe and Japan discs; fixes the black screen under Proton (tested with Proton Experimental, 10.0 and 9.0, not yet on a Steam Deck). Played with a controller, including Wii Remote tilt on the right stick; 60 FPS option, higher internal resolution, Dolphin-format HD texture packs."
+  "notes": "One static recompiler and runtime for several games, each built as its own program; the player installs their own disc and, for the GameCube/Wii games, the program builds the game's code on their PC, so nothing from any game is distributed. GameCube/Wii: Super Smash Bros. Melee, Paper Mario: The Thousand-Year Door, Sonic and the Black Knight (USA, Europe, Japan), Super Smash Bros. Brawl (with Project+ 3.x on the USA disc), Super Paper Mario, Sonic Riders: Zero Gravity. Xbox 360 / Xbox (separate core programs): Sonic Free Riders, Sonic Riders. Started as a fork of BlackKnightRecomp (Sonic and the Black Knight). Nothing released yet."
 }
