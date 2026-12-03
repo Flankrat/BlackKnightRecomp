@@ -10,6 +10,7 @@
 // the mod ('/'-separated, sorted) and content.
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct CodeModInfo
@@ -36,3 +37,14 @@ enum class CodeModBuild
 // Looks the mod folder up in the running release's "folder=fingerprint" list (the build
 // writes it, runtime/cpu/ppc_context.h PPCRegionCode::codeMods).
 CodeModBuild CodeMods_BuildState(const std::string& folder, const CodeModInfo& info);
+
+// The code mods that are on for this release (config.ini's mod list and switches, mod.ini
+// "releases"), in load order: what the game's code is built with
+std::vector<std::filesystem::path> CodeMods_EnabledDirs(const std::string& releaseId);
+// Which build of the game's code goes with these code mods (in load order): "" for none (the
+// plain game), else 12 hex digits of a hash of each one's "folder=fingerprint" in order, so
+// another set, order or version of a mod's code is another build (runtime/cpu/game_dll.cpp
+// keeps one library per set: switching back to a set built before needs no rebuild)
+std::string CodeMods_ProfileId(const std::vector<std::filesystem::path>& modDirs);
+// The same from each mod's folder name and fingerprint (CodeModInfo, already scanned)
+std::string CodeMods_ProfileIdOf(const std::vector<std::pair<std::string, std::string>>& folderFingerprints);

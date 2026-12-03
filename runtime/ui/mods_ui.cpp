@@ -10,6 +10,7 @@
 #include "../mods/mod_install.h"
 #include "../mods/mods.h"
 #include "../cpu/game_build.h"
+#include "../cpu/game_dll.h"
 #include "../game.h"
 #include "../net/http.h"
 #include "../platform/md5.h"
@@ -504,13 +505,18 @@ bool InstalledTab(SettingsHost host)
     // left out by building again)
     bool needsBuild = false;
     std::vector<fs::path> codeMods;   // on, in load order
+    std::vector<std::pair<std::string, std::string>> codeSet;   // their folders and fingerprints
     for (auto& m : s_mods)
     {
         auto c = s_code.find(m.folder);
         if (c == s_code.end() || !c->second.HasCode()) continue;
         bool on = m.enabled && m.forRelease;
         CodeModBuild state = CodeMods_BuildState(m.folder, c->second);
-        if (on) codeMods.push_back(m.dir);
+        if (on)
+        {
+            codeMods.push_back(m.dir);
+            codeSet.push_back({ m.folder, c->second.fingerprint });
+        }
         if (on ? state != CodeModBuild::BuiltIn : state != CodeModBuild::Missing) needsBuild = true;
     }
     if (needsBuild && host == SettingsHost::Launcher)
@@ -527,6 +533,28 @@ bool InstalledTab(SettingsHost host)
             ImGui::ProgressBar(frac, ImVec2(ImGui::GetFontSize() * 24, 0), b.total ? nullptr : "");
             ImGui::SameLine();
             if (ImGui::Button("Cancel")) GameBuild_Cancel();
+        }
+        // this set of code mods was built before (game_dll.h keeps one library per set): use it
+        // (a restart loads it) instead of building again
+        else if (const GameInfo* g = Game_Current();
+                 g && fs::exists(GameDll_PathFor(*g, CodeMods_ProfileIdOf(codeSet))) &&
+                 GameDll_PathFor(*g, CodeMods_ProfileIdOf(codeSet)) != GameDll_LoadedPath())
+        {
+            ImGui::BeginDisabled(s_job != nullptr);
+            if (ImGui::Button(codeMods.empty() ? "Use the game's own build" : "Use the build with these code mods"))
+            {
+                g_config.mods = Mods_Settings(s_mods);
+                Config_Save();   // the mod order and switches the restarted launcher loads by
+                LOG_INFO("mods: switching to {} (restarting)",
+                         GameDll_PathFor(*g, CodeMods_ProfileIdOf(codeSet)).filename().string());
+                Platform_Restart(false, false);
+            }
+            ImGui::EndDisabled();
+            Hover("The game's code was built with exactly these code mods before; the launcher opens again with "
+                  "that build (no rebuild).");
+            ImGui::SameLine();
+            ImGui::TextWrapped("A build with the code mods as they are set now (%zu on) is already there.",
+                               codeMods.size());
         }
         else
         {
@@ -556,6 +584,32 @@ bool InstalledTab(SettingsHost host)
                 ImGui::TextWrapped("It can't be rebuilt here: %s.", why.c_str());
             if (!b.ok && !b.message.empty())   // (a build that worked restarts the launcher)
                 ImGui::TextWrapped("The last build didn't work: %s", b.message.c_str());
+        }
+    }
+    // builds of the game's code for other sets of code mods (game_dll.h): kept so switching
+    // back needs no rebuild; about as big as the game's code each
+    if (const GameInfo* g = Game_Current(); g && host == SettingsHost::Launcher)
+    {
+        static uint64_t nextLook = 0, bytes = 0;
+        static size_t count = 0;
+        static std::string removeError;
+        if (Platform_TickMs() >= nextLook)   // (the folder, every 2 seconds)
+        {
+            nextLook = Platform_TickMs() + 2000;
+            count = GameDll_OtherBuilds(*g, &bytes).size();
+        }
+        if (count && !GameBuild_Peek().running)
+        {
+            ImGui::TextDisabled("%zu build(s) of the game's code for other code mods kept (%.1f GB), so switching back "
+                                "needs no rebuild.", count, bytes / 1073741824.0);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Remove them##otherbuilds"))
+            {
+                removeError.clear();
+                GameDll_RemoveOtherBuilds(*g, removeError);
+                nextLook = 0;
+            }
+            if (!removeError.empty()) ImGui::TextWrapped("They couldn't all be removed: %s", removeError.c_str());
         }
     }
     // texture packs installed from GameBanana

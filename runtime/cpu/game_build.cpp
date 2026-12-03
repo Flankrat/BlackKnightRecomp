@@ -139,7 +139,9 @@ bool GameBuild_Start(const GameInfo& game, std::string& error, const std::vector
         GameBuild_Available(error);
         return false;
     }
-    fs::path out = GameDll_Path(game), dir = out.parent_path(), log = GameBuild_Log(game);
+    // (with code mods: the library of that set of them, game_dll.h, so the plain game's and
+    // other sets' builds stay)
+    fs::path out = GameDll_Path(game, mods), dir = out.parent_path(), log = GameBuild_Log(game);
     std::error_code ec;
     fs::create_directories(dir, ec);
     s_progress = dir / (std::string(game.id) + "-build.progress");

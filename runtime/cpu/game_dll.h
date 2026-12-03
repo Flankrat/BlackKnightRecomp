@@ -8,11 +8,27 @@
 #include <filesystem>
 #include <string>
 
-// Where the game's library is: <user dir>/game_code/<game id>.dll (.so on Linux)
-std::filesystem::path GameDll_Path(const GameInfo& game);
-// Loads it (once; again only for another game) and returns its releases' code tables
-// (null-terminated); nullptr with a message if it is missing or unusable.
-const PPCRegionCode* const* GameDll_Load(const GameInfo& game, std::string& error);
+#include <vector>
+
+// Where the game's library is: <game folder>/game_code/<game id>.dll (.so on Linux) for the
+// plain game; built with code mods (in load order), <game id>-<profile>.dll, one library per
+// set of code mods (mods/code_mods.h CodeMods_ProfileId), so a set built before is used again
+// without a rebuild
+std::filesystem::path GameDll_Path(const GameInfo& game, const std::vector<std::filesystem::path>& codeMods = {});
+// The same by the set's profile (CodeMods_ProfileIdOf; "" for the plain game)
+std::filesystem::path GameDll_PathFor(const GameInfo& game, const std::string& profile);
+// Loads the library of the code mods that are on for this release (CodeMods_EnabledDirs),
+// else the plain game's when that set isn't built (the Mods tab then offers to build it), and
+// returns its releases' code tables (null-terminated); nullptr with a message if it is
+// missing or unusable. A library stays loaded once loaded (another one: after a restart).
+const PPCRegionCode* const* GameDll_Load(const GameInfo& game, const std::string& releaseId, std::string& error);
+// The library in use (empty before one is loaded)
+std::filesystem::path GameDll_LoadedPath();
+// The game's builds for other sets of code mods (<game id>-<profile>.dll, not the one in use),
+// and their size in bytes with their icons
+std::vector<std::filesystem::path> GameDll_OtherBuilds(const GameInfo& game, uint64_t* bytes = nullptr);
+// Removes those (and their icons); false with the reason if one couldn't be removed
+bool GameDll_RemoveOtherBuilds(const GameInfo& game, std::string& error);
 // Whether this game's loaded library was made from other build scripts, recipes or runtime
 // headers than this program (tools/code_stamp.py): it still runs, and the launcher offers to
 // build it again. False when it isn't loaded or this program was built without stamps.

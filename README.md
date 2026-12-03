@@ -307,7 +307,12 @@ Attach that folder to a bug report: it holds nothing from the game itself.
   <library> --mod <folder>` yourself (repeat `--mod` for several, in load order). The button
   builds the library again with the code mods that are on (a few minutes, with a progress
   bar; nothing to install: it uses the build tools shipped with the program), then the
-  launcher opens again with the new code. A code mod can
+  launcher opens again with the new code. Each set of code mods gets a library of its own
+  (`game_code/<game>-<12 hex digits>.dll`, named after the mods that are on, their order and
+  their code), and the game's own build stays: turning code mods off, or back to a set that
+  was built before, needs no rebuild (the Mods tab's **Use the build with these code mods**
+  restarts the launcher with it). The builds kept for other sets are listed there with
+  **Remove them**. A code mod can
   have a replacement `sys/main.dol` (or `main.dol`), patches for it (`main.dol.bps|ups|ips|xdelta`, or an unnamed `.bps`/`.ups`
   matched by its checksum, at the top or in `patches/`), replacements or patches for the
   code modules the game loads (`.rel`/`.rso` files, e.g. `rel/aaa.rel.xdelta`: the build

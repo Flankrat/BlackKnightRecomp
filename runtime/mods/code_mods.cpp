@@ -1,7 +1,9 @@
 // Code parts of a mod and whether the program was built with them (see code_mods.h; the
 // same rules as tools/code_mods.py, which the build uses).
 #include "code_mods.h"
+#include "mods.h"
 #include "patch_apply.h"
+#include "../config.h"
 #include "../cpu/ppc_context.h"
 #include "../platform/sha1.h"
 #include "../region.h"
@@ -166,6 +168,35 @@ CodeModInfo CodeMods_Scan(const fs::path& modDir)
         for (uint8_t b : out) info.fingerprint += std::format("{:02x}", b);
     }
     return info;
+}
+
+std::vector<fs::path> CodeMods_EnabledDirs(const std::string& releaseId)
+{
+    std::vector<fs::path> dirs;
+    for (const ModInfo& m : Mods_Scan(Mods_Roots(g_config.modsDir), g_config.mods, releaseId))
+        if (m.enabled && m.forRelease && CodeMods_Scan(m.dir).HasCode()) dirs.push_back(m.dir);
+    return dirs;
+}
+
+std::string CodeMods_ProfileIdOf(const std::vector<std::pair<std::string, std::string>>& folderFingerprints)
+{
+    if (folderFingerprints.empty()) return "";
+    // FNV-1a 64 over "folder=fingerprint\n" per mod, in load order (the build's codeMods lines)
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (const auto& [folder, fingerprint] : folderFingerprints)
+        for (char c : folder + "=" + fingerprint + "\n")
+        {
+            h ^= (uint8_t)c;
+            h *= 0x100000001b3ull;
+        }
+    return std::format("{:012x}", h >> 16);
+}
+
+std::string CodeMods_ProfileId(const std::vector<fs::path>& modDirs)
+{
+    std::vector<std::pair<std::string, std::string>> parts;
+    for (const fs::path& d : modDirs) parts.push_back({ Utf8(d.filename()), CodeMods_Scan(d).fingerprint });
+    return CodeMods_ProfileIdOf(parts);
 }
 
 CodeModBuild CodeMods_BuildState(const std::string& folder, const CodeModInfo& info)

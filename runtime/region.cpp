@@ -39,7 +39,8 @@ bool Region_Select(const std::string& gameId, std::string& error)
         return false;
     }
     // the release's code, in its game's library (built on this PC, cpu/game_dll.cpp)
-    const PPCRegionCode* const* codes = GameDll_Load(*rel->gameInfo, error);
+    // (the build with the code mods that are on for this release, if there is one)
+    const PPCRegionCode* const* codes = GameDll_Load(*rel->gameInfo, gameId, error);
     if (!codes) return false;
     const PPCRegionCode* code = nullptr;
     std::string built;

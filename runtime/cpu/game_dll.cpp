@@ -4,6 +4,7 @@
 #include "game_dll.h"
 #include "../game_addrs.h"
 #include "../game_folder.h"
+#include "../mods/code_mods.h"
 #include "../log.h"
 #include "../platform/platform.h"
 
@@ -47,9 +48,11 @@ uint32_t s_delta[PPC_MAX_DELTAS];
 uint32_t s_modDelta[PPC_MAX_MOD_DELTAS];
 uint32_t s_frameRate[1] = {30};
 
-// the loaded libraries by game (kept until the program ends: their code tables stay in use)
-std::map<std::string, const PPCGameModule*> s_loaded;
+// the loaded libraries by path (kept until the program ends: their code tables stay in use)
+std::map<std::filesystem::path, const PPCGameModule*> s_loaded;
 const PPCGameModule* s_current = nullptr;   // the one the runtime uses now
+std::filesystem::path s_currentPath;
+const GameInfo* s_currentGame = nullptr;
 
 // the runtime's override of a game function, by name ("ovr_OSReport"; game_addrs.h)
 PPCFunc FindOverride(const char* name)
@@ -97,27 +100,98 @@ void UseVars(const PPCGuestVars& vars)
 extern "C" PPCGuestVars g_ppcGuest = {s_irqPending, s_tasProbe, s_options, s_release,
                                       s_delta, s_modDelta, s_frameRate};
 
-std::filesystem::path GameDll_Path(const GameInfo& game)
+std::filesystem::path GameDll_PathFor(const GameInfo& game, const std::string& profile)
 {
 #ifdef _WIN32
     const char* ext = ".dll";
 #else
     const char* ext = ".so";
 #endif
-    // the game's own folder in the hub (games/<game>/game_code/), else next to the exe
-    return GameFolder_Of(game) / "game_code" / (std::string(game.id) + ext);
+    // the game's own folder in the hub (games/<game>/game_code/), else next to the exe; a
+    // build with code mods has the set's profile in its name
+    return GameFolder_Of(game) / "game_code" / (std::string(game.id) + (profile.empty() ? "" : "-" + profile) + ext);
 }
 
-const PPCRegionCode* const* GameDll_Load(const GameInfo& game, std::string& error)
+std::filesystem::path GameDll_Path(const GameInfo& game, const std::vector<std::filesystem::path>& codeMods)
 {
-    if (auto it = s_loaded.find(game.id); it != s_loaded.end())
+    return GameDll_PathFor(game, CodeMods_ProfileId(codeMods));
+}
+
+std::filesystem::path GameDll_LoadedPath() { return s_currentPath; }
+
+std::vector<std::filesystem::path> GameDll_OtherBuilds(const GameInfo& game, uint64_t* bytes)
+{
+    namespace fs = std::filesystem;
+    fs::path plain = GameDll_Path(game);
+    std::string prefix = std::string(game.id) + "-";
+    std::vector<fs::path> out;
+    if (bytes) *bytes = 0;
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(plain.parent_path(), ec))
+    {
+        fs::path p = e.path();
+        std::string name = p.filename().string();
+        // <game id>-<12 hex digits>.dll: a build with code mods (not <id>-build.log and the like)
+        if (p.extension() != plain.extension() || name.rfind(prefix, 0) != 0 || p.stem().string().size() != prefix.size() + 12)
+            continue;
+        if (!s_currentPath.empty() && fs::equivalent(p, s_currentPath, ec)) continue;
+        out.push_back(p);
+        if (bytes)
+            for (const char* ext : { "", ".ico", ".png" })
+            {
+                fs::path f = *ext ? fs::path(p).replace_extension(ext) : p;
+                if (fs::exists(f, ec)) *bytes += fs::file_size(f, ec);
+            }
+    }
+    return out;
+}
+
+bool GameDll_RemoveOtherBuilds(const GameInfo& game, std::string& error)
+{
+    namespace fs = std::filesystem;
+    for (const fs::path& p : GameDll_OtherBuilds(game))
+        for (const char* ext : { "", ".ico", ".png" })
+        {
+            fs::path f = *ext ? fs::path(p).replace_extension(ext) : p;
+            std::error_code ec;
+            fs::remove(f, ec);
+            if (ec)
+            {
+                error = std::format("cannot remove {} ({})", f.string(), ec.message());
+                return false;
+            }
+        }
+    LOG_INFO("game code: removed the builds for other code mods of {}", game.id);
+    return true;
+}
+
+const PPCRegionCode* const* GameDll_Load(const GameInfo& game, const std::string& releaseId, std::string& error)
+{
+    // the build with the code mods that are on, else the plain game's
+    std::vector<std::filesystem::path> mods = CodeMods_EnabledDirs(releaseId);
+    std::filesystem::path path = GameDll_Path(game, mods);
+    std::error_code ec;
+    if (!mods.empty())
+    {
+        std::string names;
+        for (const auto& d : mods) names += (names.empty() ? "" : ", ") + d.filename().string();
+        LOG_INFO("game code: code mods on for {}: {} (build {})", releaseId, names, path.filename().string());
+    }
+    if (!mods.empty() && !std::filesystem::exists(path, ec))
+    {
+        LOG_INFO("game code: no build with the {} code mod(s) that are on ({}); using the game's own", mods.size(),
+                 path.filename().string());
+        path = GameDll_Path(game);
+    }
+    if (auto it = s_loaded.find(path); it != s_loaded.end())
     {
         UseVars(it->second->vars);
         s_current = it->second;
+        s_currentPath = path;
+        s_currentGame = &game;
         return it->second->codes;
     }
-    std::filesystem::path path = GameDll_Path(game);
-    if (!std::filesystem::exists(path))
+    if (!std::filesystem::exists(path, ec))
     {
         error = std::format("the game's code is not built yet ({})", path.string());
         return nullptr;
@@ -148,9 +222,11 @@ const PPCRegionCode* const* GameDll_Load(const GameInfo& game, std::string& erro
         error = std::format("the game's code ({}): {}", path.string(), m->error);
     if (!error.empty()) return nullptr;   // (left loaded: unloading code that ran is not worth the risk)
     LOG_INFO("game code: {} ({})", path.string(), m->codeStamp ? m->codeStamp : "no stamp");
-    s_loaded[game.id] = m;
+    s_loaded[path] = m;
     UseVars(m->vars);
     s_current = m;
+    s_currentPath = path;
+    s_currentGame = &game;
     if (GameDll_Outdated(game))
         LOG_WARN("game code: made from other scripts or recipes than this program; build it again");
     return m->codes;
@@ -158,8 +234,9 @@ const PPCRegionCode* const* GameDll_Load(const GameInfo& game, std::string& erro
 
 bool GameDll_Outdated(const GameInfo& game)
 {
-    auto it = s_loaded.find(game.id);
-    if (it == s_loaded.end()) return false;
+    // the library in use, if it is this game's
+    auto it = s_loaded.find(s_currentPath);
+    if (it == s_loaded.end() || s_currentGame != &game) return false;
     for (const CodeStamp* s = g_codeStamps; s->game; s++)
         if (!std::strcmp(s->game, game.id))
             return !it->second->codeStamp || std::strcmp(s->stamp, it->second->codeStamp) != 0;
@@ -175,7 +252,13 @@ std::filesystem::path GameDll_IconPath(const char* ext)
     const GameInfo* game = Game_Current();
     if (!game && kGameCount == 1) game = kGames[0];
     if (!game) return {};
-    std::filesystem::path p = GameDll_Path(*game).replace_extension(ext);
+    // next to the library in use (a build with code mods has its own), else the plain game's
     std::error_code ec;
-    return std::filesystem::exists(p, ec) ? p : std::filesystem::path();
+    for (std::filesystem::path lib : { s_currentGame == game ? s_currentPath : std::filesystem::path(), GameDll_Path(*game) })
+    {
+        if (lib.empty()) continue;
+        std::filesystem::path p = lib.replace_extension(ext);
+        if (std::filesystem::exists(p, ec)) return p;
+    }
+    return {};
 }
