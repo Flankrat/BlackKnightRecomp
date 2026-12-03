@@ -1,7 +1,7 @@
-# Build check on every push and pull request: Windows (MSVC) and Linux (clang), with
-# stand-in game code instead of recompiled game code (there is no game data on the runners),
-# so the whole runtime compiles and links. Also runs recomparch_mods_test, and on Windows a
-# start-up smoke test. The release workflow (release.yml) builds the real thing.
+# Build check on every push and pull request: Windows (MSVC) and Linux (clang). The program
+# holds no game code, so it builds as it is; a stand-in game code library (no game data on
+# the runners) checks tools/build_game_dll.py and the freestanding library build. Also runs
+# the C++ tests, and on Windows a start-up smoke test.
 name: CI
 
 on:
@@ -35,7 +35,7 @@ jobs:
         run: |
           sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           sudo apt-get update
-          sudo apt-get install -y clang-15 g++-13 ninja-build bison flex libjson-perl libvulkan-dev \
+          sudo apt-get install -y clang-15 lld-15 g++-13 ninja-build bison flex libjson-perl libvulkan-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
             libxfixes-dev libxinerama-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev libgl-dev \
             libdrm-dev libgbm-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev \
@@ -70,6 +70,28 @@ jobs:
             sleep 30
           done
           exit 1
+
+      # A game code library from a stand-in generated folder (no releases, no overrides): the
+      # freestanding compile of ppc_context.h and game_dll_support.cpp, the link without a C
+      # library, the exported entry point and the compiled-in stamp (tools/code_stamp.py)
+      - name: Stand-in game code library
+        run: |
+          gen=build/ci_stub_generated
+          mkdir -p $gen
+          printf '%s\n' '#include "ppc_context.h"' \
+            'extern "C" const PPCRegionCode* const g_ppcGameCodes[] = { nullptr };' \
+            'extern "C" const PPCHostOverride g_ppcHostOverrides[] = { { nullptr, nullptr } };' > $gen/ppc_regions.cpp
+          echo ppc_regions.cpp > $gen/sources.txt
+          echo 0123456789abcdef > $gen/stamp.txt
+          if [ "$RUNNER_OS" = Linux ]; then lib=build/ci_stub.so; llvm="--llvm /usr/lib/llvm-15/bin"; else lib=build/ci_stub.dll; llvm=""; fi
+          python tools/build_game_dll.py --game ci_stub --generated $gen --out $lib $llvm
+          python - "$lib" <<'PY'
+          import sys
+          data = open(sys.argv[1], 'rb').read()
+          for want in (b'RecompGame_Init', b'gen:0123456789abcdef lib:'):
+              assert want in data, f'{want!r} is not in {sys.argv[1]}'
+          print(f'{sys.argv[1]}: {len(data)} bytes, entry point and stamp present')
+          PY
 
       - name: recomparch_mods_test
         run: out/recomparch_mods_test
