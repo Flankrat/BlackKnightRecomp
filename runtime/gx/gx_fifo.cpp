@@ -10,6 +10,7 @@
 #include <cstring>
 #include <mutex>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 GXState g_gx;
@@ -185,6 +186,7 @@ static std::atomic<bool> s_breakHit{ false };
 // frame's token made that never true again.
 static std::atomic<int64_t> s_gpStopAt{ -1 };
 static void GX_KickGPU();   // the GP may read on: process what it holds (GPU thread section)
+static void FeedGPFifo();   // the GP's FIFO is one the CPU filled in RAM: hand its commands over
 static std::recursive_mutex s_breakMutex;
 static uint32_t s_gatherCount = 0;                // bytes in the current 32-byte burst
 
@@ -300,6 +302,8 @@ void CP_Write16(uint32_t off, uint16_t v)
         // interrupt handler turns it off before calling the game's callback)
         uint16_t old = s_cpRegs[1];
         s_cpRegs[1] = v;
+        // GP reads switched on (GXSetGPFifo ends with it): a FIFO the CPU filled in RAM
+        if ((v & 1) && !(old & 1)) FeedGPFifo();
         if ((v & 2) && !(old & 2)) CP_ArmBreakpoint();
         else if (!(v & 2))
         {
@@ -709,6 +713,65 @@ static inline bool RecordingToRAM()
     return piBase && s_cpFifoBase && piBase != (s_cpFifoBase & 0x1FFFFFE0);
 }
 
+// Bytes for the GP's command stream (the CPU thread; in order with the gather pipe's).
+static void ToStream(const uint8_t* b, size_t n)
+{
+    if (s_threadStarted)
+    {
+        // (in pieces: a FIFO handed over from RAM can be bigger than the ring)
+        while (n)
+        {
+            size_t part = std::min<size_t>(n, RING_SIZE / 2);
+            while (s_localW + part - s_ringR.load(std::memory_order_acquire) > RING_SIZE)
+            {
+                Publish();
+                s_gpuWake->Set();
+                s_cpuWaiting++;
+                s_cpuWake->Wait(1);
+                s_cpuWaiting--;
+            }
+            size_t off = s_localW % RING_SIZE;
+            if (off + part <= RING_SIZE) memcpy(s_ring + off, b, part);
+            else for (size_t i = 0; i < part; i++) s_ring[(s_localW + i) % RING_SIZE] = b[i];
+            s_localW += part;
+            b += part;
+            n -= part;
+            s_streamW += (int64_t)part;   // stream position, for the FIFO breakpoint
+        }
+    }
+    else
+    {
+        s_fifo.insert(s_fifo.end(), b, b + n);
+        s_fifoAppended += (int64_t)n;
+        s_streamW += (int64_t)n;
+    }
+}
+
+// FIFOs in RAM the CPU wrote commands into while the GP read another one (their base
+// addresses). A display list is one; so is the other FIFO of a game that keeps two, the CPU
+// filling one while the GP reads the other and swapping them every frame (Digimon Rumble
+// Arena 2). Our GP doesn't read RAM, so when such a FIFO becomes the GP's (GP reads switched
+// on, CP control bit 0), its commands from the read to the write pointer are handed to it
+// then (FeedGPFifo).
+static std::unordered_set<uint32_t> s_writtenFifos;
+
+static void FeedGPFifo()
+{
+    uint32_t base = s_cpFifoBase & 0x1FFFFFE0;
+    if (!s_writtenFifos.erase(base)) return;   // nothing the GP hasn't had already
+    uint32_t end = s_cpFifoEnd & 0x1FFFFFE0, r = s_cpRptr & 0x1FFFFFE0, w = s_cpWptr & 0x1FFFFFE0;
+    static int logs = 0;
+    if (logs < 4) { logs++; LOG_INFO("GX: the GP reads the FIFO at {:08x} the CPU filled: {:08x}-{:08x} (end {:08x})", base, r, w, end); }
+    auto feed = [](uint32_t from, uint32_t to) {
+        if (to > from && PhysRangeOk(from, to - from)) ToStream(PhysPtr(from), to - from);
+    };
+    if (r <= w) feed(r, w);
+    else { feed(r, end + 32); feed(base, w); }   // wrapped at the end (its last 32 bytes included)
+    s_cpRptr = s_cpWptr;
+    if (s_threadStarted) Publish();
+    else ProcessFifo();
+}
+
 static inline void Gather(const uint8_t* b, int n)
 {
     // Our gather bytes are forwarded immediately, so a FIFO switch starts with an
@@ -724,6 +787,7 @@ static inline void Gather(const uint8_t* b, int n)
     }
     if (rec)
     {
+        s_writtenFifos.insert(dest & 0x1FFFFFE0);
         uint32_t w = PI_GetFifoWptr() + s_gatherCount;
         if (PhysRangeOk(w, n))   // (a display list buffer outside RAM: nothing to write to)
             for (int i = 0; i < n; i++) *PhysPtr(w + i) = b[i];
@@ -735,27 +799,7 @@ static inline void Gather(const uint8_t* b, int n)
         }
         return;
     }
-    if (s_threadStarted)
-    {
-        while (s_localW + n - s_ringR.load(std::memory_order_acquire) > RING_SIZE)
-        {
-            Publish();
-            s_gpuWake->Set();
-            s_cpuWaiting++;
-            s_cpuWake->Wait(1);
-            s_cpuWaiting--;
-        }
-        size_t off = s_localW % RING_SIZE;
-        if (off + n <= RING_SIZE) memcpy(s_ring + off, b, n);
-        else for (int i = 0; i < n; i++) s_ring[(s_localW + i) % RING_SIZE] = b[i];
-        s_localW += n;
-    }
-    else
-    {
-        s_fifo.insert(s_fifo.end(), b, b + n);
-        s_fifoAppended += n;
-    }
-    s_streamW += n;   // stream position, for the FIFO breakpoint
+    ToStream(b, (size_t)n);
     s_gatherCount += n;
     if (s_gatherCount >= 32)
     {

@@ -156,6 +156,20 @@ static void WatchdogThread()
             // where the interpreter last was says which guest code that is)
             extern volatile uint32_t g_interpPC;
             LOG_INFO("watchdog: no new frames; guest at: {}; interpreter last at {:08x}", s, (uint32_t)g_interpPC);
+            // BKR_PEEK=<address>[,<address>...]: those guest words too (what a hung game waits on)
+            if (const char* peek = getenv("BKR_PEEK"))
+            {
+                std::string words;
+                for (const char* p = peek; *p;)
+                {
+                    char* end;
+                    uint32_t a = (uint32_t)strtoul(p, &end, 16);
+                    if (end == p) break;
+                    if (PhysRangeOk(a & 0x1FFFFFFF, 4)) words += std::format(" [{:08x}]={:08x}", a, Read32(a | 0x80000000));
+                    p = *end == ',' ? end + 1 : end;
+                }
+                LOG_INFO("  peek:{}", words);
+            }
             LOG_INFO("  exceptions: ext={} dec={}  PI cause={:08x} mask={:08x}  VI fields={}  curThread={:08x}", g_excCount[4], g_excCount[8],
                      PI_Read32(0), PI_Read32(4), g_viFieldCount, Read32(0x800000E4));
             extern uint16_t VI_Read16(uint32_t off);
