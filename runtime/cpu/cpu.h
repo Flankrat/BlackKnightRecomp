@@ -23,9 +23,11 @@ bool Cpu_IsRecompiledModuleCode(uint32_t addr);
 // addr is in the code of a linked module that runs recompiled: its name and the address
 // it was recompiled at (stand-in address, tools/rel_modules.py)
 bool Cpu_ModuleStandIn(uint32_t addr, const char** name, uint32_t* standIn);
-// main.dol's code at addr comes right after a bl: a place a call returns to, which a
-// longjmp-like jump can land on too (discovered.cpp doesn't note those for the build)
-bool Cpu_IsReturnPoint(uint32_t addr);
+// main.dol's code at addr, reached with lr, is a place a call returns to rather than a
+// function start: it comes right after a bl, and lr comes after a bl to somewhere else (a
+// longjmp-like jump that restored a saved lr, or an exception's return); discovered.cpp
+// doesn't note those for the build
+bool Cpu_IsReturnPoint(uint32_t addr, uint32_t lr);
 // The function a guest code address is in, by the recipe's symbols, for crash and hang
 // reports: "OSReport+0x1c", "sora_melee: ftEntry::update+0x8" for a module recompiled for any
 // load address, "sora_melee+0x1a40" when it has no name there; "" when nothing is known

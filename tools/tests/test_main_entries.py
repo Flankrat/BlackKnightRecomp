@@ -53,19 +53,28 @@ class MainEntriesTest(unittest.TestCase):
         self.assertEqual(build_generated.discovered_main(r, b''), {0x80005000, 0x80006000})
 
     def test_return_point_left_out(self):
-        # an address right after a bl is a place a call returns to (a longjmp-like jump lands
-        # there): not a function start; one after a plain b still counts
+        # right after a bl, reached from a bl to somewhere else (a longjmp-like jump lands
+        # there): a place a call returns to, not a function start. Right after a bl but
+        # called through a pointer (blrl): a function start. After a plain b: one too
         dol = bytearray(0x100 + 0xC000)
         dol[0x00:0x04] = (0x100).to_bytes(4, 'big')          # section 0's file offset
         dol[0x48:0x4C] = (0x80004000).to_bytes(4, 'big')     # its address
         dol[0x90:0x94] = (0xC000).to_bytes(4, 'big')         # its size
-        dol[0x100 + 0x1FFC:0x100 + 0x2000] = (0x4BFFF231).to_bytes(4, 'big')   # bl before 80006000
-        dol[0x100 + 0x2FFC:0x100 + 0x3000] = (0x48000010).to_bytes(4, 'big')   # b before 80007000
+
+        def put(addr, word):
+            dol[0x100 + addr - 0x80004000:0x100 + addr - 0x80004000 + 4] = word.to_bytes(4, 'big')
+        put(0x80005FFC, 0x4BFFFF05)   # bl before 80006000
+        put(0x800072B0, 0x4BFFFF51)   # bl 80007200 (not 80006000): lr 800072B4
+        put(0x80007FFC, 0x48000010)   # b before 80008000
+        put(0x80008FFC, 0x4BFFF005)   # bl before 80009000
+        put(0x80009100, 0x4E800021)   # blrl: lr 80009104
         with open(os.path.join(self.dir, 'recomp_discovered.txt'), 'w') as fp:
             fp.write('80006000 main lr=800072b4\n'
-                     '80007000 main lr=80574884\n')
+                     '80008000 main lr=80574884\n'
+                     '80009000 main lr=80009104\n')
         r = self.region(['80005000'])
-        self.assertEqual(build_generated.discovered_main(r, bytes(dol)), {0x80005000, 0x80007000})
+        self.assertEqual(build_generated.discovered_main(r, bytes(dol)), {0x80005000, 0x80008000, 0x80009000})
+        self.assertEqual(build_generated.bl_target(bytes(dol), 0x800072B0), 0x80007200)
 
 
 if __name__ == '__main__':

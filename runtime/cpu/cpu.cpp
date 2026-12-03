@@ -269,17 +269,33 @@ static bool InLinkedModule(uint32_t addr)
 // The recompiled code can't see such a write: icbi tells us where to look.
 static std::vector<std::pair<uint32_t, std::vector<uint8_t>>> s_origText;   // main.dol's code as built
 static std::unordered_set<uint32_t> s_patchNoted;
-// main.dol's code at addr comes right after a bl (as built): a place a call returns to
-bool Cpu_IsReturnPoint(uint32_t addr)
+// main.dol's word at a as built (0 outside its code)
+static uint32_t OriginalAt(uint32_t a)
 {
     for (auto& [s, d] : s_origText)
-        if (addr >= s + 4 && addr + 4 <= s + d.size())
+        if (a >= s && a + 4 <= s + d.size())
         {
-            const uint8_t* p = d.data() + (addr - 4 - s);
-            uint32_t w = (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
-            return (w >> 26) == 18 && (w & 3) == 1;   // bl (not ba / b)
+            const uint8_t* p = d.data() + (a - s);
+            return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
         }
-    return false;
+    return 0;
+}
+
+// a bl (not b / ba / bla): its target, else 0
+static uint32_t BlTarget(uint32_t at, uint32_t w)
+{
+    if ((w >> 26) != 18 || (w & 3) != 1) return 0;
+    return at + (uint32_t)(((int32_t)(w << 6)) >> 6 & ~3);
+}
+
+bool Cpu_IsReturnPoint(uint32_t addr, uint32_t lr)
+{
+    // right after a bl, and the code that came here was a bl to somewhere else (not an
+    // indirect call: a constructor table's blrl calls real function starts that can follow
+    // a function ending in a bl)
+    if (!BlTarget(addr - 4, OriginalAt(addr - 4))) return false;
+    uint32_t caller = BlTarget(lr - 4, OriginalAt(lr - 4));
+    return caller != 0 && caller != addr;
 }
 
 void Cpu_SetOriginalCode(uint32_t addr, const uint8_t* data, uint32_t size)

@@ -128,26 +128,46 @@ def discovered_main(r, dol_bytes):
                 continue
             try:
                 a = int(parts[0], 16)
+                lr = next((int(p[3:], 16) for p in parts[2:] if p.startswith('lr=')), 0)
             except ValueError:
                 continue
-            if not a & 3 and any(s <= a < s + n for s, n in text) and not return_point(dol_bytes, a):
+            if not a & 3 and any(s <= a < s + n for s, n in text) and not return_point(dol_bytes, a, lr):
                 found.add(a)
     return found
 
 
-def return_point(dol_bytes, a):
-    """The word before main.dol's address a is a bl: a place a call returns to. The
+def dol_word(dol_bytes, a):
+    """main.dol's word at address a in its code sections (None outside them)."""
+    for i in range(7):   # the code sections: file offsets, addresses, sizes
+        off, addr, size = (int.from_bytes(dol_bytes[o + 4 * i:o + 4 * i + 4], 'big') for o in (0x00, 0x48, 0x90))
+        if size and addr <= a and a + 4 <= addr + size:
+            return int.from_bytes(dol_bytes[off + a - addr:off + a - addr + 4], 'big')
+    return None
+
+
+def bl_target(dol_bytes, at):
+    """The target of the bl at main.dol's address at (None if it isn't a bl)."""
+    w = dol_word(dol_bytes, at)
+    if w is None or w >> 26 != 18 or w & 3 != 1:   # bl (not b / ba / bla)
+        return None
+    off = w & 0x03FFFFFC
+    return (at + off - (0x04000000 if off & 0x02000000 else 0)) & 0xFFFFFFFF
+
+
+def return_point(dol_bytes, a, lr):
+    """main.dol's address a, reached with lr, is a place a call returns to rather than a
+    function start: right after a bl, and lr comes after a bl to somewhere else. The
     interpreter reaches such a place when a longjmp-like jump restores a saved lr (Star Wars:
     The Clone Wars' context switch lands on 800064D0, inside the function that saved it), or
-    when an exception returns there; it isn't a function start. Recompiled as one, its blr
-    would return to the jump instead of to the saved lr, so the program keeps interpreting
-    it (older programs noted such addresses; runtime/cpu/discovered.cpp no longer does)."""
-    for i in range(7):   # main.dol's code sections: file offsets, addresses, sizes
-        off, addr, size = (int.from_bytes(dol_bytes[o + 4 * i:o + 4 * i + 4], 'big') for o in (0x00, 0x48, 0x90))
-        if size and addr + 4 <= a < addr + size:
-            w = int.from_bytes(dol_bytes[off + a - 4 - addr:off + a - addr], 'big')
-            return w >> 26 == 18 and w & 3 == 1   # bl (not b / ba / bla)
-    return False
+    when an exception returns there. Recompiled as a function, its blr would return to the
+    jump instead of to the saved lr, so the program keeps interpreting it (older programs
+    noted such addresses; runtime/cpu/discovered.cpp no longer does). Code called through
+    a pointer (blrl/bctrl) is a function start even right after a bl: Digimon Rumble Arena
+    2's constructors, called from a table."""
+    if bl_target(dol_bytes, a - 4) is None:
+        return False
+    caller = bl_target(dol_bytes, lr - 4)
+    return caller is not None and caller != a
 
 
 def modules_up_to_date(r, m):
