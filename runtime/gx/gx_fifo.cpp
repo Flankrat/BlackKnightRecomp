@@ -350,6 +350,7 @@ static void LoadIndexedXF(int array, uint32_t word)
     uint32_t addr = word & 0xFFF;
     uint32_t base = g_gx.cp[CP_ARRAY_BASE + array];
     uint32_t stride = g_gx.cp[CP_ARRAY_STRIDE + array];
+    if (!PhysRangeOk(base + index * stride, 4 * size)) return;   // outside RAM: nothing to load
     const uint8_t* src = PhysPtr(base + index * stride);
     Render_Flush();
     for (uint32_t i = 0; i < size; i++)
@@ -418,6 +419,14 @@ static void CallDisplayList(uint32_t addr, uint32_t size)
 {
     s_curDL = addr;
     s_curDLSize = size;
+    // a display list outside RAM (a corrupt command stream: NFS Hot Pursuit 2 called one at
+    // 01C008E0, past the 24 MiB) has nothing to run; reading it crashed the program
+    if (!PhysRangeOk(addr, size))
+    {
+        static int warned = 0;
+        if (warned++ < 4) LOG_WARN("GX: display list at {:08x} ({:x} bytes) is outside RAM: skipped", addr, size);
+        return;
+    }
     const uint8_t* p = PhysPtr(addr);
     RunCommands(p, size, true);
 }
@@ -689,7 +698,8 @@ static inline void Gather(const uint8_t* b, int n)
     if (rec)
     {
         uint32_t w = PI_GetFifoWptr() + s_gatherCount;
-        for (int i = 0; i < n; i++) *PhysPtr(w + i) = b[i];
+        if (PhysRangeOk(w, n))   // (a display list buffer outside RAM: nothing to write to)
+            for (int i = 0; i < n; i++) *PhysPtr(w + i) = b[i];
         s_gatherCount += n;
         if (s_gatherCount >= 32)
         {

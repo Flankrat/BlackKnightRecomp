@@ -1216,7 +1216,7 @@ static ID3D11ShaderResourceView* GetTexture(int map, uint32_t* outW, uint32_t* o
     if (ec != s_efbCopies.end())
     {
         TexEntry& e = ec->second;
-        if (e.hashedFrame == s_frame || e.ramHash == Hash64(PhysPtr(addr), e.ramSize))
+        if (e.hashedFrame == s_frame || (PhysRangeOk(addr, e.ramSize) && e.ramHash == Hash64(PhysPtr(addr), e.ramSize)))
         {
             e.lastFrame = s_frame;
             e.hashedFrame = s_frame;
@@ -1253,6 +1253,8 @@ static ID3D11ShaderResourceView* GetTexture(int map, uint32_t* outW, uint32_t* o
             lh = std::max(1u, lh / 2);
         }
     }
+    // a texture outside RAM (a corrupt address) has nothing to read: no texture
+    if (!PhysRangeOk(addr, total)) return nullptr;
     const uint8_t* src = PhysPtr(addr);
     bool isCI = fmt == TF_C4 || fmt == TF_C8 || fmt == TF_C14X2;
     uint64_t key0 = (uint64_t)addr | ((uint64_t)fmt << 32) | ((uint64_t)w << 36) | ((uint64_t)h << 47) | ((uint64_t)(levels > 1) << 58) | ((uint64_t)isCI << 59);
@@ -1965,7 +1967,7 @@ void Render_OnBP(uint32_t reg, uint32_t oldValue, uint32_t newValue)
         uint32_t ramAddr = GxRamAddr(g_gx.bp[0x64]);
         uint32_t tmemAddr = (newValue & 0x3FF) << 9;
         uint32_t count = ((newValue >> 10) & 0x7FF) * 32;
-        if (tmemAddr + count <= sizeof(s_tmem))
+        if (tmemAddr + count <= sizeof(s_tmem) && PhysRangeOk(ramAddr, count))   // (outside RAM: nothing)
             memcpy(s_tmem + tmemAddr, PhysPtr(ramAddr), count);
         return;
     }
@@ -2277,7 +2279,7 @@ static void DoEFBCopy()
         // remember the RAM content so later CPU-side uploads invalidate the copy
         static const uint32_t bppTable[16] = { 4, 8, 8, 16, 16, 16, 32, 8, 8, 8, 8, 16, 16, 16, 16, 16 };
         e.ramSize = std::max<uint32_t>(32, tw * th * bppTable[fmt & 15] / 8);
-        e.ramHash = Hash64(PhysPtr(destAddr), e.ramSize);
+        e.ramHash = PhysRangeOk(destAddr, e.ramSize) ? Hash64(PhysPtr(destAddr), e.ramSize) : 0;
         e.hashedFrame = s_frame;
         e.efbCopy = true;
         e.copySeq = ++s_copySeq;   // a texture-size view of it (PaddedCopy) needs refreshing

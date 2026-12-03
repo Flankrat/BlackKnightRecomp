@@ -89,7 +89,29 @@ struct Array
 {
     const uint8_t* base;
     uint32_t stride;
+    const uint8_t* end;   // the end of the RAM the array is in: an index past it reads zeros
 };
+
+// what an index outside RAM reads (a corrupt array address or index would otherwise read
+// unmapped host memory and crash the program; NFS Hot Pursuit 2's stream did)
+alignas(16) static const uint8_t kZeroAttr[64] = {};
+
+static Array MakeArray(uint32_t addr, uint32_t stride)
+{
+    uint32_t phys = addr & 0x1FFFFFFF;
+    Array a{ PhysPtr(addr), stride, nullptr };
+    if (phys < MEM1_SIZE) a.end = PhysPtr(0) + MEM1_SIZE;
+    else if (phys >= 0x10000000 && phys < 0x10000000 + MEM2_SIZE) a.end = PhysPtr(0x10000000) + MEM2_SIZE;
+    else a.end = a.base;   // nothing there: every index reads zeros
+    return a;
+}
+
+// element idx of an array (plus offset bytes), or zeros when that's outside RAM
+static inline const uint8_t* At(const Array& arr, uint32_t idx, uint32_t offset)
+{
+    const uint8_t* p = arr.base + (size_t)idx * arr.stride + offset;
+    return p + sizeof(kZeroAttr) <= arr.end ? p : kZeroAttr;
+}
 
 // Fetch attribute data pointer: direct (in stream) or indexed (in array)
 static inline const uint8_t* Fetch(uint8_t type, const uint8_t*& s, const Array& arr, uint32_t directSize, bool* nullIndex)
@@ -112,7 +134,8 @@ static inline const uint8_t* Fetch(uint8_t type, const uint8_t*& s, const Array&
         s += 2;
         *nullIndex = idx == 0xFFFF;
     }
-    return arr.base + idx * arr.stride;
+    const uint8_t* p = arr.base + (size_t)idx * arr.stride;
+    return p + sizeof(kZeroAttr) <= arr.end ? p : kZeroAttr;
 }
 
 void VertexLoader_Decode(const VertexLayout& l, const uint8_t* src, uint32_t count, HostVertex* out, std::vector<uint8_t>& skip)
@@ -127,8 +150,7 @@ void VertexLoader_Decode(const VertexLayout& l, const uint8_t* src, uint32_t cou
     Array arr[12];
     for (int i = 0; i < 12; i++)
     {
-        arr[i].base = PhysPtr(g_gx.cp[CP_ARRAY_BASE + i]);
-        arr[i].stride = g_gx.cp[CP_ARRAY_STRIDE + i];
+        arr[i] = MakeArray(g_gx.cp[CP_ARRAY_BASE + i], g_gx.cp[CP_ARRAY_STRIDE + i]);
     }
     const float posScale = (l.posFmt < 4) ? 1.0f / (float)(1u << l.posShift) : 1.0f;
     const float nrmScale = (l.nrmFmt <= 1) ? 1.0f / 64.0f : (l.nrmFmt < 4 ? 1.0f / 16384.0f : 1.0f);
@@ -213,13 +235,13 @@ void VertexLoader_Decode(const VertexLayout& l, const uint8_t* src, uint32_t cou
                 if (l.nrmCnt && l.nrmIndex3)
                 {
                     uint32_t i0 = idx(), i1 = idx(), i2 = idx();
-                    nrmRead(arr[1].base + i0 * arr[1].stride, o.nrm, nrmScale);
-                    nrmRead(arr[1].base + i1 * arr[1].stride + 3 * nrmCompSize, o.bin, nrmScale);
-                    nrmRead(arr[1].base + i2 * arr[1].stride + 6 * nrmCompSize, o.tan, nrmScale);
+                    nrmRead(At(arr[1], i0, 0), o.nrm, nrmScale);
+                    nrmRead(At(arr[1], i1, 3 * nrmCompSize), o.bin, nrmScale);
+                    nrmRead(At(arr[1], i2, 6 * nrmCompSize), o.tan, nrmScale);
                 }
                 else
                 {
-                    const uint8_t* p = arr[1].base + idx() * arr[1].stride;
+                    const uint8_t* p = At(arr[1], idx(), 0);
                     nrmRead(p, o.nrm, nrmScale);
                     if (l.nrmCnt)
                     {
