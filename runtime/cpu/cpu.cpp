@@ -269,6 +269,18 @@ static bool InLinkedModule(uint32_t addr)
 // The recompiled code can't see such a write: icbi tells us where to look.
 static std::vector<std::pair<uint32_t, std::vector<uint8_t>>> s_origText;   // main.dol's code as built
 static std::unordered_set<uint32_t> s_patchNoted;
+// main.dol's code at addr comes right after a bl (as built): a place a call returns to
+bool Cpu_IsReturnPoint(uint32_t addr)
+{
+    for (auto& [s, d] : s_origText)
+        if (addr >= s + 4 && addr + 4 <= s + d.size())
+        {
+            const uint8_t* p = d.data() + (addr - 4 - s);
+            uint32_t w = (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
+            return (w >> 26) == 18 && (w & 3) == 1;   // bl (not ba / b)
+        }
+    return false;
+}
 
 void Cpu_SetOriginalCode(uint32_t addr, const uint8_t* data, uint32_t size)
 {
@@ -607,6 +619,7 @@ static void SaveModuleDump(uint8_t* base, uint32_t addr)
 }
 
 bool Threads_TakeISI(PPCContext& ctx, uint8_t* base, uint32_t addr);   // kernel/threads.cpp
+void Threads_VectorReturn(uint32_t target);                           // kernel/threads.cpp
 
 extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
 {
@@ -616,6 +629,10 @@ extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
         // a call to the Gecko code handler (Project+ calls it itself): the code engine
         // stands in for it, and it returns like the handler would
         if (addr == kGeckoHandlerEntry && Gecko_HandlerCall()) return;
+        // a game's own exception vector going back to the interrupted code with a branch
+        // (bctr/blr to the saved address) instead of an rfi: the exception is over
+        // (Star Wars: The Clone Wars' DSI vector); doesn't return then
+        Threads_VectorReturn(addr | 0x80000000);
         uint32_t phys = addr & 0x3FFFFFFF;
         bool inRam = (addr >= 0x80000000) && (phys < MEM1_SIZE || (phys >= 0x10000000 && phys < 0x10000000 + MEM2_SIZE));
         // the fake virtual memory at 0x7E000000 is RAM too (kernel/memory.h), and games run
@@ -1053,6 +1070,7 @@ extern "C" void ppc_rfi(PPCContext& ctx, uint8_t* base)
     ctx.msr = ctx.srr1;
     uint32_t t = ctx.srr0;
     if (t < 0x80000000) t |= 0x80000000;
+    Threads_VectorReturn(t);   // the end of a game's own exception vector: doesn't return
     if (t == ctx.lr)
         return;   // generated code returns right after this call
     // code that isn't a recompiled function start (an exception handler's continuation,

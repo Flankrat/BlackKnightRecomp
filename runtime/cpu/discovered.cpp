@@ -93,6 +93,16 @@ void Discovered_Note(uint32_t addr, uint32_t lr, DiscoveredKind kind)
     if (!s_session.insert(addr).second) return;   // seen this session
     s_addrs.fetch_add(1, std::memory_order_relaxed);
     if (kind == DiscoveredKind::Loaded && InMainText(addr)) kind = DiscoveredKind::Main;
+    // a place a call returns to (right after a bl), reached by a longjmp-like jump that
+    // restored a saved lr (Star Wars: The Clone Wars' context switch lands on 800064D0, in
+    // the middle of the function that saved it): not a function start. Recompiled as one,
+    // its blr would return to the jump instead of to the saved lr, so it stays interpreted
+    // and isn't noted for the build (tools/build_generated.py also leaves such out)
+    if (kind == DiscoveredKind::Main && Cpu_IsReturnPoint(addr))
+    {
+        LOG_INFO("interpreter: main code at {:08x} (lr={:08x}) is a return point (a longjmp-like jump), not noted", addr, lr);
+        return;
+    }
     // the middle of a module that runs recompiled (a plugin calls the rest of a function it
     // hooked): an entry the next build adds to that module (tools/rel_modules.py), noted
     // by the module's name and stand-in address

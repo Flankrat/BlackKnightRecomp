@@ -16,6 +16,7 @@ struct GuestThread
     int irqDepth = 0;
     uint32_t irqContext[8] = {};
     jmp_buf* irqJmp[8] = {};
+    uint32_t irqVecRet[8] = {};  // a game's own vector: the address its rfi returns to (else 0)
     bool dead = false;
     char name[32] = {};
 };
@@ -31,6 +32,11 @@ enum : uint32_t
     EXC_EXTERNAL = 4,
     EXC_DECREMENTER = 8,
 };
+
+// An rfi to target (cpu.cpp ppc_rfi): when a game's own exception vector is running and
+// target is the interrupted code's return address, the exception is over: this jumps back
+// to where it was taken and doesn't return. Otherwise it returns.
+void Threads_VectorReturn(uint32_t target);
 
 // Wake the scheduler/timer thread because a deadline changed.
 void Sched_Kick();

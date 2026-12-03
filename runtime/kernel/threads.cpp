@@ -186,12 +186,11 @@ uint32_t g_excCount[16];
 
 // A game that put its own code in an exception vector (0x80000000 + 0x100 * (exception + 1))
 // instead of the OS's: the paging games' DSI handlers (TimeSplitters: Future Perfect copies
-// 256 bytes of its main.dol to 0x80000300). The copy isn't recompiled, but its original is:
-// found by its instructions in the game's code, once per vector content. The OS's own
-// vector (it jumps through the handler table) goes through the table as before. Only the
-// page faults (DSI 2, ISI 3) and the decrementer (8: NFS Most Wanted's timer) look; the
-// other vectors always go through the OS's table. Returns the address to run (0: the OS's vector): the recompiled original if
-// there is one, else the branch target or the vector itself (run in the interpreter).
+// 256 bytes of its main.dol to 0x80000300). The OS's own vector (it jumps through the
+// handler table) goes through the table as before. Only the page faults (DSI 2, ISI 3) and
+// the decrementer (8: NFS Most Wanted's timer) look; the other vectors always go through
+// the OS's table. Returns the address to run: 0 for the OS's vector, the target of a branch
+// put over the vector's start, or the vector itself (run in the interpreter).
 static uint32_t GameVector(uint32_t exc)
 {
     if (exc != 2 && exc != 3 && exc != 8) return 0;
@@ -210,41 +209,52 @@ static uint32_t GameVector(uint32_t exc)
     // The OS's vector saves a few registers and jumps through its handler table
     // (lwz rX,0x3000(rY): OSExceptionTable at 0x80003000). A game's own vector doesn't:
     // NFS Most Wanted's decrementer vector starts like the OS's but jumps to its own code.
-    uint32_t len = 8;   // instructions to match the original by: the whole vector, up to its rfi
-    for (uint32_t i = 0; i < 64; i++)
-    {
-        uint32_t ins = Read32(vec + 4 * i);
-        if ((ins & 0xFC00FFFF) == 0x80003000) return 0;
-        if (ins == 0x4C000064) { len = std::max<uint32_t>(i + 1, 8); break; }   // rfi: the end
-    }
-    uint32_t found = 0;
+    // The vector ends at an rfi that no branch skips: the OS's has an rfi before its table
+    // lookup too (for an unrecoverable exception), jumped over by a bne. What follows the end
+    // is left over (EA's 0x88-byte copy leaves the rest of the OS's vector behind it).
+    // (A branch over the first instruction makes it the game's whatever follows: checked
+    // below, before this scan, which would find the OS's lookup left behind it.)
     if ((w[0] & 0xFC000003) == 0x48000000)
     {
         // a branch put over the vector's first instruction (Call of Duty 2: b to its handler,
         // which starts in the middle of a function)
         int32_t disp = (int32_t)(w[0] << 6) >> 6;
-        found = vec + (uint32_t)(disp & ~3);
-        LOG_INFO("exception {}: the game's vector branches to {:08x}{}", exc, found,
-                 ppc_lookup(found) ? "" : " (not recompiled: interpreted)");
+        cached[exc] = vec + (uint32_t)(disp & ~3);
+        LOG_INFO("exception {}: the game's vector branches to {:08x}{}", exc, cached[exc],
+                 ppc_lookup(cached[exc]) ? "" : " (not recompiled: interpreted)");
+        return cached[exc];
     }
-    for (uint32_t a = 0x80003100; a + 32 <= 0x80000000u + MEM1_SIZE && !found; a += 4)
+    uint32_t skipTo = 0;   // the furthest a conditional branch so far jumps to
+    uint32_t len = 64;     // the vector's instructions, up to its end
+    bool leaves = false;   // a relative branch out of the vector (means something else when moved)
+    for (uint32_t i = 0; i < 64; i++)
     {
-        if (Read32(a) != w[0]) continue;
-        bool same = true;
-        for (uint32_t i = 1; i < len && same; i++) same = Read32(a + 4 * i) == Read32(vec + 4 * i);
-        if (same && ppc_lookup(a))
+        uint32_t ins = Read32(vec + 4 * i), op = ins >> 26, here = vec + 4 * i;
+        if ((ins & 0xFC00FFFF) == 0x80003000) return 0;   // the OS's vector
+        uint32_t target = 0;
+        if (op == 16 && !(ins & 2)) target = here + (uint32_t)(int32_t)(int16_t)(ins & 0xFFFC);   // bc
+        if (op == 18 && !(ins & 2)) target = here + (uint32_t)((int32_t)(ins << 6) >> 6 & ~3);    // b
+        if (op == 16 && target) skipTo = std::max(skipTo, target);
+        if (target && (target < vec || target >= vec + 0x100)) leaves = true;
+        if (ins == 0x4C000064 && skipTo <= here) { len = i + 1; break; }   // rfi: the vector's end
+    }
+    // Its original in main.dol, recompiled, when the copy is the same code: the same
+    // instructions up to its end and no relative branch out of it (one would go somewhere
+    // else from the copy's address). Otherwise the copy runs where it is, interpreted.
+    if (!leaves)
+        for (uint32_t a = 0x80003100; a + 4 * len <= 0x80000000u + MEM1_SIZE; a += 4)
         {
-            found = a;
-            LOG_INFO("exception {}: the game's own vector, recompiled at {:08x}", exc, a);
+            if (Read32(a) != w[0]) continue;
+            bool same = true;
+            for (uint32_t i = 1; i < len && same; i++) same = Read32(a + 4 * i) == Read32(vec + 4 * i);
+            if (same && ppc_lookup(a))
+            {
+                LOG_INFO("exception {}: the game's own vector, recompiled at {:08x}", exc, a);
+                return cached[exc] = a;
+            }
         }
-    }
-    if (!found)
-    {
-        found = vec;
-        LOG_INFO("exception {}: the game's own vector ({:08x} {:08x} ...) runs in the interpreter", exc, w[0], w[1]);
-    }
-    cached[exc] = found;
-    return found;
+    LOG_INFO("exception {}: the game's own vector ({:08x} {:08x} ...) runs in the interpreter", exc, w[0], w[1]);
+    return cached[exc] = vec;
 }
 
 // Runs the game's own vector for exc if it has one (GameVector); false if it hasn't. srr0:
@@ -266,7 +276,10 @@ static bool TakeGameVector(PPCContext& ctx, uint8_t* base, uint32_t exc, uint32_
     // A vector that saves the registers in the OS's current context and ends in the OS's
     // way (OSLoadContext of that context; NFS Most Wanted's) returns here like an OS
     // handler does: the OSLoadContext override jumps back.
-    uint32_t context = Read32(ADDR_OS_CURRENT_CONTEXT);
+    // Only the decrementer's: the page-fault vectors return with their own rfi, and a pager
+    // that saves and loads the current context for itself (Star Wars: The Clone Wars) must
+    // not be cut short by that.
+    uint32_t context = exc == 8 ? Read32(ADDR_OS_CURRENT_CONTEXT) : 0;
     if (context && !s_byContext.count(context))
     {
         s_byContext[context] = t;
@@ -275,6 +288,9 @@ static bool TakeGameVector(PPCContext& ctx, uint8_t* base, uint32_t exc, uint32_
     jmp_buf jb;
     t->irqContext[depth] = context;
     t->irqJmp[depth] = &jb;
+    // its rfi back to the interrupted code ends it, whatever lr holds by then (the vector's
+    // code and the handlers it calls change lr): Threads_VectorReturn
+    t->irqVecRet[depth] = saved.lr | 0x80000000;
     if (setjmp(jb) == 0)
     {
         ctx.msr &= ~(MSR_EE | 0x4000 /*PR*/ | 0x0400 /*SE*/ | 0x0100 /*FE1*/ | 0x0800 /*FE0*/ | 0x30 /*IR, DR*/);
@@ -284,8 +300,30 @@ static bool TakeGameVector(PPCContext& ctx, uint8_t* base, uint32_t exc, uint32_
             Interp_RunVector(ctx, base, vector);   // the copy itself, or a branch into a function
     }
     g_curThread->irqDepth = depth;
-    ctx = saved;
+    if (exc == 8)
+    {
+        // the decrementer: its handler may switch threads (OSLoadContext of another one, and
+        // an rfi there), which the host thread can't follow, so this thread goes on as it was.
+        // Only the segment registers stay as the vector left them (they aren't a thread's)
+        uint32_t sr[16];
+        memcpy(sr, ctx.sr, sizeof sr);
+        ctx = saved;
+        memcpy(ctx.sr, sr, sizeof sr);
+    }
+    else if ((ctx.msr & 0x30) != 0x30)
+        // a DSI or ISI: the registers are what the vector left, as on the hardware (an rfi
+        // only restores the address and the MSR; the vector restores the rest itself, and a
+        // handler can answer in them). The MSR comes back from SRR1 with the rfi; a vector
+        // that went back with a branch instead still has translation off: its old MSR
+        ctx.msr = saved.msr;
     return true;
+}
+
+void Threads_VectorReturn(uint32_t target)
+{
+    GuestThread* t = g_curThread;
+    if (t->irqDepth > 0 && t->irqVecRet[t->irqDepth - 1] && target == t->irqVecRet[t->irqDepth - 1])
+        longjmp(*t->irqJmp[t->irqDepth - 1], 1);
 }
 
 // A call to an address with no code (an ISI on the hardware): Star Wars: The Clone Wars calls
@@ -341,6 +379,7 @@ static void TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc)
     int depth = t->irqDepth++;
     t->irqContext[depth] = context;
     t->irqJmp[depth] = &jb;
+    t->irqVecRet[depth] = 0;   // (the OS's handler returns through OSLoadContext)
     if (setjmp(jb) == 0)
     {
         ctx.srr0 = saved.lr;
