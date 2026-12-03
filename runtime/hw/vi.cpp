@@ -3,6 +3,7 @@
 #include "../cpu/cpu.h"
 #include "../kernel/scheduler.h"
 #include "../gecko/gecko.h"
+#include "../kernel/memory.h"
 #include "../log.h"
 
 static uint16_t s_regs[0x80];   // 0x100 bytes of 16-bit registers
@@ -108,6 +109,41 @@ static void ScheduleNext()
     Sched_ScheduleAt(s_evt, s_t0 + (uint64_t)((double)best * tphl) + 1, best);
 }
 
+// A frame the CPU wrote into the XFB itself (a movie player decoding into RAM) never comes
+// through an EFB copy, so nothing showed it and the hang check saw no frames. When no
+// EFB-copy frame has come for 3 frames, the XFB the VI points at is shown from RAM whenever
+// its content changes (gx/renderer.cpp Render_PresentRamXFB). Size: width from PICCONF
+// (0x48, WPL in 16-pixel units), height the active lines, both fields when interlaced.
+void Render_PresentRamXFB(uint32_t addr, uint32_t w, uint32_t h);
+extern uint32_t g_framesPresented;
+uint32_t VI_GetXFBAddrTop();
+static void CheckRamXFB()
+{
+    static uint32_t lastEfbFrames = 0, ramFrames = 0, stale = 0;
+    static uint64_t lastHash = 0;
+    uint32_t efbFrames = g_framesPresented - ramFrames;   // frames that came from EFB copies
+    if (efbFrames != lastEfbFrames) { lastEfbFrames = efbFrames; stale = 0; return; }
+    if (++stale < 3) return;
+    uint32_t addr = VI_GetXFBAddrTop();
+    uint32_t w = ((R(0x48) >> 8) & 0x7F) * 16;
+    // interlaced (DCR NIN clear) usually shows one full frame, its bottom field (BFBL) one
+    // line after the top; when both fields point at the same lines there are only ACV of them
+    uint32_t bfbb = ((uint32_t)(R(0x24) & 0xFF) << 16) | R(0x26);
+    uint32_t bottom = (R(0x24) & 0x1000) ? (bfbb << 5) & 0x1FFFFFFF : bfbb;
+    bool fullFrame = !(R(0x02) & 4) && bottom != addr;
+    uint32_t h = ACV() * (fullFrame ? 2 : 1);
+    if (!addr || !w || !h || addr + w * h * 2 > MEM1_SIZE) return;
+    // a cheap look at the content: every 64th word
+    const uint32_t* p = (const uint32_t*)PhysPtr(addr);
+    uint64_t hash = 1469598103934665603ull;
+    for (uint32_t i = 0; i < w * h / 2; i += 64) hash = (hash ^ p[i]) * 1099511628211ull;
+    if (hash == lastHash) return;
+    lastHash = hash;
+    uint32_t before = g_framesPresented;
+    Render_PresentRamXFB(addr, w, h);
+    ramFrames += g_framesPresented - before;
+}
+
 static void OnEvent(uint64_t absHl, int64_t)
 {
     uint32_t total = TotalHalfLines();
@@ -118,7 +154,10 @@ static void OnEvent(uint64_t absHl, int64_t)
         SI_Poll();   // controllers answer their poll command once a field (hw/si.cpp)
     }
     if (hl == 0)
+    {
         Gecko_RunFrame();   // Gecko codes run once per frame, at its start (runtime/gecko)
+        CheckRamXFB();
+    }
     for (int i = 0; i < 4; i++)
     {
         if (TargetHalfLine(i) == hl)
@@ -190,7 +229,13 @@ void VI_Write16(uint32_t off, uint16_t v)
     }
 }
 
-uint32_t VI_GetXFBAddrTop() { return ((uint32_t)(R(0x1C) & 0x1FFF) << 16 | R(0x1E)) & 0x00FFFFFF; }
+// TFBL: the top field's XFB address (FBB, 24 bits); with POFF (bit 28) set it is stored
+// shifted right by 5, as GameCube SDKs do (Dolphin's GetXFBAddressTop)
+uint32_t VI_GetXFBAddrTop()
+{
+    uint32_t fbb = ((uint32_t)(R(0x1C) & 0xFF) << 16) | R(0x1E);
+    return (R(0x1C) & 0x1000) ? (fbb << 5) & 0x1FFFFFFF : fbb;
+}
 
 void VI_Init()
 {

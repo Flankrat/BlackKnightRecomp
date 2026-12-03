@@ -2108,6 +2108,59 @@ static void SaveTextureBMP(ID3D11Texture2D* tex, const char* path)
     st->Release();
 }
 
+// A frame the CPU wrote straight into the XFB in RAM, without an EFB copy: movie players
+// do this (Batman: Dark Tomorrow's HVQM4 movies), decoding into the XFB and pointing the VI
+// at it. The VI shows that RAM, so we show it too (Dolphin's "real XFB"): the XFB is YUYV
+// (Y0 U Y1 V per two pixels, BT.601 video range). Called by the VI (hw/vi.cpp) only when no
+// EFB-copy frame has come for a few frames and the RAM changed, so games that draw with the
+// GPU never come here.
+static ID3D11Texture2D* s_ramXfbTex = nullptr;
+static ID3D11ShaderResourceView* s_ramXfbSRV = nullptr;
+static uint32_t s_ramXfbW = 0, s_ramXfbH = 0;
+std::unique_lock<std::mutex> GX_SyncGPU();
+
+void Render_PresentRamXFB(uint32_t addr, uint32_t w, uint32_t h)
+{
+    if (!w || !h || w > 1024 || h > 1024) return;
+    auto lk = GX_SyncGPU();   // the GPU thread is idle while we use the device
+    static std::vector<uint32_t> rgba;
+    rgba.resize((size_t)w * h);
+    const uint8_t* p = PhysPtr(addr);
+    auto clamp8 = [](int v) { return (uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v); };
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = 0; x < w; x += 2)
+        {
+            const uint8_t* q = p + ((size_t)y * w + x) * 2;
+            int u = q[1] - 128, v = q[3] - 128;
+            for (int k = 0; k < 2; k++)
+            {
+                int c = 298 * ((k ? q[2] : q[0]) - 16);
+                uint32_t r = clamp8((c + 409 * v + 128) >> 8);
+                uint32_t g = clamp8((c - 100 * u - 208 * v + 128) >> 8);
+                uint32_t b = clamp8((c + 516 * u + 128) >> 8);
+                rgba[(size_t)y * w + x + k] = r | (g << 8) | (b << 16) | 0xFF000000u;
+            }
+        }
+    if (!s_ramXfbTex || s_ramXfbW != w || s_ramXfbH != h)
+    {
+        if (s_ramXfbSRV) s_ramXfbSRV->Release();
+        if (s_ramXfbTex) s_ramXfbTex->Release();
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        g_device->CreateTexture2D(&d, nullptr, &s_ramXfbTex);
+        g_device->CreateShaderResourceView(s_ramXfbTex, nullptr, &s_ramXfbSRV);
+        s_ramXfbW = w; s_ramXfbH = h;
+        LOG_INFO("GX: showing a frame the CPU wrote to the XFB at {:08x} ({}x{})", addr, w, h);
+    }
+    g_ctx->UpdateSubresource(s_ramXfbTex, 0, nullptr, rgba.data(), w * 4, 0);
+    Video_Present(s_ramXfbSRV, 0, 0, 1, 1);
+    g_framesPresented++;
+    Tas_OnPresent([](const char* path) { SaveTextureBMP(s_ramXfbTex, path); });
+}
+
 static void DoEFBCopy()
 {
     uint32_t ctl = BP(0x52);
