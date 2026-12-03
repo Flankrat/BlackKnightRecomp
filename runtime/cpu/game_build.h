@@ -12,6 +12,9 @@
 
 struct GameBuildState
 {
+    // what runs: building the game's code, or setting up a mod release (GameBuild_SetUpMod)
+    enum class Kind { Code, ModSetup } kind = Kind::Code;
+    std::filesystem::path installed;  // ModSetup: the release's folder it made
     bool running = false;
     int step = 0, steps = 2;          // 1: reading the game's code, 2: compiling it
     uint32_t done = 0, total = 0;     // files compiled (0 0 while there is no count)
@@ -29,6 +32,14 @@ bool GameBuild_Available(std::string& why);
 // folders in load order (the Mods tab's "Rebuild with code mods"; none for the plain game).
 bool GameBuild_Start(const GameInfo& game, std::string& error,
                      const std::vector<std::filesystem::path>& mods = {});
+struct ModRelease;
+// Sets up a mod release like Project+ (tools/mod_release.py, with the same Python and the
+// same progress and status as a build): its folder (GameFolder_InstallDir) gets the hard-linked
+// disc files of the installed base release in baseDir plus the mod's files from zip. Only one
+// build or setup runs at a time.
+bool GameBuild_SetUpMod(const ModRelease& mod, const std::filesystem::path& baseDir,
+                        const std::filesystem::path& flatGameDir, const std::filesystem::path& zip,
+                        std::string& error);
 // The build's state; the launcher calls it every frame while it runs (it alone: "finished"
 // is reported once, to it).
 GameBuildState GameBuild_Poll();

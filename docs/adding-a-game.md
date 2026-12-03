@@ -150,14 +150,18 @@ with the disc it needs and what its launcher does:
 
 ```json
 { "game_id": "RSBEPP", "name": "Project+", "ns": "rsbepp", "base": "RSBE01",
+  "site": "https://projectplusgame.com",
   "launcher": { "settings": "sd/Project+/gc.txt", "codes": "sd/Project+/RSBE01.GCT",
                 "extra_lists": [ { "file": "sd/Project+/BOOST.GCT", "address": "80550010" } ],
                 "memory": { "805664EC": "00000001" } } }
 ```
 
-(plus its line in `releases.inc`, with the base disc's file list). Setting it up:
-`RECOMP_GAME=brawl python tools/mod_release.py RSBEPP <the mod's .zip or folder>` makes
-`game/RSBEPP/`: the base disc's files as hard links, the mod's SD card files in `sd/`, and
+(plus its line in `releases.inc`, with the base disc's file list). A release with a `base`
+gets a section in the launcher (on the base release's install) that links to its `site` and
+sets it up from the zip the player picks (CMake lists these releases in `kModReleases`,
+`runtime/install/releases.h`). The launcher runs the same script as the command
+`RECOMP_GAME=brawl python tools/mod_release.py RSBEPP <the mod's .zip or folder>`, which makes
+`game/RSBEPP/` (`games/Brawl/game/RSBEPP/` in the hub): the base disc's files as hard links, the mod's SD card files in `sd/`, and
 `recomparch_release.txt` saying which release the folder is. The build then does what the
 launcher would (`tools/stage.py launcher_codes`): the settings file's patches, the code lists
 as data sections of the staged `main.dol` where the launcher (`codeliststart`) or the game

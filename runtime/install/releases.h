@@ -39,6 +39,20 @@ struct GameRelease
 extern const GameRelease* const kReleases[];   // every release of every game
 extern const size_t kReleaseCount;
 
+// A release made from another release's installed disc plus a mod's own download, like
+// Project+ (the USA Brawl disc + Project+'s SD card files): recipe.json releases with a
+// "base". The launcher sets it up from the zip the player downloaded (tools/mod_release.py).
+struct ModRelease
+{
+    const char* gameId;     // RSBEPP
+    const char* base;       // the disc it is made from: RSBE01
+    const char* name;       // Project+
+    const char* site;       // where players get it ("" if the recipe names none)
+    const GameInfo* gameInfo;
+};
+extern const ModRelease kModReleases[];
+extern const size_t kModReleaseCount;
+
 const GameRelease* Release_Find(const std::string& gameId);
 // The release of an Xbox or Xbox 360 game (core "core_xbox" / "core_x360") with this title
 // ID. A release whose title ID isn't known yet (0 in recipe.json: the game is being added)

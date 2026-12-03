@@ -164,6 +164,49 @@ bool GameBuild_Start(const GameInfo& game, std::string& error, const std::vector
     return true;
 }
 
+bool GameBuild_SetUpMod(const ModRelease& mod, const fs::path& baseDir, const fs::path& flatGameDir,
+                        const fs::path& zip, std::string& error)
+{
+    if (s_child)
+    {
+        error = "the game's code is being built";
+        return false;
+    }
+    fs::path root, python;
+    std::vector<std::string> args;
+    if (!FindKit(root, python, args))
+    {
+        GameBuild_Available(error);
+        return false;
+    }
+    // its folder next to the base release's (games/<game>/game/<ID>/ in the hub), and the
+    // script's progress, status and log next to the game's code like a build's
+    fs::path dest = GameFolder_InstallDir(mod.gameId, flatGameDir);
+    fs::path dir = GameDll_Path(*mod.gameInfo).parent_path();
+    fs::path log = dir / (std::string(mod.gameId) + "-setup.log");
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    s_progress = dir / (std::string(mod.gameId) + "-setup.progress");
+    s_status = dir / (std::string(mod.gameId) + "-setup.status");
+    fs::remove(s_progress, ec);
+    fs::remove(s_status, ec);
+    args.insert(args.end(), { Utf8(root / "tools" / "mod_release.py"), mod.gameId, Utf8(zip), "--game", mod.gameInfo->id,
+                              "--base", Utf8(baseDir), "--into", Utf8(dest.parent_path()), "--progress",
+                              Utf8(s_progress), "--status", Utf8(s_status) });
+    s_child = Platform_StartChild(python, args, root, log, error);
+    if (!s_child) return false;
+    LOG_INFO("mod release: setting up {} from {} (log {})", mod.gameId, zip.string(), log.string());
+    s_canceled = false;
+    s_state = GameBuildState{};
+    s_state.kind = GameBuildState::Kind::ModSetup;
+    s_state.installed = dest;
+    s_state.running = true;
+    s_state.step = 1;
+    s_state.steps = 1;
+    s_state.text = std::string("Setting up ") + mod.name;
+    return true;
+}
+
 GameBuildState GameBuild_Poll()
 {
     GameBuildState st = s_state;
@@ -187,7 +230,8 @@ GameBuildState GameBuild_Poll()
     if (s_canceled) s_state.message = "Canceled.";
     else if (status.find(' ') != std::string::npos) s_state.message = status.substr(status.find(' ') + 1);
     else s_state.message = "the build stopped (exit code " + std::to_string(code) + "; see the log)";
-    LOG_INFO("game code: build {} ({})", s_state.ok ? "done" : "failed", s_state.message);
+    LOG_INFO("{} {} ({})", s_state.kind == GameBuildState::Kind::ModSetup ? "mod release: setup" : "game code: build",
+             s_state.ok ? "done" : "failed", s_state.message);
     st = s_state;
     s_state.finished = false;
     return st;

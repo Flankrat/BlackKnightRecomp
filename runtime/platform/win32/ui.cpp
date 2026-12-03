@@ -178,15 +178,17 @@ struct ComScope
     ~ComScope() { if (SUCCEEDED(hr)) CoUninitialize(); }
 };
 
-bool Dialog_PickDiscImage(std::filesystem::path& out)
+namespace
+{
+// The shell's file-open dialog with these file types (the first is selected) and title
+bool PickFile(std::filesystem::path& out, const COMDLG_FILTERSPEC* filters, UINT filterCount, const std::wstring& title)
 {
     ComScope com;
     IFileOpenDialog* dlg = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))))
         return false;
-    COMDLG_FILTERSPEC filters[] = { { L"Disc images and Xbox game folders", kInstallImageFilter }, { L"All files", L"*.*" } };
-    dlg->SetFileTypes(2, filters);
-    dlg->SetTitle(L"Select your disc image of a supported game");
+    dlg->SetFileTypes(filterCount, filters);
+    dlg->SetTitle(title.c_str());
     bool ok = false;
     IShellItem* item = nullptr;
     if (SUCCEEDED(dlg->Show(nullptr)) && SUCCEEDED(dlg->GetResult(&item)))
@@ -202,6 +204,19 @@ bool Dialog_PickDiscImage(std::filesystem::path& out)
     }
     dlg->Release();
     return ok;
+}
+}   // namespace
+
+bool Dialog_PickDiscImage(std::filesystem::path& out)
+{
+    COMDLG_FILTERSPEC filters[] = { { L"Disc images and Xbox game folders", kInstallImageFilter }, { L"All files", L"*.*" } };
+    return PickFile(out, filters, 2, L"Select your disc image of a supported game");
+}
+
+bool Dialog_PickZip(std::filesystem::path& out, const std::string& title)
+{
+    COMDLG_FILTERSPEC filters[] = { { L"Zip files", L"*.zip" }, { L"All files", L"*.*" } };
+    return PickFile(out, filters, 2, Widen(title));
 }
 
 struct ProgressImpl

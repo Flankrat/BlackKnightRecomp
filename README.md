@@ -111,19 +111,25 @@ GameCube/Wii game whose code was built and lists all games in one launcher.
 ### Project+ (Brawl)
 
 [Project+](https://projectplusgame.com) runs as a release of its own, `RSBEPP`, made from
-the installed USA Brawl disc and Project+'s Wii download (its SD card files). The launcher
-will set it up itself; for now it is one command, run in a Command Prompt in the program's
-folder after installing the USA disc:
+the installed USA Brawl disc and Project+'s Wii download (its SD card files). With the USA
+disc installed and picked, the launcher's Play tab has a **Project+** section:
+
+1. **Get Project+ (its site)...** opens projectplusgame.com; download the Wii version (a .zip).
+2. **Choose the Project+ .zip...** and pick that file. The launcher sets it up in
+   `games/Brawl/game/RSBEPP/`, next to the USA install, sharing the disc's files (hard links, no
+   second copy), with Project+'s files in its `sd/`, the emulated SD card. Then it shows
+   Project+ with its **Build the game's code** button.
+3. Build its code and play. With Project+ picked, **Choose a newer Project+ .zip...** updates it
+   (the previous SD card files are kept in `sd.old/`).
+
+The program downloads nothing itself. The same setup is one command (in a Command Prompt in
+the program's folder; from a source checkout `RECOMP_GAME=brawl python tools/mod_release.py
+RSBEPP <zip>`):
 
 ```
 set RECOMP_GAME=brawl
 python\python.exe tools\mod_release.py RSBEPP <the Project+ Wii .zip you downloaded>
 ```
-
-(from a source checkout: `RECOMP_GAME=brawl python tools/mod_release.py RSBEPP <zip>`). It
-makes `games/Brawl/game/RSBEPP/` next to the USA install (hard links, no second copy) plus
-Project+'s files in its `sd/`, the emulated SD card. Pick that install in the launcher, build the
-game's code and play. Running the command again with a newer zip updates Project+.
 
 ### Linux and Steam Deck
 

@@ -56,6 +56,8 @@
             "name": "Project+",
             "ns": "rsbepp",
             "base": "RSBE01",
+            "_site": "where players get the mod (the launcher's \"Set up Project+\" links to it; they pick the downloaded Wii .zip)",
+            "site": "https://projectplusgame.com",
             "launcher": {
                 "settings": "sd/Project+/gc.txt",
                 "codes": "sd/Project+/RSBE01.GCT",

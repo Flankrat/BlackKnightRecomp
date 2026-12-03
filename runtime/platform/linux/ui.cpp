@@ -182,20 +182,18 @@ void SDLCALL OnPicked(void* userdata, const char* const* files, int)
     }
     st->done = true;
 }
-}   // namespace
 
-bool Dialog_PickDiscImage(std::filesystem::path& out)
+// The desktop's file-open dialog with these file types and title. fallback: what the player
+// can do instead when there is no dialog at all.
+bool PickFile(std::filesystem::path& out, const SDL_DialogFileFilter* filters, int filterCount, const char* title,
+              const std::string& fallback)
 {
-    static const SDL_DialogFileFilter filters[] = {
-        { "Disc images and Xbox game folders", "iso;rvz;wia;wbfs;ciso;gcz;nfs;xiso;xex;xbe" },
-        { "All files", "*" },
-    };
     PickState st;
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, (void*)filters);
-    SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 2);
+    SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, filterCount);
     SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, s_launcher);
-    SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, "Select your disc image of a supported game");
+    SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, title);
     if (const char* home = getenv("HOME")) SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_LOCATION_STRING, home);
     SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFILE, OnPicked, &st, props);
     // the dialog answers from the event loop (desktop portal) or a helper thread (zenity)
@@ -209,15 +207,33 @@ bool Dialog_PickDiscImage(std::filesystem::path& out)
     {
         LOG_WARN("file dialog: {}", st.error);
         Platform_MessageBox(AppInfo::kTitle,
-                            "No file dialog is available (it needs the desktop portal, xdg-desktop-portal, or zenity).\n\n"
-                            "Put your disc image in " + (Platform_UserDir() / "game").string() +
-                                ", or set iso = <path of the image> in " + (Platform_UserDir() / "config.ini").string() +
-                                ", and start the game again.",
+                            "No file dialog is available (it needs the desktop portal, xdg-desktop-portal, or zenity).\n\n" +
+                                fallback,
                             MsgButtons::Ok, MsgIcon::Error);
         return false;
     }
     if (st.ok) out = st.path;
     return st.ok;
+}
+}   // namespace
+
+bool Dialog_PickDiscImage(std::filesystem::path& out)
+{
+    static const SDL_DialogFileFilter filters[] = {
+        { "Disc images and Xbox game folders", "iso;rvz;wia;wbfs;ciso;gcz;nfs;xiso;xex;xbe" },
+        { "All files", "*" },
+    };
+    return PickFile(out, filters, 2, "Select your disc image of a supported game",
+                    "Put your disc image in " + (Platform_UserDir() / "game").string() +
+                        ", or set iso = <path of the image> in " + (Platform_UserDir() / "config.ini").string() +
+                        ", and start the game again.");
+}
+
+bool Dialog_PickZip(std::filesystem::path& out, const std::string& title)
+{
+    static const SDL_DialogFileFilter filters[] = { { "Zip files", "zip" }, { "All files", "*" } };
+    return PickFile(out, filters, 2, title.c_str(),
+                    "The README's Project+ section has the command that does the same.");
 }
 
 // A small window with two lines of text, a progress bar and a Cancel button.

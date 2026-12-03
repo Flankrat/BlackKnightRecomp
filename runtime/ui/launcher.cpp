@@ -97,6 +97,7 @@ struct State
 {
     fs::path gameDir;               // where installs go: gameDir/<game ID>/
     std::vector<fs::path> installs; // every installed game (Release_FindInstalls)
+    std::vector<std::string> installIds;   // their release IDs (Rescan; read once, not every frame)
     fs::path data;                  // the chosen one (gameDir itself while nothing is installed)
     DataStatus status = DataStatus::Missing;
     std::string problem;
@@ -113,6 +114,8 @@ struct State
     bool outdated = false;          // it plays, but was made from older scripts (GameDll_Outdated)
     GameBuildState build;
     std::string buildResult;        // why the last build failed
+    std::string setupResult;        // how the last mod release setup (Project+) went
+    bool setupOk = false;
     // what the last build kept for quick rebuilds (a published program's folder only)
     const GameInfo* cacheGame = nullptr;
     uint64_t cacheBytes = 0;
@@ -161,6 +164,8 @@ void Check(State& st)
 void Rescan(State& st)
 {
     st.installs = GameFolder_FindInstalls(st.gameDir);
+    st.installIds.clear();
+    for (const fs::path& p : st.installs) st.installIds.push_back(Release_InstalledId(p));
     if (std::find(st.installs.begin(), st.installs.end(), st.data) == st.installs.end())
         st.data = st.installs.empty() ? st.gameDir : st.installs[0];
     Check(st);
@@ -198,6 +203,21 @@ void StartVerify(State& st)
     });
 }
 
+// Remembers the chosen install for the next start (the launcher still offers the others):
+// when it is played, and before the launcher starts again after building its code, so it
+// comes back on the same release (Project+ just built, not the USA disc)
+void RememberChosen(const fs::path& data)
+{
+    std::string dataDir = data.string();
+    if (GameFolder_PerGame())
+        GameFolder_RememberLast(dataDir);   // the hub's own config.ini (not the game's)
+    else if (g_config.dataDir != dataDir)
+    {
+        g_config.dataDir = dataDir;
+        Config_Save();
+    }
+}
+
 // the game's code is being built (nothing else may change the install meanwhile)
 bool Building(const State& st) { return st.build.running; }
 
@@ -206,11 +226,27 @@ bool Building(const State& st) { return st.build.running; }
 void PollBuild(State& st)
 {
     GameBuildState b = GameBuild_Poll();
-    if (b.finished)
+    if (b.finished && b.kind == GameBuildState::Kind::ModSetup)
+    {
+        // a mod release was set up (Project+): show it, so its "Build the game's code" is next
+        st.setupOk = b.ok;
+        st.setupResult = b.message;
+        st.installs = GameFolder_FindInstalls(st.gameDir);
+        std::error_code ec;
+        for (const fs::path& p : st.installs)
+            if (b.ok && fs::equivalent(p, b.installed, ec))
+            {
+                st.data = p;   // (the path as the list spells it, so Rescan keeps it)
+                st.verifyResult.clear();
+            }
+        Rescan(st);
+    }
+    else if (b.finished)
     {
         if (b.ok)
         {
             LOG_INFO("launcher: {}; starting again to load it", b.message);
+            RememberChosen(st.data);
             Platform_Restart(false, false);
         }
         st.buildResult = b.message;
@@ -226,8 +262,10 @@ void DrawBuild(State& st)
     const GameBuildState& b = st.build;
     const GameRelease* rel = Release_Find(Release_InstalledId(st.data));
     float width = ImGui::GetFontSize() * 24;
+    // (a mod release being set up shows its progress in its own section, DrawModSetup)
+    bool building = b.running && b.kind == GameBuildState::Kind::Code;
     ImGui::PushTextWrapPos(0);
-    if (b.running)
+    if (building)
     {
         std::string label = std::format("Step {} of {}: {}", b.step, b.steps, b.text);
         if (b.total) label += std::format(" ({} / {})", b.done, b.total);
@@ -253,15 +291,15 @@ void DrawBuild(State& st)
                            "an update, or when another version of the game is installed). Nothing is downloaded.");
         ImGui::TextDisabled("(%s)", st.releaseError.c_str());
     }
-    if (!b.running)
+    if (!building)
     {
         std::string why;
         bool can = rel && GameBuild_Available(why);
-        ImGui::BeginDisabled(!can || st.verifying);
+        ImGui::BeginDisabled(!can || st.verifying || b.running);
         // test aid: BKR_UI_BUILD=1 starts the build as if the button was clicked (once)
         static bool autoBuild = getenv("BKR_UI_BUILD") != nullptr;
-        bool start = can && autoBuild;
-        autoBuild = false;
+        bool start = can && autoBuild && !b.running;
+        if (start) autoBuild = false;
         const char* label = st.outdated ? "Build it again" : "Build the game's code";
         if (ImGui::Button(label, ImVec2(width * 0.6f, ImGui::GetFontSize() * 2.0f)) || start)
         {
@@ -279,6 +317,90 @@ void DrawBuild(State& st)
         }
     }
     ImGui::PopTextWrapPos();
+}
+
+// Mod releases made from the chosen install's disc (Project+ from the USA Brawl disc): set
+// one up from the zip the player downloaded from the mod's own site, or update it with a newer
+// zip while it is the one chosen (tools/mod_release.py). Nothing is downloaded by the program.
+void DrawModSetup(State& st)
+{
+    if (st.status != DataStatus::Ok) return;
+    const ImVec4 green(0.45f, 0.80f, 0.40f, 1), red(0.90f, 0.40f, 0.30f, 1);
+    std::string id = Release_InstalledId(st.data);
+    const GameBuildState& b = st.build;
+    bool setting = b.running && b.kind == GameBuildState::Kind::ModSetup;
+    for (size_t i = 0; i < kModReleaseCount; i++)
+    {
+        const ModRelease& mod = kModReleases[i];
+        bool isMod = id == mod.gameId, onBase = id == mod.base;
+        if (!isMod && !onBase) continue;
+        // is it set up already (another install of it)?
+        bool installed = isMod;
+        for (const std::string& other : st.installIds)
+            if (other == mod.gameId) installed = true;
+        // the base disc's install: the chosen one, or (updating) the base release's own
+        fs::path baseDir = st.data;
+        if (isMod)
+        {
+            baseDir.clear();
+            for (size_t k = 0; k < st.installs.size(); k++)
+                if (st.installIds[k] == mod.base) baseDir = st.installs[k];
+        }
+        ImGui::Spacing();
+        ImGui::SeparatorText(mod.name);
+        ImGui::PushTextWrapPos(0);
+        if (onBase && !installed)
+            ImGui::TextWrapped("%s is a mod of this game. To play it: download its Wii version (a .zip) from its "
+                               "site, then choose that file here. It is set up next to this install, sharing the "
+                               "disc's files (no second copy), and its code is built like the game's.",
+                               mod.name);
+        else if (onBase)
+            ImGui::TextDisabled("%s is set up: pick it in the Game list above.", mod.name);
+        else
+            ImGui::TextDisabled("To update %s, download its newer Wii version (a .zip) and choose it here; your "
+                                "saves stay.", mod.name);
+        // test aid: BKR_UI_SETUP_ZIP=<zip> sets it up as if that file was chosen (once, from
+        // the base install while the mod isn't set up)
+        static const char* autoZip = getenv("BKR_UI_SETUP_ZIP");
+        fs::path zip;
+        bool start = autoZip && onBase && !installed && !b.running;
+        if (start)
+        {
+            zip = autoZip;
+            autoZip = nullptr;
+        }
+        if (setting)
+        {
+            float frac = b.total ? (float)b.done / b.total : -1.0f * (float)ImGui::GetTime();
+            ImGui::ProgressBar(frac, ImVec2(ImGui::GetFontSize() * 24, 0), b.total ? nullptr : "");
+            ImGui::TextDisabled("%s", b.text.c_str());
+        }
+        else if (!(onBase && installed))
+        {
+            ImGui::BeginDisabled(b.running || st.verifying || (isMod && baseDir.empty()));
+            if (mod.site[0] && ImGui::Button(std::format("Get {} (its site)...", mod.name).c_str()))
+                Shell_OpenUrl(mod.site);
+            if (mod.site[0]) ImGui::SameLine();
+            std::string pick = (isMod ? "Choose a newer " : "Choose the ") + std::string(mod.name) + " .zip...";
+            if (ImGui::Button(pick.c_str()))
+                start = Dialog_PickZip(zip, std::format("Select {}'s Wii download (.zip)", mod.name));
+            ImGui::EndDisabled();
+            if (isMod && baseDir.empty())
+                ImGui::TextColored(red, "Its disc (%s) isn't installed anymore: install it first.", mod.base);
+        }
+        if (start)
+        {
+            std::string error;
+            if (GameBuild_SetUpMod(mod, baseDir, st.gameDir, zip, error)) st.setupResult.clear();
+            else st.setupOk = false, st.setupResult = error;
+        }
+        if (!setting && !st.setupResult.empty() && (isMod || onBase))
+        {
+            if (st.setupOk) ImGui::TextColored(green, "%s", st.setupResult.c_str());
+            else ImGui::TextColored(red, "It couldn't be set up: %s", st.setupResult.c_str());
+        }
+        ImGui::PopTextWrapPos();
+    }
 }
 
 void DrawHome(State& st, bool& play, const std::string& isoPath)
@@ -373,11 +495,15 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     }
     ImGui::Spacing();
 
-    bool ready = st.status == DataStatus::Ok && st.releaseError.empty() && !st.verifying;
+    // (not while building or setting up: closing the launcher for the game would stop it)
+    bool ready = st.status == DataStatus::Ok && st.releaseError.empty() && !st.verifying && !Building(st);
     ImGui::BeginDisabled(!ready);
     if (ImGui::Button("  Play  ", ImVec2(ImGui::GetFontSize() * 10, ImGui::GetFontSize() * 2.4f))) play = true;
     ImGui::EndDisabled();
     if (ready && !ImGui::IsAnyItemActive() && ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere(-1);
+
+    // mods that are a release of their own (Project+): set up from the player's download
+    if (!external) DrawModSetup(st);
 
     ImGui::Spacing();
     ImGui::SeparatorText("Game data");
@@ -585,14 +711,7 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     if (play)
     {
         dataDir = st.data.string();
-        // remember the game for the next start (the launcher still offers the others)
-        if (GameFolder_PerGame())
-            GameFolder_RememberLast(dataDir);   // the hub's own config.ini (not the game's)
-        else if (g_config.dataDir != dataDir)
-        {
-            g_config.dataDir = dataDir;
-            Config_Save();
-        }
+        RememberChosen(st.data);
     }
     LOG_INFO("launcher: {}", play ? "play" : "quit");
     return play;
