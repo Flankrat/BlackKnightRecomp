@@ -23,7 +23,7 @@ from collections import namedtuple
 import region_map
 from dol import Dol, Section
 from game_addrs import load_inc
-from regions import REGIONS, ROOT, by_id
+from regions import REGIONS, ROOT, WORK, by_id
 from game_config import CONFIG, GAME, load_hooks
 from ppc import decode
 
@@ -1998,7 +1998,7 @@ def main():
     with multiprocessing.Pool(len(rels)) as pool:
         bodies = pool.map(release_bodies, [(r.region.game_id, r.names) for r in rels])
     saved = gen.share_modules(bodies) if len(rels) > 1 else 0
-    files = gen.write(bodies, os.path.join(ROOT, 'generated', GAME))   # one folder per game
+    files = gen.write(bodies, os.path.join(WORK, 'generated', GAME))   # one folder per game (recipes.WORK)
     st = gen.stats
     print(f'{", ".join(r.region.game_id for r in rels)}: wrote {len(files)} source files; functions: '
           f'{st["shared"]} shared, {st["per release"]} per release, {st["single"]} in one release; '

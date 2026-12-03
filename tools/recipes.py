@@ -19,6 +19,11 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RECIPES_DIR = os.path.join(ROOT, 'recipes')
+# where a build's own files go: out/<ID>/ (each release's work: staging, analysis, modules)
+# and generated/<game>/ (the C++). The checkout (or a program folder's build kit) itself, or
+# a hub game's own build folder, games/<game>/build/ (RECOMP_WORK, set by
+# tools/build_game_code.py --work), so each game's build files stay in its folder.
+WORK = os.environ.get('RECOMP_WORK') or ROOT
 
 # cores this checkout can build; recipes naming another core are reported, not built
 SUPPORTED_CORES = ('core_gc_wii',)

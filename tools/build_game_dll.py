@@ -149,7 +149,9 @@ def main():
     a = ap.parse_args()
 
     t0 = time.time()
-    gen = a.generated or os.path.join(REPO, 'generated', a.game)
+    # the generated code: --generated, else <work>/generated/<game> (RECOMP_WORK: a hub game's
+    # own build folder, tools/build_game_code.py --work; else the checkout or kit)
+    gen = a.generated or os.path.join(os.environ.get('RECOMP_WORK') or REPO, 'generated', a.game)
     objs = a.objs or a.out + '.objs'
     os.makedirs(objs, exist_ok=True)
     llvm = find_llvm(a.llvm)

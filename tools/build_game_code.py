@@ -14,7 +14,10 @@ program's output (the launcher sends it to a log). Exit code 0 when it worked.
 
 Usage:
   python tools/build_game_code.py --game <recipe folder> --out <library path>
-      [--progress <file>] [--status <file>] [--mod <mod folder>]... [--jobs N]
+      [--progress <file>] [--status <file>] [--mod <mod folder>]... [--jobs N] [--work <folder>]
+
+--work: where the build's own files go (out/, generated/, objs/); the hub passes each game's
+games/<game>/build/ so they stay in the game's folder. Default: next to the scripts.
 """
 import argparse
 import os
@@ -50,8 +53,15 @@ def main():
     ap.add_argument('--status')
     ap.add_argument('--mod', action='append', default=[], help='a code mod folder (tools/build_generated.py --mod)')
     ap.add_argument('--jobs', type=int)
+    ap.add_argument('--work', help="the build's own files (out/, generated/, objs/): a hub game's folder, "
+                                   'games/<game>/build (default: next to the scripts)')
     a = ap.parse_args()
     t0 = time.time()
+    # the steps below find the work folder through RECOMP_WORK (tools/recipes.py WORK)
+    env = dict(os.environ)
+    if a.work:
+        os.makedirs(a.work, exist_ok=True)
+        env['RECOMP_WORK'] = os.path.abspath(a.work)
 
     def progress(step, done, total, text):
         replace_text(a.progress, f'{step} 2 {done} {total} {text}\n')
@@ -67,7 +77,7 @@ def main():
     args = [sys.executable, os.path.join(TOOLS, 'build_generated.py')]
     for m in a.mod:
         args += ['--mod', m]
-    r = subprocess.run(args, cwd=ROOT, env={**os.environ, 'RECOMP_GAME': a.game})
+    r = subprocess.run(args, cwd=ROOT, env={**env, 'RECOMP_GAME': a.game})
     if r.returncode:
         return fail("reading the game's code failed (see the log)")
 
@@ -77,7 +87,9 @@ def main():
     args = [sys.executable, os.path.join(TOOLS, 'build_game_dll.py'), '--game', a.game, '--out', a.out]
     if a.jobs:
         args += ['--jobs', str(a.jobs)]
-    p = subprocess.Popen(args, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    if a.work:
+        args += ['--objs', os.path.join(os.path.abspath(a.work), 'objs')]   # (default: next to the library)
+    p = subprocess.Popen(args, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                          encoding='utf-8', errors='replace')
     for line in p.stdout:
         parts = line.split()

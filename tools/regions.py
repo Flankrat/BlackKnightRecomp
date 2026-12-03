@@ -23,6 +23,7 @@ import json
 import os
 
 from game_config import CONFIG, ROOT
+from recipes import WORK   # noqa: E402  (out/ and generated/: the checkout, or a hub game's build folder)
 
 
 def game_folder():
@@ -134,7 +135,7 @@ class Region:
         return None
 
     def out(self, *name):
-        return os.path.join(ROOT, 'out', self.game_id, *name)
+        return os.path.join(WORK, 'out', self.game_id, *name)
 
     def __repr__(self):
         return self.game_id

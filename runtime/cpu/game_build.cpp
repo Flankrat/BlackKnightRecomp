@@ -2,6 +2,7 @@
 #include "game_build.h"
 #include "game_dll.h"
 #include "app_info.h"
+#include "../game_folder.h"
 #include "../install/releases.h"
 #include "../log.h"
 #include "../platform/platform.h"
@@ -60,6 +61,10 @@ bool FindKit(fs::path& root, fs::path& python, std::vector<std::string>& pyArgs)
     return !python.empty();
 }
 
+// The hub: where a game's build keeps its own files (out/, generated/, objs/), inside the
+// game's folder (tools/build_game_code.py --work)
+fs::path WorkDir(const GameInfo& game) { return GameFolder_Of(game) / "build"; }
+
 // The folders a build keeps for a quick rebuild, in the build kit's layout next to the
 // program: the compiled objects, generated/<game>/ and out/<release id>/ of each of its
 // releases. None for a development build (those are the source folder's, not ours to remove).
@@ -74,6 +79,9 @@ std::vector<fs::path> CacheDirs(const GameInfo& game)
     std::vector<fs::path> dirs = { objs, root / "generated" / game.id };
     for (size_t i = 0; i < kReleaseCount; i++)
         if (kReleases[i]->gameInfo == &game) dirs.push_back(root / "out" / kReleases[i]->gameId);
+    // the hub keeps them in the game's own folder (WorkDir); the places above are where builds
+    // before that left them, cleared too
+    if (GameFolder_PerGame()) dirs.push_back(WorkDir(game));
     return dirs;
 }
 
@@ -142,6 +150,8 @@ bool GameBuild_Start(const GameInfo& game, std::string& error, const std::vector
     args.insert(args.end(), { Utf8(root / "tools" / "build_game_code.py"), "--game", game.id, "--out", Utf8(out),
                               "--progress", Utf8(s_progress), "--status", Utf8(s_status) });
     for (const fs::path& m : mods) args.insert(args.end(), { "--mod", Utf8(m) });
+    // the hub: the build's own files go into the game's folder, games/<game>/build/
+    if (GameFolder_PerGame()) args.insert(args.end(), { "--work", Utf8(WorkDir(game)) });
     s_child = Platform_StartChild(python, args, root, log, error);
     if (!s_child) return false;
     LOG_INFO("game code: building {} with {} code mod(s), with {} (log {})", game.id, mods.size(),

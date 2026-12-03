@@ -104,6 +104,7 @@ foreach(json ${GAME_JSONS})
     # its folder in the hub (games/<folder>/, runtime/game_folder.h): app_name without "Recomp"
     string(JSON game_app GET "${j}" app_name)
     string(REGEX REPLACE "Recomp$" "" folder "${game_app}")
+    set(GAME_FOLDER_${id} "${folder}")   # (the game code library goes there in a hub, below)
     if(core IN_LIST RECOMP_EXTERNAL_CORES)
         # another core's game: its program (cores/<console>/<app_name>) and its releases from
         # recipe.json ("id": install folder, "name", "title_id": hex, empty while unknown)
@@ -556,9 +557,16 @@ if(GENERATED_GAMES AND RECOMP_BUILD_GAME_CODE)
             set(GAME_LIB_EXT .so)
         endif()
         foreach(id ${GENERATED_GAMES})
+            # where the program looks for it (runtime/cpu/game_dll.cpp GameDll_Path): a program
+            # with several games (the hub) in the game's own folder, games/<folder>/game_code/
+            if(GAME_COUNT GREATER 1 AND GAME_FOLDER_${id})
+                set(lib_dir ${RECOMP_OUT_DIR}/games/${GAME_FOLDER_${id}}/game_code)
+            else()
+                set(lib_dir ${RECOMP_OUT_DIR}/game_code)
+            endif()
             add_custom_target(game_code_${id} ALL
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/build_game_dll.py --game ${id}
-                        --out ${RECOMP_OUT_DIR}/game_code/${id}${GAME_LIB_EXT} --objs ${CMAKE_BINARY_DIR}/game_code/${id}.objs
+                        --out ${lib_dir}/${id}${GAME_LIB_EXT} --objs ${CMAKE_BINARY_DIR}/game_code/${id}.objs
                 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
                 COMMENT "Game code library: ${id}"
                 USES_TERMINAL VERBATIM)

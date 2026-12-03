@@ -41,7 +41,7 @@ import sys
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
-from recipes import all_games, recipe_dir   # noqa: E402  (every game with a recipe, as CMake builds them)
+from recipes import WORK, all_games, recipe_dir   # noqa: E402  (every game with a recipe, as CMake builds them)
 import code_stamp                            # noqa: E402  (the override scan; the stamp of the inputs)
 from code_stamp import scan_overrides       # noqa: E402
 if os.environ.get('RECOMP_GAME'):
@@ -279,13 +279,13 @@ def main():
     print('releases in this build: ' + ', '.join(f'{r.game_id} ({r.name})' for r in present))
     # what this code was made from (tools/code_stamp.py): the library carries it, and the
     # launcher offers a new build when the program was made from other scripts or recipes
-    code_stamp.write_gen(os.environ['RECOMP_GAME'], os.path.join(ROOT, 'generated', os.environ['RECOMP_GAME']))
+    code_stamp.write_gen(os.environ['RECOMP_GAME'], os.path.join(WORK, 'generated', os.environ['RECOMP_GAME']))
 
     # the game's icon from the game itself (tools/game_icon.py): the first release's banner,
     # into generated/<game>/icon/ (not committed: it is the game's picture; build_game_dll.py
     # puts it next to the library). A game without one keeps the default icon.
     import game_icon
-    out = os.path.join(ROOT, 'generated', os.environ['RECOMP_GAME'], 'icon')
+    out = os.path.join(WORK, 'generated', os.environ['RECOMP_GAME'], 'icon')
     src = REFERENCE if REFERENCE in present else present[0]
     try:
         w, h = game_icon.write_icon(src.data_dir(), out, CONFIG.get('icon'))
