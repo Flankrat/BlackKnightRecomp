@@ -118,6 +118,13 @@ else()
     set_target_properties(bkr_xdelta PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_link_libraries(bkr_xdelta PUBLIC m)
 endif()
+if(MSVC AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    # 3.1.0's xdelta3.h marks its printf functions with GCC's __attribute__, which MSVC's cl
+    # doesn't know (clang-cl does); it lets the macro be set first, so a header included
+    # before everything sets it to nothing (CMake drops a function-style -D on Windows)
+    file(WRITE ${CMAKE_BINARY_DIR}/xdelta_msvc.h "#define PRINTF_ATTRIBUTE(x, y)\n")
+    target_compile_options(bkr_xdelta PRIVATE /FI${CMAKE_BINARY_DIR}/xdelta_msvc.h)
+endif()
 set_target_properties(bkr_xdelta PROPERTIES C_STANDARD 99)
 target_link_libraries(bkr_xdelta PUBLIC ${BKR_LZMA_LIB})
 
