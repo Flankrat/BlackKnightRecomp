@@ -36,8 +36,12 @@ build\pkg-<game>\package.log. Exit code 1 if any game failed.
             dist\publish (e.g. a player-test folder outside the checkout). Packaging
             again over an existing folder keeps what the player added (game\, saves,
             settings, mods, the built game code).
+  -Hub      with -Publish: also the hub, RecompArch\RecompArch.exe: one launcher for every
+            GameCube / Wii game (or the -Games ones), with the same build kit; it installs
+            whichever game's disc image it is given and builds that game's code
+            (build\pub-hub\).
 #>
-param([string[]]$Games = @(), [switch]$Help, [switch]$Publish, [string]$OutDir = '')
+param([string[]]$Games = @(), [switch]$Help, [switch]$Publish, [string]$OutDir = '', [switch]$Hub)
 if ($Help) { Get-Help $MyInvocation.MyCommand.Path -Detailed; exit 0 }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -101,6 +105,22 @@ foreach ($json in Get-ChildItem (Join-Path $root 'recipes\*\*\recipe.json') | So
         & powershell -ExecutionPolicy Bypass -File $pkg -App $app -From (Join-Path $bin 'out') -LinkGameData -CopySaves -GameCode
     }
     if ($LASTEXITCODE -ne 0) { "   packaging FAILED"; $failed += $game }
+}
+# the hub: every GameCube / Wii game in one program (RECOMP_GAMES as a ;-list), no game code
+if ($Publish -and $Hub) {
+    $hubGames = @(Get-ChildItem (Join-Path $root 'recipes\*\*\recipe.json') | Sort-Object FullName | Where-Object {
+        (Get-Content $_.FullName -Raw | ConvertFrom-Json).core -eq 'core_gc_wii' -and
+        (-not $Games.Count -or $_.Directory.Name -in $Games) } | ForEach-Object { $_.Directory.Name })
+    $bin = Join-Path $root 'build\pub-hub'
+    "== hub ($($hubGames -join ', ')) -> $publishDir\RecompArch"
+    New-Item -ItemType Directory -Force $bin | Out-Null
+    $log = Join-Path $bin 'package.log'
+    cmd /d /c "cmake -S `"$root`" -B `"$bin`" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo $compiler -DRECOMP_BUILD_GAME_CODE=OFF `"-DRECOMP_GAMES=$($hubGames -join ';')`" -DRECOMP_APP_NAME=RecompArch -DRECOMP_APP_TITLE= `"-DRECOMP_OUT_DIR=$bin\out`" > `"$log`" 2>&1 && cmake --build `"$bin`" >> `"$log`" 2>&1"
+    if ($LASTEXITCODE -ne 0) { "   build FAILED (log: $log)"; $failed += 'hub' }
+    else {
+        & powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'package.ps1') -App RecompArch -From (Join-Path $bin 'out') -Kit -DistDir $publishDir
+        if ($LASTEXITCODE -ne 0) { "   packaging FAILED"; $failed += 'hub' }
+    }
 }
 if ($failed.Count) { "failed: $($failed -join ', ')"; exit 1 }
 "done: the game folders are in $(if ($Publish) { $publishDir } else { Join-Path $root 'dist' })"
