@@ -67,13 +67,30 @@ static void SetBootTvFormat()
     VI_SetBootFormat(pal);
 }
 
+// The time base starts at the real date, as the boot ROM leaves it after syncing with the
+// real-time clock (Dolphin: SystemTimers' fake TB start = clock / 12 * seconds since 2000).
+// Games read the date with OSGetTime (the time base): from 0 they all thought it was
+// 1 January 2000 at boot. A GameCube's boot ROM also keeps that start at 0x800030D8.
+static void SetBootTime()
+{
+    uint64_t tb = (uint64_t)EXI_RtcSeconds() * TB_FREQ;
+    Timebase_Set(tb);
+    g_tbBootValue = tb;
+    if (g_isGameCube)
+    {
+        Write32(0x800030D8, (uint32_t)(tb >> 32));
+        Write32(0x800030DC, (uint32_t)tb);
+    }
+}
+
 uint32_t Boot_Setup(const std::string& dataDir)
 {
     const uint32_t L = 0x80000000;
     memset(GuestPtr(L), 0, 0x4000);
     if (g_isGameCube)
     {
-        SetupGameCubeGlobals();
+        SetupGameCubeGlobals();   // (sets the GameCube's timebase rate first)
+        SetBootTime();
         SetBootTvFormat();
         memcpy(GuestPtr(L), Disc_Header(), 0x20);   // disc id
         return LoadDolAndFst(dataDir, 0x81800000);   // the FST goes at the very top of MEM1
@@ -130,6 +147,7 @@ uint32_t Boot_Setup(const std::string& dataDir)
     Write32(L | 0x3184, 0x80000000);
     Write32(L | 0x3188, 0x0037161F);   // IOS version required by the title (set by the apploader)
     SetBootTvFormat();   // matches setting.txt VIDEO=
+    SetBootTime();
     auto setting = BuildSettingTxt();
     memcpy(GuestPtr(L | 0x3800), setting.data(), setting.size());
     Write32(L | 0x3194, 0);

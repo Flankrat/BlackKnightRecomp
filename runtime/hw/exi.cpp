@@ -20,6 +20,15 @@
 #include <string>
 #include <vector>
 
+// The real-time clock: seconds since 2000-01-01 in local time (the GameCube/Wii epoch)
+uint32_t EXI_RtcSeconds()
+{
+    time_t now = time(nullptr);
+    struct tm lt;
+    localtime_s(&lt, &now);
+    return (uint32_t)(_mkgmtime(&lt) - 946684800);
+}
+
 namespace
 {
 // a device on an EXI channel: bytes go back and forth while it is selected
@@ -68,11 +77,7 @@ struct IPLDevice : EXIDevice
 
     void UpdateRTC()
     {
-        // seconds since 2000-01-01 in local time
-        time_t now = time(nullptr);
-        struct tm lt;
-        localtime_s(&lt, &now);
-        uint32_t rtc = (uint32_t)(_mkgmtime(&lt) - 946684800);
+        uint32_t rtc = EXI_RtcSeconds();
         sram[0] = rtc >> 24; sram[1] = rtc >> 16; sram[2] = rtc >> 8; sram[3] = rtc;
     }
 

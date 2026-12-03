@@ -200,7 +200,8 @@ std::string s_markerText;
 std::mutex s_markerMutex;
 std::filesystem::path s_outDir;
 
-double Now() { return (double)Timebase_Now() / (double)TB_FREQ; }
+// seconds since boot (the time base starts at the real date there, kernel/boot.cpp)
+double Now() { return (double)(Timebase_Now() - g_tbBootValue) / (double)TB_FREQ; }
 
 bool ParseInputToken(const std::string& word, Input& in)
 {

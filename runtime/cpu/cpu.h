@@ -9,6 +9,9 @@ constexpr uint32_t MSR_EE = 0x8000;
 inline uint64_t TB_FREQ = 243000000ull / 4;
 // Change the tick rate, keeping the timebase continuous (no jump in game time).
 void Timebase_SetFrequency(uint64_t ticksPerSecond);
+// The timebase value boot set (the real date, kernel/boot.cpp); 0 before. For measuring
+// "time since boot" on the host side (TAS scripts).
+inline uint64_t g_tbBootValue = 0;
 
 void Cpu_Init();
 void Cpu_SetFunction(uint32_t guest, PPCFunc f);

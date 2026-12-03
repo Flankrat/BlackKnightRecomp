@@ -76,8 +76,10 @@ void EFB_Write32(uint32_t ea, uint32_t v);
 void VI_Init();
 void VI_SetBootFormat(bool pal);   // boot: the console region's video format (0 NTSC, 1 PAL)
 void EXI_Init();
+uint32_t EXI_RtcSeconds();   // the real-time clock: seconds since 2000-01-01, local time
 void DSP_Init();
 void SI_Init();
+void SI_Poll();   // a video field passed: controllers latch their answer (hw/si.cpp)
 void DI_Init();
 void IPC_Init();
 void GX_Init();

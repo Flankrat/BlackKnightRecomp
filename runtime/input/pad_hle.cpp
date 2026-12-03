@@ -1,11 +1,12 @@
 // High-level replacement for the GameCube controller library (PAD), for games that read
-// GameCube controllers (Sonic Riders: Zero Gravity). The serial interface stays without
-// devices (runtime/hw/si.cpp); instead the PAD API functions are replaced: a controller is
-// reported in port 1 for every connected host gamepad, with its state from pad_status.cpp.
-// A game whose game_addrs.txt doesn't list these functions never calls them.
+// GameCube controllers (Sonic Riders: Zero Gravity). When the recipe lists these functions,
+// they are replaced: a controller is reported for every connected host gamepad, with its
+// state from pad_status.cpp. A game whose game_addrs.txt doesn't list them talks to the
+// serial interface instead, which has the same controllers (runtime/hw/si.cpp).
 #include "pad_status.h"
 #include "../config.h"
 #include "../game_addrs.h"
+#include "../hw/hw.h"
 #include "../kernel/memory.h"
 #include "../log.h"
 #include "../platform/input.h"
@@ -22,8 +23,9 @@ PadType Gamepad_Type(int index)
     if (t == 2) return PadType::WiiRemote;
     if (t == 3) return PadType::RealWiiRemote;
     if (t == 4) return PadType::None;
-    // auto: the game's own controller if it reads GameCube controllers at all
-    return (g_gameAddrs && GameAddr(GA::PADRead)) ? PadType::GameCube : PadType::WiiRemote;
+    // auto: the game's own controller if it reads GameCube controllers at all; a GameCube
+    // game always does (through the PAD stand-ins below, or the serial interface, hw/si.cpp)
+    return (g_isGameCube || (g_gameAddrs && GameAddr(GA::PADRead))) ? PadType::GameCube : PadType::WiiRemote;
 }
 
 // BOOL PADInit(void): nothing to set up

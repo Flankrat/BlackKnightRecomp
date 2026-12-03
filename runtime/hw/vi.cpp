@@ -113,7 +113,10 @@ static void OnEvent(uint64_t absHl, int64_t)
     uint32_t total = TotalHalfLines();
     uint32_t hl = (uint32_t)(absHl % total);
     if (hl == 0 || hl == total / 2)
+    {
         g_viFieldCount++;
+        SI_Poll();   // controllers answer their poll command once a field (hw/si.cpp)
+    }
     if (hl == 0)
         Gecko_RunFrame();   // Gecko codes run once per frame, at its start (runtime/gecko)
     for (int i = 0; i < 4; i++)
