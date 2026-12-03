@@ -32,13 +32,15 @@ bool Memory_Init()
     int mem1 = makeFile("bkr-mem1", MEM1_SIZE);
     int mem2 = makeFile("bkr-mem2", MEM2_SIZE);
     int lc = makeFile("bkr-lockedcache", 0x10000);
-    if (mem1 < 0 || mem2 < 0 || lc < 0)
+    int vmem = makeFile("bkr-fakevmem", FAKE_VMEM_SIZE);
+    if (mem1 < 0 || mem2 < 0 || lc < 0 || vmem < 0)
     {
         LOG_ERROR("cannot create guest memory ({})", strerror(errno));
         return false;
     }
     struct Region { uint32_t addr; uint32_t size; int fd; };
     Region regions[] = {
+        { FAKE_VMEM_ADDR, FAKE_VMEM_SIZE, vmem },   // games that page with the MMU (memory.h)
         { 0x00000000, MEM1_SIZE, mem1 },   // physical (translation off) aliases
         { 0x10000000, MEM2_SIZE, mem2 },
         { 0x80000000, MEM1_SIZE, mem1 },
@@ -60,6 +62,7 @@ bool Memory_Init()
     close(mem1);
     close(mem2);
     close(lc);
+    close(vmem);
     g_base = base;
     LOG_INFO("guest memory at {}", (void*)base);
     return true;

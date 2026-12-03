@@ -8,6 +8,12 @@ constexpr uint32_t MEM1_SIZE = 0x01800000;   // 24 MiB
 constexpr uint32_t MEM2_SIZE = 0x04000000;   // 64 MiB
 constexpr uint32_t LOCKED_CACHE_ADDR = 0xE0000000;
 constexpr uint32_t LOCKED_CACHE_SIZE = 0x4000;
+// Some GameCube games (Crash Nitro Kart, Batman: Rise of Sin Tzu) set up a page table and use
+// virtual memory at 0x7E000000, paged in from ARAM by their own exception handler. Like
+// Dolphin without MMU emulation ("fake VMEM"), these 32 MiB are plain RAM, always present,
+// so the game never takes a page fault there.
+constexpr uint32_t FAKE_VMEM_ADDR = 0x7E000000;
+constexpr uint32_t FAKE_VMEM_SIZE = 0x02000000;
 
 extern uint8_t* g_base;   // host address of guest address 0
 

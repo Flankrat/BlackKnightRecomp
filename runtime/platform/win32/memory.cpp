@@ -33,7 +33,9 @@ bool Memory_Init()
     HANDLE mem1 = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, MEM1_SIZE, nullptr);
     HANDLE mem2 = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, MEM2_SIZE, nullptr);
     HANDLE lc = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 0x10000, nullptr);
+    HANDLE vmem = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, FAKE_VMEM_SIZE, nullptr);
     Region regions[] = {
+        { FAKE_VMEM_ADDR, FAKE_VMEM_SIZE, vmem },   // games that page with the MMU (memory.h)
         { 0x00000000, MEM1_SIZE, mem1 },   // physical (translation off) aliases
         { 0x10000000, MEM2_SIZE, mem2 },
         { 0x80000000, MEM1_SIZE, mem1 },
