@@ -389,6 +389,15 @@ def find_func(name, tgt, refs, known=None):
         sides = {sign: a for sign, (a, _) in sides.items()}
         cands = set(sides.values())
         agree = len(cands) == 1
+        # a hint (position only, other code) can't be a tiny function (under 16 instructions)
+        # standing for one at least three times its size. Without this an older SDK, where
+        # another function sits in that place, got it named: Hot Wheels Velocity X's 0x1C-byte
+        # OSSetErrorHandler and Beyond Good & Evil's 8-byte stub were both called OSFatal
+        # (0x204 bytes in the references) by four references' hints, and the runtime's
+        # OSFatal stopped the games at boot. Sizes otherwise vary a lot between SDK versions
+        # (WPADInit: 0x254 bytes in Super Paper Mario, 0x54 in Brawl, 0x70 in Black Knight),
+        # so a larger difference alone doesn't rule a function out.
+        plausible = lambda a: tgt.size(a) >= 0x40 or 3 * tgt.size(a) >= ref.size(ra)
         for a in cands:
             similar = abs(tgt.size(a) - ref.size(ra)) <= ref.size(ra) // 2
             if not agree:
@@ -406,14 +415,14 @@ def find_func(name, tgt, refs, known=None):
                     vote(a, f'+position and same code as {game}')
                 elif not nearest and not farther and diff(a) <= ref.size(ra) // 4 and all(diff(a) < diff(b) for b in others):
                     vote(a, f'+position and size as in {game}')
-                else:
+                elif plausible(a):
                     vote(a, f'position next to a neighbour as in {game} (check)')
             elif a in same:
                 vote(a, f'+position and same code as {game}')
             elif len(sides) == 2 and similar:
                 # between two neighbours and about the same size (another SDK version)
                 vote(a, f'+position between neighbours as in {game}')
-            else:
+            elif plausible(a):
                 # one side only, other code: a hint
                 vote(a, f'position next to a neighbour as in {game} (check)')
     # a function the signature database names as another function, and as the only one with
