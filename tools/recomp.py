@@ -1066,11 +1066,16 @@ X_LDST = {
 
 def func_names(m, var, funcs):
     """Appends to m a PPCFuncName table named var with the functions in funcs (functions.json
-    entries) that have a name ("name" from the recipe's symbols, or "sym"), sorted by start,
-    and returns its initializer ("var, count", or "nullptr, 0" when none has a name). The
-    program puts these names in crash and hang reports (runtime/cpu/cpu.cpp)."""
-    named = sorted((f['start'], f.get('end') or f['start'] + 4, f.get('name') or f.get('sym'))
-                   for f in funcs if f.get('name') or f.get('sym'))
+    entries) that have a name ("name" from the recipe's symbols, or "sym"; else the SDK name
+    Dolphin's signature database gave it, "sig", so a game without symbols, such as an
+    experimental one, still has its SDK functions named), sorted by start, and returns its
+    initializer ("var, count", or "nullptr, 0" when none has a name). The program puts these
+    names in crash and hang reports (runtime/cpu/cpu.cpp)."""
+    def name(f):
+        sig = (f.get('sig') or '').split()   # 'VISetBlack \tvi.a vi.o' -> 'VISetBlack'
+        return f.get('name') or f.get('sym') or (sig[0] if sig else None)
+
+    named = sorted((f['start'], f.get('end') or f['start'] + 4, name(f)) for f in funcs if name(f))
     if not named:
         return 'nullptr, 0'
     m.append(f'static const PPCFuncName {var}[] = {{\n')
