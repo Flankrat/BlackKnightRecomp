@@ -1064,6 +1064,21 @@ X_LDST = {
 }
 
 
+def func_names(m, var, funcs):
+    """Appends to m a PPCFuncName table named var with the functions in funcs (functions.json
+    entries) that have a name ("name" from the recipe's symbols, or "sym"), sorted by start,
+    and returns its initializer ("var, count", or "nullptr, 0" when none has a name). The
+    program puts these names in crash and hang reports (runtime/cpu/cpu.cpp)."""
+    named = sorted((f['start'], f.get('end') or f['start'] + 4, f.get('name') or f.get('sym'))
+                   for f in funcs if f.get('name') or f.get('sym'))
+    if not named:
+        return 'nullptr, 0'
+    m.append(f'static const PPCFuncName {var}[] = {{\n')
+    m += [f'\t{{ 0x{s:08X}u, 0x{e:08X}u, {c_str(n)} }},\n' for s, e, n in named]
+    m.append('};\n\n')
+    return f'{var}, {len(named)}'
+
+
 def c_str(s):
     """A C++ string literal for s (UTF-8): quotes, backslashes and non-ASCII bytes escaped
     (octal, which can't run into the next character like \\x can), one literal per line of s
@@ -1847,6 +1862,10 @@ class Generator:
             for f in mod.funcs:
                 m.append(f'\t{{ 0x{f["start"]:08X}, {hosts[(mod.idx, f["start"])]} }},\n')
             m.append('\t{ 0, nullptr }\n};\n\n')
+        # the functions' names (the recipe's symbols), for crash and hang reports
+        # (PPCFuncName): main.dol's, then each module's; "nullptr, 0" where none are known
+        names_init = func_names(m, 'FuncNames', rel.funcs)
+        mod_names = {mod.cname: func_names(m, f'Names_{mod.cname}', mod.funcs) for mod in rel.mods}
         swap = [mod for mod in rel.mods if not isinstance(mod, RelModuleUnit)]
         if swap:
             m.append('// the modules that take turns at one place: name, linked code begin, end, FNV-1a hash, functions\n'
@@ -1854,7 +1873,7 @@ class Generator:
             for mod in swap:
                 i = mod.info
                 m.append(f'\t{{ "{mod.name}", 0x{i["text"]:08X}u, 0x{i["text"] + i["size"]:08X}u, '
-                         f'0x{i["hash"]:016X}ull, Module_{mod.cname} }},\n')
+                         f'0x{i["hash"]:016X}ull, Module_{mod.cname}, {mod_names[mod.cname]} }},\n')
             m.append('};\n\n')
         mods_init = f'Modules, {len(swap)}' if swap else 'nullptr, 0'
         # modules recompiled for any load address: the code words the game's linker fills in
@@ -1871,7 +1890,8 @@ class Generator:
             for mod in rel.relmods:
                 i = mod.info
                 m.append(f'\t{{ "{mod.name}", {i["module"]}u, {mod.reloc_k}u, 0x{mod.canon_lo:08X}u, 0x{mod.canon_hi:08X}u, '
-                         f'0x{i["masked_hash"]:016X}ull, Masked_{mod.cname}, {len(i["masked"])}u, Module_{mod.cname} }},\n')
+                         f'0x{i["masked_hash"]:016X}ull, Masked_{mod.cname}, {len(i["masked"])}u, Module_{mod.cname}, '
+                         f'{mod_names[mod.cname]} }},\n')
             m.append('};\n\n')
         relmods_init = f'RelModules, {len(rel.relmods)}' if rel.relmods else 'nullptr, 0'
         # how the staged main.dol (code mods, baked Gecko codes) differs from the installed
@@ -1964,6 +1984,7 @@ class Generator:
         # the patch sites this build checks (tools/patch_sites.py), so the program only tells
         # the player about others
         opt_init += ', ' + (c_str(rel.patch_text) if rel.patch_text else 'nullptr')
+        opt_init += ', ' + names_init
         m.append('// rso: the HOME menu module recompiled at its boot-time link address (tools/rso.py),\n'
                  '// text begin, end and FNV-1a hash; used only once the module in memory matches.\n'
                  '// Then the modules that take turns at one place, the main.dol changes, and the\n'

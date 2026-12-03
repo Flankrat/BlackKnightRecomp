@@ -56,8 +56,11 @@ static void CrashHandler(int sig, siginfo_t* si, void* uc)
     LOG_ERROR("=== host exception {} (code {}) at rip={:x} (fault addr {:x}) ===", SignalName(sig), si->si_code, rip, addr);
     if (g_base && addr >= (uintptr_t)g_base && addr < (uintptr_t)g_base + 0x100000000ull)
         LOG_ERROR("  guest address {:08x}", (uint32_t)(addr - (uintptr_t)g_base));
-    uint32_t gf = Crash_GuestFunctionForHost(rip);
-    LOG_ERROR("  in guest function ~fn_{:08X} (host offset +{:x})", gf, gf ? rip - Crash_FirstHostFunction() : 0);
+    // the recompiled function it happened in (named from the recipe's symbols when known)
+    uintptr_t first = Crash_FirstHostFunction(), last = Crash_LastHostFunction();
+    bool inGame = rip >= first && rip <= last + 0x100000;
+    std::string where = inGame ? "in guest function ~" + Crash_GuestLabelForHost(rip) : "in the program's own code";
+    LOG_ERROR("  {} (host offset +{:x})", where, inGame ? rip - first : 0);
     void* frames[62];
     int n = backtrace(frames, 62);
     for (int i = 0; i < n; i++)
@@ -68,14 +71,19 @@ static void CrashHandler(int sig, siginfo_t* si, void* uc)
         if (const char* slash = strrchr(mod, '/')) mod = slash + 1;
         uintptr_t symOff = ok && di.dli_saddr ? (uintptr_t)frames[i] - (uintptr_t)di.dli_saddr : 0;
         uintptr_t modOff = ok && di.dli_fbase ? (uintptr_t)frames[i] - (uintptr_t)di.dli_fbase : 0;
-        LOG_ERROR("  host frame {:2}: {} {}+{:x} ({}+{:x})", i, frames[i], ok && di.dli_sname ? di.dli_sname : "?", symOff, mod, modOff);
+        // the game's code library exports nothing: its frames get the guest function instead
+        std::string guest;
+        if ((uintptr_t)frames[i] >= first && (uintptr_t)frames[i] <= last + 0x100000)
+            guest = "  = " + Crash_GuestLabelForHost((uintptr_t)frames[i]);
+        LOG_ERROR("  host frame {:2}: {} {}+{:x} ({}+{:x}){}", i, frames[i], ok && di.dli_sname ? di.dli_sname : "?", symOff, mod,
+                  modOff, guest);
     }
     if (g_curThread) Crash_DumpContext(g_curThread->ctx);
     fflush(stdout);
     // the crash report (crash_report.h; not async-signal-safe, like the logging above: the
     // process is going down either way)
     std::filesystem::path report = CrashReport_Write(
-        "crash", std::format("host exception {} in guest function ~fn_{:08X} (fault address {:x})", SignalName(sig), gf, addr));
+        "crash", std::format("host exception {} {} (fault address {:x})", SignalName(sig), where, addr));
     CrashReport_SessionEnd();
     Gamepad_StopRumble();
     if (!g_noMessageBox)

@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <string>
+#include <thread>
 
 void Log_Open(const char* path);
 void NAND_InitSystemFiles();
@@ -48,6 +49,7 @@ static std::string s_dataDir, s_isoPath, s_nand;
 static uint32_t s_watchAddr = 0;
 static int s_profStart = -1, s_profDur = 0;
 static bool s_testCrash = false;
+static int s_testCrashAfter = 0;
 
 static void RunGame()
 {
@@ -76,6 +78,12 @@ static void RunGame()
         LOG_INFO("--test-crash: crashing on purpose");
         *(volatile int*)(uintptr_t)8 = 1;
     }
+    if (s_testCrashAfter > 0)
+        std::thread([] {
+            Platform_SleepMs(s_testCrashAfter * 1000);
+            LOG_INFO("--test-crash-after: crashing on purpose");
+            *(volatile int*)(uintptr_t)8 = 1;
+        }).detach();
     Threads_RunMain(entry);
 }
 
@@ -132,6 +140,9 @@ int main(int argc, char** argv)
         else if (a == "--capture" && i + 1 < argc) { extern uint32_t g_captureFrame; g_captureFrame = (uint32_t)atoi(argv[++i]); }
         else if (a == "--nobox") g_noMessageBox = true;
         else if (a == "--test-crash") s_testCrash = true;   // crashes after boot: tests the crash reports
+        // crashes N seconds into the game (from another thread): a report with the game's
+        // call chain in it, to check the reports' function names
+        else if (a == "--test-crash-after" && i + 1 < argc) s_testCrashAfter = atoi(argv[++i]);
         else if (a == "--profile-gx") { extern bool g_profileGX; g_profileGX = true; }
         else if (a == "--single-core") singleCore = true;
         else if (a == "--skip-launcher") skipLauncher = true;

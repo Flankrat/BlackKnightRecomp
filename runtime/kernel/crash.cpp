@@ -17,25 +17,85 @@
 #include <thread>
 #include <vector>
 
-static std::vector<std::pair<uintptr_t, uint32_t>> s_hostToGuest;
+// A recompiled function's host code: its guest address and whose it is (main.dol, or a module)
+struct HostFunc
+{
+    uintptr_t host;
+    uint32_t guest;   // main.dol: its address; a module: the address it was recompiled at
+    int module;       // -1: main.dol, else an index into s_modules
+    bool operator<(const HostFunc& o) const { return host < o.host; }
+};
+// a module's functions as the release has them (its names by the same addresses)
+struct ModuleNames
+{
+    const char* name;
+    uint32_t textBegin;
+    const PPCFuncName* names;
+    uint32_t count;
+};
+static std::vector<HostFunc> s_hostToGuest;
+static std::vector<ModuleNames> s_modules;
 
 void Crash_BuildMap()
 {
-    for (const PPCFuncMapping* m = Region_Code().funcs; m->host; m++)
-        s_hostToGuest.push_back({ (uintptr_t)m->host, m->guest });
+    const PPCRegionCode& code = Region_Code();
+    for (const PPCFuncMapping* m = code.funcs; m->host; m++) s_hostToGuest.push_back({ (uintptr_t)m->host, m->guest, -1 });
+    // the modules' functions too: their code lies between main.dol's in the game's library, so
+    // without them a module's frame would show as the main.dol function before it
+    auto add = [](const char* name, uint32_t begin, const PPCFuncMapping* funcs, const PPCFuncName* names, uint32_t count) {
+        int idx = (int)s_modules.size();
+        s_modules.push_back({ name, begin, names, count });
+        for (const PPCFuncMapping* m = funcs; m->host; m++) s_hostToGuest.push_back({ (uintptr_t)m->host, m->guest, idx });
+    };
+    for (uint32_t i = 0; code.relModules && i < code.relModuleCount; i++)
+    {
+        const PPCRelModule& m = code.relModules[i];
+        add(m.name, m.textBegin, m.funcs, m.names, m.nameCount);
+    }
+    for (uint32_t i = 0; code.modules && i < code.moduleCount; i++)
+    {
+        const PPCModuleCode& m = code.modules[i];
+        add(m.name, m.textBegin, m.funcs, m.names, m.nameCount);
+    }
     std::sort(s_hostToGuest.begin(), s_hostToGuest.end());
+}
+
+// the recompiled function whose host code holds rip (the nearest one starting before it)
+// (nullptr when rip is outside the recompiled code: the program's own code, a system library;
+// the last function's code is taken to be under 1 MB)
+static const HostFunc* HostFuncAt(uintptr_t rip)
+{
+    if (s_hostToGuest.empty() || rip > s_hostToGuest.back().host + 0x100000) return nullptr;
+    auto it = std::upper_bound(s_hostToGuest.begin(), s_hostToGuest.end(), HostFunc{ rip, 0xFFFFFFFFu, 0 });
+    if (it == s_hostToGuest.begin()) return nullptr;
+    return &*--it;
 }
 
 uint32_t Crash_GuestFunctionForHost(uintptr_t rip)
 {
-    auto it = std::upper_bound(s_hostToGuest.begin(), s_hostToGuest.end(), std::make_pair(rip, 0xFFFFFFFFu));
-    if (it == s_hostToGuest.begin()) return 0;
-    --it;
-    return it->second;
+    const HostFunc* f = HostFuncAt(rip);
+    // (a module's function: its recompiled-at address would mislead; Crash_GuestLabelForHost
+    // names it)
+    return f && f->module < 0 ? f->guest : 0;
 }
 
-uintptr_t Crash_FirstHostFunction() { return s_hostToGuest.empty() ? 0 : s_hostToGuest[0].first; }
-uintptr_t Crash_LastHostFunction() { return s_hostToGuest.empty() ? 0 : s_hostToGuest.back().first; }
+std::string Crash_GuestLabelForHost(uintptr_t rip)
+{
+    const HostFunc* f = HostFuncAt(rip);
+    if (!f) return "(program code)";
+    if (f->module < 0)
+    {
+        const PPCRegionCode& code = Region_Code();
+        std::string name = Cpu_NameLabel(code.funcNames, code.funcNameCount, f->guest);
+        return name.empty() ? std::format("fn_{:08X}", f->guest) : std::format("fn_{:08X} {}", f->guest, name);
+    }
+    const ModuleNames& m = s_modules[f->module];
+    std::string name = Cpu_NameLabel(m.names, m.count, f->guest);
+    return name.empty() ? std::format("{}+0x{:x}", m.name, f->guest - m.textBegin) : std::format("{}: {}", m.name, name);
+}
+
+uintptr_t Crash_FirstHostFunction() { return s_hostToGuest.empty() ? 0 : s_hostToGuest[0].host; }
+uintptr_t Crash_LastHostFunction() { return s_hostToGuest.empty() ? 0 : s_hostToGuest.back().host; }
 
 void Crash_DumpContext(const PPCContext& c)
 {
@@ -55,15 +115,20 @@ static void WatchdogThread()
     {
         Platform_SleepMs(3000);
         if (!Crash_GuestThreadKnown()) continue;
-        // sample a few times and report the most frequent guest functions
-        uint32_t samples[16];
+        // sample a few times where the game thread is: the functions, most frequent first
+        // ("fn_8001A2C0 OSWaitForInterrupt x12, ...")
+        std::vector<std::pair<std::string, int>> where;
         for (int i = 0; i < 16; i++)
         {
-            samples[i] = Crash_GuestFunctionForHost(Crash_SampleGuestPC());
+            std::string at = Crash_GuestLabelForHost(Crash_SampleGuestPC());
+            auto it = std::find_if(where.begin(), where.end(), [&](const auto& w) { return w.first == at; });
+            if (it == where.end()) where.push_back({ at, 1 });
+            else it->second++;
             Platform_SleepMs(5);
         }
+        std::stable_sort(where.begin(), where.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
         std::string s;
-        for (int i = 0; i < 16; i++) s += std::format("{:08X} ", samples[i]);
+        for (const auto& [at, n] : where) s += std::format("{}{} x{}", s.empty() ? "" : ", ", at, n);
         extern uint32_t g_excCount[16];
         extern uint32_t PI_Read32(uint32_t off);
         extern uint32_t g_viFieldCount;

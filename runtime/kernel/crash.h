@@ -3,10 +3,15 @@
 // platform parts in platform/*/crash.cpp).
 #include "../cpu/ppc_context.h"
 #include <cstdint>
+#include <string>
 
 void Crash_Init();                      // installs the fault handler (platform)
 void Crash_BuildMap();                  // host code address -> guest function table
-uint32_t Crash_GuestFunctionForHost(uintptr_t rip);
+uint32_t Crash_GuestFunctionForHost(uintptr_t rip);   // main.dol's function there (0: none, or a module's)
+// The recompiled function at a host code address, for reports: "fn_803FA280 strcpy",
+// "fn_80012340", "sora_melee: name" or "sora_melee+0x1a40" (a module's), "(program code)"
+// outside the recompiled code
+std::string Crash_GuestLabelForHost(uintptr_t rip);
 uintptr_t Crash_FirstHostFunction();    // lowest recompiled function (offsets in reports)
 uintptr_t Crash_LastHostFunction();     // highest one
 void Crash_DumpContext(const PPCContext& c);

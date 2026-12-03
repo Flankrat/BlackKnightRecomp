@@ -1,6 +1,8 @@
 #pragma once
 #include "ppc_context.h"
 
+#include <string>
+
 constexpr uint32_t MSR_EE = 0x8000;
 constexpr uint64_t TB_FREQ = 243000000ull / 4;   // 60.75 MHz
 
@@ -11,6 +13,13 @@ bool Cpu_IsRecompiledModuleCode(uint32_t addr);
 // addr is in the code of a linked module that runs recompiled: its name and the address
 // it was recompiled at (stand-in address, tools/rel_modules.py)
 bool Cpu_ModuleStandIn(uint32_t addr, const char** name, uint32_t* standIn);
+// The function a guest code address is in, by the recipe's symbols, for crash and hang
+// reports: "OSReport+0x1c", "sora_melee: ftEntry::update+0x8" for a module recompiled for any
+// load address, "sora_melee+0x1a40" when it has no name there; "" when nothing is known
+std::string Cpu_GuestFunctionLabel(uint32_t addr);
+// The same from a name table (PPCFuncName) with addresses as the table has them: "name+0x1c",
+// or "" when addr is in none of its functions
+std::string Cpu_NameLabel(const PPCFuncName* names, uint32_t count, uint32_t addr);
 // main.dol's code as the build had it (boot.cpp, after loading it): what ppc_icbi compares
 // memory with, to find instructions the game patched while playing
 void Cpu_SetOriginalCode(uint32_t addr, const uint8_t* data, uint32_t size);

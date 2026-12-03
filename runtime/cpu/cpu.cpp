@@ -375,6 +375,51 @@ bool Cpu_ModuleStandIn(uint32_t addr, const char** name, uint32_t* standIn)
     return false;
 }
 
+std::string Cpu_NameLabel(const PPCFuncName* names, uint32_t count, uint32_t addr)
+{
+    if (!names || !count) return "";
+    // the last function starting at or before addr (the table is sorted by start)
+    uint32_t lo = 0, hi = count;
+    while (lo < hi)
+    {
+        uint32_t mid = (lo + hi) / 2;
+        if (names[mid].start <= addr) lo = mid + 1;
+        else hi = mid;
+    }
+    if (!lo) return "";
+    const PPCFuncName& f = names[lo - 1];
+    if (addr >= f.end) return "";   // past it: a function without a name
+    return addr == f.start ? std::string(f.name) : std::format("{}+0x{:x}", f.name, addr - f.start);
+}
+
+std::string Cpu_GuestFunctionLabel(uint32_t addr)
+{
+    if (!Region_Selected()) return "";
+    const PPCRegionCode& code = Region_Code();
+    // main.dol
+    if (addr >= CODE_BEGIN && addr < CODE_END)
+        if (std::string s = Cpu_NameLabel(code.funcNames, code.funcNameCount, addr); !s.empty()) return s;
+    // a module recompiled for any load address, where the game linked it: its names are by
+    // the address it was recompiled at (the stand-in address)
+    for (const RelActive& a : s_relActive)
+        if (a.mod && addr >= a.lo && addr < a.hi)
+        {
+            const PPCRelModule& m = *a.mod->code;
+            uint32_t standIn = m.textBegin + (addr - a.lo);
+            std::string s = Cpu_NameLabel(m.names, m.nameCount, standIn);
+            return s.empty() ? std::format("{}+0x{:x}", m.name, addr - a.lo) : std::format("{}: {}", m.name, s);
+        }
+    // a module that takes turns at one place: the one whose code is in memory
+    for (const SwapModule& sm : s_mods)
+        if (sm.state > 0 && addr >= sm.code->textBegin && addr < sm.code->textEnd)
+        {
+            std::string s = Cpu_NameLabel(sm.code->names, sm.code->nameCount, addr);
+            return s.empty() ? std::format("{}+0x{:x}", sm.code->name, addr - sm.code->textBegin)
+                             : std::format("{}: {}", sm.code->name, s);
+        }
+    return "";
+}
+
 bool Cpu_IsRecompiledModuleCode(uint32_t addr)
 {
     if (s_rel.empty()) return false;

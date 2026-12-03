@@ -118,8 +118,11 @@ static LONG CrashReport(EXCEPTION_POINTERS* ep)
     LOG_ERROR("=== host exception {:08x} at rip={:x} (fault addr {:x}) ===", (uint32_t)code, rip, addr);
     if (g_base && addr >= (uintptr_t)g_base && addr < (uintptr_t)g_base + 0x100000000ull)
         LOG_ERROR("  guest address {:08x}", (uint32_t)(addr - (uintptr_t)g_base));
-    uint32_t gf = Crash_GuestFunctionForHost(rip);
-    LOG_ERROR("  in guest function ~fn_{:08X} (host offset +{:x})", gf, gf ? rip - (uintptr_t)Crash_FirstHostFunction() : 0);
+    // the recompiled function it happened in (named from the recipe's symbols when known)
+    uintptr_t first = Crash_FirstHostFunction(), last = Crash_LastHostFunction();
+    bool inGame = rip >= first && rip <= last + 0x100000;
+    std::string where = inGame ? "in guest function ~" + Crash_GuestLabelForHost(rip) : "in the program's own code";
+    LOG_ERROR("  {} (host offset +{:x})", where, inGame ? rip - first : 0);
     // Walk the host stack for more guest frames
     void** frames = s_job.frames;
     USHORT n = s_job.n;
@@ -139,7 +142,12 @@ static LONG CrashReport(EXCEPTION_POINTERS* ep)
         if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)frames[i], &hm))
             GetModuleFileNameA(hm, mod, sizeof(mod));
         const char* base = strrchr(mod, '\\') ? strrchr(mod, '\\') + 1 : mod;
-        LOG_ERROR("  host frame {:2}: {} {}+{:x} ({}+{:x})", i, frames[i], nm, disp, base, hm ? (uintptr_t)frames[i] - (uintptr_t)hm : 0);
+        // the game's code library has no symbols: its frames get the guest function instead
+        std::string guest;
+        if ((uintptr_t)frames[i] >= first && (uintptr_t)frames[i] <= last + 0x100000)
+            guest = "  = " + Crash_GuestLabelForHost((uintptr_t)frames[i]);
+        LOG_ERROR("  host frame {:2}: {} {}+{:x} ({}+{:x}){}", i, frames[i], nm, disp, base,
+                  hm ? (uintptr_t)frames[i] - (uintptr_t)hm : 0, guest);
     }
     if (g_curThread)
         Crash_DumpContext(g_curThread->ctx);
@@ -157,7 +165,7 @@ static LONG CrashReport(EXCEPTION_POINTERS* ep)
     fflush(stdout);
     // the crash report with a minidump (crash_report.h)
     std::filesystem::path report = CrashReport_Write(
-        "crash", std::format("host exception {:08x} in guest function ~fn_{:08X} (fault address {:x})", (uint32_t)code, gf, addr), ep);
+        "crash", std::format("host exception {:08x} {} (fault address {:x})", (uint32_t)code, where, addr), ep);
     CrashReport_SessionEnd();
     extern bool g_noMessageBox;
     std::string msg = report.empty() ? std::string("The game crashed. See ") + AppInfo::kName + ".log for details."

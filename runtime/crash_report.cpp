@@ -4,6 +4,7 @@
 #include "game.h"
 #include "log.h"
 #include "version.h"
+#include "cpu/cpu.h"
 #include "kernel/memory.h"
 #include "kernel/threads.h"
 #include "platform/platform.h"
@@ -93,22 +94,31 @@ static std::vector<std::string> Lines(const std::string& s)
 
 static fs::path LogPath() { return s_userDir / (std::string(AppInfo::kName) + ".log"); }
 
-// The guest call chain from the current guest thread's stack (back chain + saved lr)
+// A guest code address with the function it is in, when the recipe's symbols name it
+// (cpu.cpp): "8001a2c4  OSReport+0x1c"
+static std::string GuestAddr(uint32_t addr)
+{
+    std::string name = Cpu_GuestFunctionLabel(addr);
+    return name.empty() ? std::format("{:08x}", addr) : std::format("{:08x}  {}", addr, name);
+}
+
+// The guest call chain from the current guest thread's stack (back chain + saved lr), one
+// return address per line
 static std::string GuestBacktrace()
 {
     if (!g_curThread || !g_base) return "  (no guest thread running)\n";
     const PPCContext& c = g_curThread->ctx;
-    std::string s = std::format("  lr={:08x} r1={:08x} r3={:08x} r4={:08x} r5={:08x} r31={:08x}\n  callers:", c.lr, c.r[1], c.r[3],
-                                c.r[4], c.r[5], c.r[31]);
+    std::string s = std::format("  r1={:08x} r3={:08x} r4={:08x} r5={:08x} r31={:08x}\n  lr: {}\n  callers:\n", c.r[1], c.r[3],
+                                c.r[4], c.r[5], c.r[31], GuestAddr(c.lr));
     uint32_t fp = c.r[1];
     for (int i = 0; i < 16 && fp >= 0x80000000 && fp < 0x93600000; i++)
     {
         uint32_t next = Read32(fp);
         if (next < 0x80000000 || next >= 0x93600000 || next <= fp) break;
-        s += std::format(" {:08x}", Read32(next + 4));
+        s += "    " + GuestAddr(Read32(next + 4)) + "\n";
         fp = next;
     }
-    return s + "\n";
+    return s;
 }
 
 // report.txt: the summary first, then the start and end of the log

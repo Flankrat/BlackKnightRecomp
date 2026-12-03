@@ -96,6 +96,15 @@ struct PPCFuncMapping
     PPCFunc host;
 };
 
+// A function's name from the recipe's symbols (decompilation projects, tools/dtk_symbols.py),
+// for crash and hang reports (runtime/cpu/cpu.cpp Cpu_GuestFunctionLabel). Sorted by start;
+// only functions that have a real name.
+struct PPCFuncName
+{
+    uint32_t start, end;             // its code (end: after the last instruction)
+    const char* name;
+};
+
 // The recompiled code of one release (tools/recomp.py). The releases of one game share the
 // bodies of the functions they have in common; those pick what differs by
 // g_ppcRelease/g_ppcDelta. Each game's code is a library of its own (game_code/<game>,
@@ -154,6 +163,9 @@ struct PPCRegionCode
     // Instructions the game patches while playing that the code checks (tools/patch_sites.py):
     // "<address>" (main.dol) or "<module> <stand-in address>" lines; nullptr if none
     const char* patchSites;
+    // main.dol's function names (PPCFuncName); nullptr if the recipe has none
+    const PPCFuncName* funcNames;
+    uint32_t funcNameCount;
 };
 
 // A module recompiled at a stand-in address (tools/rel_modules.py). Its code reads the
@@ -169,6 +181,8 @@ struct PPCRelModule
     const uint32_t* masked;          // code words (index from textBegin) the linker fills in
     uint32_t maskedCount;
     const PPCFuncMapping* funcs;     // by stand-in address, ends with { 0, nullptr }
+    const PPCFuncName* names;        // its function names by stand-in address, or nullptr
+    uint32_t nameCount;
 };
 #define PPC_MAX_MOD_DELTAS 1024   // (g_ppcModDelta: with the other shared variables below)
 
@@ -216,6 +230,8 @@ struct PPCModuleCode
     uint32_t textBegin, textEnd;     // its code once linked
     uint64_t textHash;               // FNV-1a 64 of that code
     const PPCFuncMapping* funcs;     // its functions, ends with { 0, nullptr }
+    const PPCFuncName* names;        // its function names, or nullptr
+    uint32_t nameCount;
 };
 
 // A runtime override the recompiled code calls (ovr_<NAME>, runtime/game_addrs.h): in the
@@ -339,7 +355,8 @@ struct PPCGuestVars
 
 // What the game's library gives the program from RecompGame_Init(const PPCHostApi*)
 // (runtime/cpu/game_dll_support.cpp): its releases' code and where its shared variables are.
-#define PPC_GAME_MODULE_VERSION 3
+// (4: function names in PPCRegionCode, PPCRelModule and PPCModuleCode)
+#define PPC_GAME_MODULE_VERSION 4
 struct PPCGameModule
 {
     uint32_t version, size;              // PPC_GAME_MODULE_VERSION, sizeof(PPCGameModule)
