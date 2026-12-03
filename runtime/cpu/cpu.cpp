@@ -606,6 +606,8 @@ static void SaveModuleDump(uint8_t* base, uint32_t addr)
              "(see module_dump/{}/pending.txt)", addr, file.string(), Region_Current().gameId);
 }
 
+bool Threads_TakeISI(PPCContext& ctx, uint8_t* base, uint32_t addr);   // kernel/threads.cpp
+
 extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
 {
     PPCFunc f = ppc_lookup(addr);
@@ -616,8 +618,16 @@ extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
         if (addr == kGeckoHandlerEntry && Gecko_HandlerCall()) return;
         uint32_t phys = addr & 0x3FFFFFFF;
         bool inRam = (addr >= 0x80000000) && (phys < MEM1_SIZE || (phys >= 0x10000000 && phys < 0x10000000 + MEM2_SIZE));
+        // the fake virtual memory at 0x7E000000 is RAM too (kernel/memory.h), and games run
+        // code from it: Teen Titans loads code there and calls it (interpreted)
+        if (!g_mmuGame && addr >= FAKE_VMEM_ADDR && addr - FAKE_VMEM_ADDR < FAKE_VMEM_SIZE) inRam = true;
         if (!inRam || (addr & 3))
+        {
+            // the hardware would take an ISI: a game with its own ISI vector handles it
+            // (kernel/threads.cpp Threads_TakeISI); otherwise it's a crash
+            if (Threads_TakeISI(ctx, base, addr)) return;
             FATAL("indirect call to invalid address {:08x} (lr={:08x})", addr, ctx.lr);
+        }
         // BKR_DUMPMEM2=1: dump MEM2 on the first call into it (input for tools/rso.py)
         static const bool dumpMem2 = getenv("BKR_DUMPMEM2") != nullptr;
         if (dumpMem2)
@@ -1044,10 +1054,10 @@ extern "C" void ppc_rfi(PPCContext& ctx, uint8_t* base)
     if (t < 0x80000000) t |= 0x80000000;
     if (t == ctx.lr)
         return;   // generated code returns right after this call
-    PPCFunc f = ppc_lookup(t);
-    if (!f)
-        FATAL("rfi to unknown address {:08x} (lr={:08x})", ctx.srr0, ctx.lr);
-    f(ctx, base);
+    // code that isn't a recompiled function start (an exception handler's continuation,
+    // Dragon Ball Z: Sagas' crash screen): run like an indirect call, which interprets
+    // code in RAM and notes it for the next build, and stops on anything else
+    ppc_call_indirect(ctx, base, t);
 }
 
 extern "C" void ppc_trap(PPCContext& ctx, uint8_t* base, uint32_t addr, uint32_t to, uint32_t a, uint32_t b)

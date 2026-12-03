@@ -37,6 +37,8 @@ void Cpu_SetOriginalCode(uint32_t addr, const uint8_t* data, uint32_t size);
 // the code comes back to addr + 4 (true) or returns from the function to ret, the return
 // address it was called with (false; a hook that replaces the rest of the function)
 bool Interp_RunPatch(PPCContext& ctx, uint8_t* base, uint32_t addr, uint32_t ret);
+// Runs a game-written exception vector until its rfi returns to lr (kernel/threads.cpp).
+void Interp_RunVector(PPCContext& ctx, uint8_t* base, uint32_t entry);
 
 void Timebase_Init();
 uint64_t Timebase_Now();

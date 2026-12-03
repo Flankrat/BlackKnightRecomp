@@ -110,9 +110,49 @@ PPC_OVERRIDE(OSPanic)
     FATAL("OSPanic {}:{}: {}", (const char*)GuestPtr(ctx.r[3]), ctx.r[4], s);
 }
 
+// Whether a guest address holds a message: in RAM, at least two characters, no control
+// characters but line breaks and tabs before the end (bytes from 0x80 up are allowed:
+// Japanese games write Shift-JIS).
+static bool LooksLikeText(uint32_t addr)
+{
+    uint32_t phys = addr & 0x3FFFFFFF;
+    if (addr < 0x80000000 || !(phys < MEM1_SIZE || (phys >= 0x10000000 && phys < 0x10000000 + MEM2_SIZE)))
+        return false;
+    for (uint32_t i = 0; i < 512; i++)
+    {
+        uint8_t c = Read8(addr + i);
+        if (c == 0) return i >= 2;
+        if (c < 0x20 && c != '\n' && c != '\r' && c != '\t') return false;
+    }
+    return true;
+}
+
 // OSFatal(GXColor fg, GXColor bg, const char* msg)
 PPC_OVERRIDE(OSFatal)
 {
+    // A recipe made on the player's PC can put the name on another function, found by its
+    // place among the SDK's functions (Xenoblade: a font routine called for every
+    // character, with a pointer to binary data). Then this isn't OSFatal: the game's own
+    // function runs, and the misnaming is logged once, instead of stopping the game.
+    // The colours are structs, which the compiler passes as pointers to copies (on the
+    // stack): r3 and r4 must point into RAM too. Xenoblade's routine gets a character code
+    // in r4 and a pointer to Shift-JIS-looking glyph data in r5.
+    auto inRam = [](uint32_t a) {
+        uint32_t phys = a & 0x3FFFFFFF;
+        return a >= 0x80000000 && (phys < MEM1_SIZE || (phys >= 0x10000000 && phys < 0x10000000 + MEM2_SIZE));
+    };
+    if (!inRam(ctx.r[3]) || !inRam(ctx.r[4]) || !LooksLikeText(ctx.r[5]))
+    {
+        static bool logged = false;
+        if (!logged)
+        {
+            logged = true;
+            LOG_WARN("OSFatal (called from {:08x}): its arguments aren't colours and a message, so the function the recipe calls "
+                     "OSFatal must be another one: running it (the recipe's OSFatal address is wrong)", ctx.lr);
+        }
+        PPC_ORIGINAL(OSFatal);
+        return;
+    }
     std::string s = (const char*)GuestPtr(ctx.r[5]);
     FATAL("OSFatal (called from {:08x}): {}", ctx.lr, s);
 }

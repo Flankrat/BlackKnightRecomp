@@ -520,6 +520,10 @@ static bool Interp_RunTo(PPCContext& ctx, uint8_t* base, uint32_t entry, uint32_
 
 extern "C" void Interp_Run(PPCContext& ctx, uint8_t* base, uint32_t entry) { Interp_RunTo(ctx, base, entry, 0, 0, 0); }
 
+// An exception vector the game wrote itself (kernel/threads.cpp TakeGameVector): run until it
+// returns to the interrupted code's return address (in lr), which its closing rfi does.
+void Interp_RunVector(PPCContext& ctx, uint8_t* base, uint32_t entry) { Interp_RunTo(ctx, base, entry, 0, ctx.lr, 0); }
+
 bool Interp_RunPatch(PPCContext& ctx, uint8_t* base, uint32_t addr, uint32_t ret)
 {
     return Interp_RunTo(ctx, base, addr, addr + 4, ret, ctx.r[1]);

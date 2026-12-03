@@ -189,64 +189,89 @@ uint32_t g_excCount[16];
 // 256 bytes of its main.dol to 0x80000300). The copy isn't recompiled, but its original is:
 // found by its first eight instructions in the game's code, once per vector content. The
 // OS's own vector starts with mtsprg0 r4 (7C9043A6) and goes through the handler table as
-// before. Returns null when it's the OS's vector or no recompiled code matches. Only the
-// page faults (DSI 2, ISI 3) look: the other vectors always go through the OS's table.
-static PPCFunc GameVector(uint32_t exc)
+// before. Only the page faults (DSI 2, ISI 3) look: the other vectors always go through the
+// OS's table. Returns the address to run (0: the OS's vector): the recompiled original if
+// there is one, else the branch target or the vector itself (run in the interpreter).
+static uint32_t GameVector(uint32_t exc)
 {
-    if (exc != 2 && exc != 3) return nullptr;
+    if (exc != 2 && exc != 3) return 0;
     uint32_t vec = 0x80000000u + 0x100 * (exc + 1);   // the OS numbers them from 0x100 (reset)
     uint32_t w[8];
     for (int i = 0; i < 8; i++) w[i] = Read32(vec + 4 * i);
-    if (w[0] == 0 || w[0] == 0x7C9043A6) return nullptr;
-    static uint32_t cachedWords[4][8];
-    static PPCFunc cached[4];
+    if (w[0] == 0 || w[0] == 0x7C9043A6) return 0;
+    static uint32_t cachedWords[4][8], cached[4];
     if (!memcmp(w, cachedWords[exc], sizeof(w))) return cached[exc];
-    PPCFunc found = nullptr;
+    uint32_t found = 0;
     if ((w[0] & 0xFC000003) == 0x48000000)
     {
-        // a branch put over the vector's first instruction (Call of Duty 2: b to its handler)
+        // a branch put over the vector's first instruction (Call of Duty 2: b to its handler,
+        // which starts in the middle of a function)
         int32_t disp = (int32_t)(w[0] << 6) >> 6;
-        uint32_t target = vec + (uint32_t)(disp & ~3);
-        found = ppc_lookup(target);
-        if (found) LOG_INFO("exception {}: the game's vector branches to {:08x}", exc, target);
+        found = vec + (uint32_t)(disp & ~3);
+        LOG_INFO("exception {}: the game's vector branches to {:08x}{}", exc, found,
+                 ppc_lookup(found) ? "" : " (not recompiled: interpreted)");
     }
     for (uint32_t a = 0x80003100; a + 32 <= 0x80000000u + MEM1_SIZE && !found; a += 4)
     {
         if (Read32(a) != w[0]) continue;
         bool same = true;
         for (int i = 1; i < 8 && same; i++) same = Read32(a + 4 * i) == w[i];
-        if (!same) continue;
-        found = ppc_lookup(a);
-        if (found) LOG_INFO("exception {}: the game's own vector, recompiled at {:08x}", exc, a);
-        else LOG_WARN("exception {}: the game's own vector is the code at {:08x}, which isn't recompiled", exc, a);
+        if (same && ppc_lookup(a))
+        {
+            found = a;
+            LOG_INFO("exception {}: the game's own vector, recompiled at {:08x}", exc, a);
+        }
     }
     if (!found)
-        LOG_WARN("exception {}: the game's own vector ({:08x} {:08x} ...) isn't in its code", exc, w[0], w[1]);
+    {
+        found = vec;
+        LOG_INFO("exception {}: the game's own vector ({:08x} {:08x} ...) runs in the interpreter", exc, w[0], w[1]);
+    }
     cached[exc] = found;
     memcpy(cachedWords[exc], w, sizeof(w));
     return found;
+}
+
+// Runs the game's own vector for exc if it has one (GameVector); false if it hasn't. srr0:
+// the address the exception is about (an ISI's), or 0 for the interrupted code's return
+// address; srr1Bits: the cause bits the hardware puts in SRR1 (an ISI's "no page").
+static bool TakeGameVector(PPCContext& ctx, uint8_t* base, uint32_t exc, uint32_t srr0, uint32_t srr1Bits)
+{
+    uint32_t vector = GameVector(exc);
+    if (!vector) return false;
+    // the game's vector code runs like the hardware starts it: interrupted address and MSR
+    // in SRR0/SRR1, then real mode (translation, interrupts off). It returns with rfi to the
+    // return address (cpu.cpp ppc_rfi: srr0 == lr returns here).
+    GuestThread* t = g_curThread;
+    PPCContext saved = ctx;
+    int depth = t->irqDepth++;
+    if (depth >= 8) FATAL("exception nesting too deep");
+    ctx.srr0 = srr0 ? srr0 : saved.lr;
+    ctx.srr1 = (saved.msr & 0x87C0FFFF) | srr1Bits;
+    ctx.msr &= ~(MSR_EE | 0x4000 /*PR*/ | 0x0400 /*SE*/ | 0x0100 /*FE1*/ | 0x0800 /*FE0*/ | 0x30 /*IR, DR*/);
+    if (PPCFunc f = ppc_lookup(vector))
+        f(ctx, base);
+    else
+        Interp_RunVector(ctx, base, vector);   // the copy itself, or a branch into a function
+    g_curThread->irqDepth = depth;
+    ctx = saved;
+    return true;
+}
+
+// A call to an address with no code (an ISI on the hardware): Star Wars: The Clone Wars calls
+// address 1 on purpose, right after putting its own code in the ISI vector, whose handler
+// does the work and returns to the caller. True if the game had a vector for it.
+bool Threads_TakeISI(PPCContext& ctx, uint8_t* base, uint32_t addr)
+{
+    g_excCount[3]++;
+    return TakeGameVector(ctx, base, 3, addr, 0x40000000);
 }
 
 static void TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc)
 {
     g_excCount[exc & 15]++;
     GuestThread* t = g_curThread;
-    if (PPCFunc vector = GameVector(exc))
-    {
-        // the game's vector code runs like the hardware starts it: interrupted address and
-        // MSR in SRR0/SRR1, then real mode (translation, interrupts off). It returns with rfi
-        // to SRR0, which is the return here (cpu.cpp ppc_rfi: srr0 == lr).
-        PPCContext saved = ctx;
-        int depth = t->irqDepth++;
-        if (depth >= 8) FATAL("exception nesting too deep");
-        ctx.srr0 = saved.lr;
-        ctx.srr1 = saved.msr;
-        ctx.msr &= ~(MSR_EE | 0x4000 /*PR*/ | 0x0400 /*SE*/ | 0x0100 /*FE1*/ | 0x0800 /*FE0*/ | 0x30 /*IR, DR*/);
-        vector(ctx, base);
-        g_curThread->irqDepth = depth;
-        ctx = saved;
-        return;
-    }
+    if (TakeGameVector(ctx, base, exc, 0, 0)) return;
     // OSExceptionTable is the SDK's pointer to the handler table, which its OS always puts at
     // 0x80003000 (OSPhysicalToCached(0x3000)). A recipe made on the player's PC may not have
     // found the pointer (Batman: Vengeance): use that address then, not low memory at 0
