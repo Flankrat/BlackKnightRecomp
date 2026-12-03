@@ -378,6 +378,46 @@ def launcher_codes(region, dol_bytes):
     return out, found
 
 
+DOLPHIN_PATCHES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'dolphin_patches.json')
+
+
+def dolphin_codes(game_id, dol):
+    """Dolphin's default-on patches for this game (tools/data/dolphin_patches.json, made by
+    tools/dolphin_flags.py), as Gecko writes, and notes on the ones left out.
+
+    Dolphin keeps per-game memory patches it turns on by default: fixes for the game itself
+    (The Hulk runs uncapped without its frame-rate limiter, NFS Hot Pursuit 2 the same).
+    Files are layered like Dolphin's (first letter, first three characters, whole ID). A
+    write with a compare value happens only when memory holds that value: checked here
+    against main.dol, and left out when the address isn't in main.dol (a code module's code,
+    which this can't see before the game runs)."""
+    try:
+        with open(DOLPHIN_PATCHES, encoding='utf-8') as f:
+            table = json.load(f)['patches']
+    except (OSError, ValueError, KeyError):
+        return [], []
+    codes, notes = [], []
+    for stem in (game_id[:1], game_id[:3], game_id):
+        for p in table.get(stem, []):
+            lines = []
+            for addr, size, value, compare in p['writes']:
+                if not 0x80000000 <= addr < 0x82000000:
+                    notes.append(f'{p["name"]}: {addr:08X} is outside the first 32 MiB, left out')
+                    continue
+                if compare is not None:
+                    s = dol.section_at(addr)
+                    have = int.from_bytes(s.data[addr - s.addr:addr - s.addr + size], 'big') if s else None
+                    if have != compare:
+                        notes.append(f'{p["name"]}: {addr:08X} holds '
+                                     f'{"nothing in main.dol" if have is None else f"{have:X}"}, not {compare:X}: left out')
+                        continue
+                kind = {1: 0x00000000, 2: 0x02000000, 4: 0x04000000}[size]
+                lines.append((kind | (addr & 0x01FFFFFF), value & ((1 << (8 * size)) - 1)))
+            if lines:
+                codes.append(gecko.Code(f'Dolphin: {p["name"]}', lines, f'Dolphin GameSettings {stem}.ini'))
+    return codes, notes
+
+
 def stage(region, argv):
     """Writes out/<id>/staging/main.dol (+ staged.json) for one release; returns staged.json's content."""
     base_path = region.base_dol()
@@ -390,6 +430,11 @@ def stage(region, argv):
         if m.for_release(region.game_id):
             files += m.gecko_for(region.game_id)
     codes = [c for f in files for c in gecko.load(f)]
+    # Dolphin's default-on patches for the game go first (the recipe's own codes can then
+    # change the same places); recipe.json "dolphin_patches": false turns them off
+    dolphin, dolphin_notes = ([], []) if CONFIG.get('dolphin_patches') is False \
+        else dolphin_codes(region.game_id, Dol(modded))
+    codes = dolphin + codes
     # a code list built into the disc's main.dol (a Gecko-patched disc):
     # its handler is unhooked and the list goes first, as the disc's own codes
     embedded = gecko.find_embedded(modded)
@@ -416,6 +461,9 @@ def stage(region, argv):
         'base_sha1': gecko.sha1(base),
         'staged_sha1': gecko.sha1(staged),
         'gecko_files': files,
+        # Dolphin's default-on patches used (dolphin_codes) and the ones left out, with why
+        'dolphin_patches': [c.name for c in dolphin],
+        'dolphin_patches_left_out': dolphin_notes,
         **res.to_json(),
         # the game's options (load_options), in order: the index is the option's number in
         # the generated code ("option" in "inserted", "switched" and "restores")

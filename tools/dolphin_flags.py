@@ -18,10 +18,17 @@ file sets, and which of those are a "need". Files are named like Dolphin names t
 first letter of the game ID, its first three characters, or the whole ID; the runtime
 layers them the same way (later ones override earlier ones).
 
+It also writes tools/data/dolphin_patches.json (--patches): the memory patches Dolphin turns
+on by default for a game ([OnFrame] patches named in [OnFrame_Enabled]), per file like the
+flags. Most are fixes for the game itself (The Hulk's frame-rate limiter, without which it
+runs uncapped). tools/stage.py applies them before recompiling (as Gecko writes, so writes
+into the code are baked in).
+
 Dolphin is GPL-2.0-or-later; the table is used here under GPL-2.0, this project's licence.
 Remake it when updating to a newer Dolphin (sparse-checkout Data/Sys/GameSettings).
 """
 import argparse
+import json
 import os
 import re
 import sys
@@ -62,20 +69,56 @@ def read_settings(path):
     return out
 
 
+PATCH_SIZES = {'byte': 1, 'word': 2, 'dword': 4}
+
+
+def read_patches(path):
+    """The patches the file turns on by default: [{"name", "writes": [[addr, size, value,
+    compare or None], ...]}]. A write with a compare value only happens when memory holds it."""
+    sec, name, defined, enabled = '', None, {}, []
+    with open(path, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            line = line.strip()
+            m = re.match(r'^\[(.+)\]$', line)
+            if m:
+                sec, name = m.group(1), None
+                continue
+            if sec == 'OnFrame_Enabled' and line.startswith('$'):
+                enabled.append(line[1:].strip())
+            elif sec == 'OnFrame':
+                if line.startswith('$'):
+                    name = line[1:].strip()
+                    defined[name] = []
+                elif name is not None and line.lower().startswith('0x'):
+                    # address:size:value[:compare], maybe followed by a "# note"
+                    p = [x.strip() for x in line.split('#', 1)[0].split(':')]
+                    try:
+                        if len(p) in (3, 4) and p[1] in PATCH_SIZES:
+                            defined[name].append([int(p[0], 16), PATCH_SIZES[p[1]], int(p[2], 16),
+                                                  int(p[3], 16) if len(p) == 4 else None])
+                    except ValueError:
+                        print(f'{os.path.basename(path)}: skipped patch line {line!r}', file=sys.stderr)
+    return [{'name': n, 'writes': defined[n]} for n in enabled if defined.get(n)]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('settings', help="Dolphin's Data/Sys/GameSettings folder")
     ap.add_argument('--commit', required=True, help='the Dolphin commit the folder is from (recorded in the file)')
     ap.add_argument('--out', default=os.path.join(os.path.dirname(__file__), '..', 'runtime', 'dolphin_game_flags.inc'))
+    ap.add_argument('--patches', default=os.path.join(os.path.dirname(__file__), 'data', 'dolphin_patches.json'))
     a = ap.parse_args()
 
-    rows = []
+    rows, patches = [], {}
     for name in sorted(os.listdir(a.settings)):
         stem, ext = os.path.splitext(name)
         # game IDs only: 1, 3 or 6 characters (not title IDs, revisions or other files)
         if ext.lower() != '.ini' or len(stem) not in (1, 3, 6) or not re.fullmatch(r'[A-Z0-9]+', stem):
             continue
         s = read_settings(os.path.join(a.settings, name))
+        p = read_patches(os.path.join(a.settings, name))
+        if p:
+            patches[stem] = p
         set_bits, need_bits = [], []
         for bit, sec, key, need, _ in FLAGS:
             v = s.get((sec, key))
@@ -98,6 +141,11 @@ def main():
             nb = ' | '.join(need_bits) if need_bits else '0'
             f.write(f'{{ "{stem}", {sb}, {nb} }},\n')
     print(f'{len(rows)} entries -> {os.path.normpath(a.out)}')
+    with open(a.patches, 'w', newline='\n') as f:
+        json.dump({'source': f"Dolphin's Data/Sys/GameSettings, commit {a.commit} (GPL-2.0-or-later, used under GPL-2.0)",
+                   'patches': patches}, f, indent=1)
+        f.write('\n')
+    print(f'{len(patches)} files with default patches -> {os.path.normpath(a.patches)}')
 
 
 if __name__ == '__main__':
