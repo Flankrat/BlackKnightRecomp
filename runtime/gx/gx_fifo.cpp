@@ -302,8 +302,23 @@ void CP_Write16(uint32_t off, uint16_t v)
         // interrupt handler turns it off before calling the game's callback)
         uint16_t old = s_cpRegs[1];
         s_cpRegs[1] = v;
-        // GP reads switched on (GXSetGPFifo ends with it): a FIFO the CPU filled in RAM
-        if ((v & 1) && !(old & 1)) FeedGPFifo();
+        // GP reads switched on (GXSetGPFifo ends with it)
+        if ((v & 1) && !(old & 1))
+        {
+            // A breakpoint outside the GP's FIFO now no longer stops it: the hardware compares
+            // the read pointer with the address. Its stream position kept the GP stopped for
+            // good: TimeSplitters: Future Perfect switched FIFOs with one armed, then waited
+            // for a draw-done after it
+            uint32_t brk = s_cpBreak & 0x1FFFFFE0, base = s_cpFifoBase & 0x1FFFFFE0, end = s_cpFifoEnd & 0x1FFFFFE0;
+            if (s_gpStopAt.load() >= 0 && brk && (brk < base || (end > base && brk > end)))
+            {
+                std::lock_guard lk(s_breakMutex);
+                s_breakAt.store(-1);
+                if (s_gpStopAt.exchange(-1) >= 0) GX_KickGPU();
+                if (s_breakLogs < 6) { s_breakLogs++; LOG_INFO("GX: FIFO breakpoint {:08x} is outside the GP's FIFO {:08x}-{:08x} now: it reads on", brk, base, end); }
+            }
+            FeedGPFifo();   // a FIFO the CPU filled in RAM
+        }
         if ((v & 2) && !(old & 2)) CP_ArmBreakpoint();
         else if (!(v & 2))
         {
