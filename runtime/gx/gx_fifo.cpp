@@ -185,6 +185,7 @@ static std::atomic<bool> s_breakHit{ false };
 // token is exactly one more than the last one shown, and a GP that ran on into the next
 // frame's token made that never true again.
 static std::atomic<int64_t> s_gpStopAt{ -1 };
+static int64_t s_releasedAt = -1;   // where the GP last stopped, once let go (CPU thread)
 static void GX_KickGPU();   // the GP may read on: process what it holds (GPU thread section)
 static void FeedGPFifo();   // the GP's FIFO is one the CPU filled in RAM: hand its commands over
 static std::recursive_mutex s_breakMutex;
@@ -222,6 +223,29 @@ static void CP_ArmBreakpoint()
         uint32_t behind = wptr >= brk ? wptr - brk : (size ? wptr + size - brk : 0);
         // the PI write pointer only moves in whole bursts: the partial one is after it
         int64_t at = s_streamW.load() - s_gatherCount - (int64_t)behind;
+        // Armed again at the address the GP was just let go from: the hardware GP has read
+        // on past it by then (it runs on the moment the breakpoint goes off), so it doesn't
+        // stop there again. Ours stood still until its thread got to run, and a breakpoint
+        // armed again in between stopped it at once, before the game's draw-done (Call of
+        // Duty 2 waited in GXDrawDone forever)
+        // An address outside the FIFO never matches the read pointer: no stop (Call of Duty
+        // 2 arms one at 0; its stream position was clamped to the start and stopped the GP)
+        bool outside = size && (brk < (base & 0x1FFFFFE0) || brk > (end & 0x1FFFFFE0));
+        if (outside || (at >= 0 && at == s_releasedAt))
+        {
+            s_releasedAt = -1;
+            s_breakHit.store(false);
+            s_breakAt.store(-1);
+            if (s_gpStopAt.exchange(-1) >= 0) GX_KickGPU();   // it was stopped: it reads on
+            if (s_breakLogs < 6)
+            {
+                s_breakLogs++;
+                if (outside) LOG_INFO("GX: FIFO breakpoint at {:08x}, outside the FIFO {:08x}-{:08x}: not stopping", brk, base, end);
+                else LOG_INFO("GX: FIFO breakpoint armed again at stream byte {}, which the GP already left: not stopping", at);
+            }
+            CP_UpdateInterrupts();
+            return;
+        }
         s_breakHit.store(false);
         s_breakAt.store(at < 0 ? 0 : at);
         int64_t oldStop = s_gpStopAt.exchange(at < 0 ? 0 : at);
@@ -325,7 +349,12 @@ void CP_Write16(uint32_t off, uint16_t v)
             std::lock_guard lk(s_breakMutex);
             s_breakAt.store(-1);
             s_breakHit.store(false);
-            if (s_gpStopAt.exchange(-1) >= 0) GX_KickGPU();   // the GP reads on
+            int64_t was = s_gpStopAt.exchange(-1);
+            if (was >= 0)
+            {
+                s_releasedAt = was;   // (CP_ArmBreakpoint: armed there again)
+                GX_KickGPU();         // the GP reads on
+            }
         }
         CP_UpdateInterrupts();
         break;
