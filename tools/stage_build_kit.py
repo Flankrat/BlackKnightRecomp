@@ -4,6 +4,8 @@ none; the launcher builds it from the player's own disc), so nothing has to be i
 
   <app>/tools/*.py         the build scripts (tools/build_generated.py makes the C++ from the
                            installed disc, tools/build_game_dll.py compiles it)
+  <app>/tools/data/        what they read: Dolphin's signature database, totaldb.dsy, which
+                           names an experimental game's SDK functions (tools/new_game.py --local)
   <app>/runtime/           the runtime's sources: the override names the code calls
                            (PPC_OVERRIDE) and ppc_context.h / game_dll_support.cpp
   <app>/recipes/           every recipe (the address names are their union, as in the program)
@@ -42,6 +44,7 @@ def tracked(*paths):
 def kit_files():
     """The project files the kit holds."""
     files = [p for p in tracked('tools') if p.count('/') == 1 and p.endswith('.py')]   # tools/*.py, no tests
+    files += tracked('tools/data')   # data the scripts read: Dolphin's signature database (README.md there)
     files += [p for p in tracked('runtime') if p.endswith(('.h', '.cpp', '.inc'))]
     files += tracked('recipes')
     files += [p for p in tracked('LICENSE', 'COPYING') if '/' not in p]                 # this project's licence
