@@ -55,14 +55,18 @@ InstallResult RunWithProgress(const fs::path& image, const fs::path& dest, std::
 // release, so several games can be installed side by side; otherwise dest is an existing
 // install to replace (damage says why if it is damaged). foundImage: a disc image found
 // next to the game, offered first.
-bool InstallUI_Run(const fs::path& dest, const std::string& foundImage, const std::string& damage, fs::path& installedTo,
-                   bool newInstall)
+// needsKey: when given, a Wii disc that can't be read without the Wii common key isn't an
+// error here: its path is put there and false returned, so the launcher can ask for the key
+// and call again with useImage set to it (installed from that image with no questions).
+bool InstallUI_RunEx(const fs::path& dest, const std::string& foundImage, const std::string& damage, fs::path& installedTo,
+                     bool newInstall, fs::path* needsKey, const fs::path& useImage)
 {
     std::string why = damage.empty() ? "The game data is not installed yet."
                                      : "The installed game data is damaged (" + damage + ") and needs reinstalling.";
     bool installed = false;
-    fs::path image;
-    if (!foundImage.empty() && Release_Find(Install_GameId(foundImage)))
+    fs::path image = useImage;
+    if (!image.empty()) {}   // given: no questions
+    else if (!foundImage.empty() && Release_Find(Install_GameId(foundImage)))
     {
         std::string msg = why + " Install it from\n\n" + foundImage + "?\n\nChoose No to select a different disc image.";
         MsgResult r = Platform_MessageBox(kTitle, msg, MsgButtons::YesNoCancel, MsgIcon::Question);
@@ -103,11 +107,15 @@ bool InstallUI_Run(const fs::path& dest, const std::string& foundImage, const st
         }
         if (r == InstallResult::Canceled) break;
         LOG_ERROR("install failed: {}", error);
+        if (WiiKey_IsMissingError(error) && needsKey)
+        {
+            *needsKey = image;   // the launcher asks for the key, then installs it
+            break;
+        }
         std::string msg = "Could not install the game data:\n\n" + error;
         if (WiiKey_IsMissingError(error))
-            msg = "This is a Wii disc. Wii games need the Wii common key to decrypt them: add it in the "
-                  "launcher's \"Wii common key\" section (a key file, or the key as 32 hex digits), then "
-                  "install again.";
+            msg = "This is a Wii disc: Wii games need the Wii common key to decrypt them. Start the program "
+                  "normally and install it from the launcher, which asks for the key.";
         if (r == InstallResult::WriteFailed)
         {
             Platform_MessageBox(kTitle, msg, MsgButtons::Ok, MsgIcon::Error);
@@ -118,4 +126,10 @@ bool InstallUI_Run(const fs::path& dest, const std::string& foundImage, const st
         image.clear();
     }
     return installed;
+}
+
+bool InstallUI_Run(const fs::path& dest, const std::string& foundImage, const std::string& damage, fs::path& installedTo,
+                   bool newInstall)
+{
+    return InstallUI_RunEx(dest, foundImage, damage, installedTo, newInstall, nullptr, {});
 }
