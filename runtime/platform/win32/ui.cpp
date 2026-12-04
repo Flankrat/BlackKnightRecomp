@@ -55,7 +55,8 @@ bool IsInput(UINT msg)
 bool Overlay_WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (!Overlay_Ready() || !IsInput(msg)) return false;
-    if (msg == WM_KEYDOWN && (wp == VK_F1 || (wp == VK_ESCAPE && Overlay_IsOpen())))
+    // (F1, the settings hotkey, is read by input/hotkeys.cpp; Escape closes them)
+    if (msg == WM_KEYDOWN && wp == VK_ESCAPE && Overlay_IsOpen())
     {
         Overlay_Toggle();
         return true;

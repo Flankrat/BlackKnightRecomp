@@ -860,6 +860,7 @@ void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
         // the global settings (a game's Properties > Settings changes it alone)
         if (ImGui::MenuItem("Configuration...")) OpenConfiguration(st);
         if (ImGui::MenuItem("Controllers...")) st.controllersOpen = true;
+        if (ImGui::MenuItem("Hotkey Settings...")) ControllersUI_OpenHotkeys();
         ImGui::EndMenu();
     }
     if (hub && ImGui::BeginMenu("View"))

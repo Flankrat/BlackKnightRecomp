@@ -6,6 +6,8 @@
 #include "vertex_loader.h"
 #include "hires.h"
 #include "../tas/tas.h"
+#include "../input/hotkeys.h"
+#include "../platform/image.h"
 #include <algorithm>
 #include <type_traits>
 #include <thread>
@@ -1197,6 +1199,7 @@ static uint32_t TexReg(int map, uint32_t base03, uint32_t base47)
 
 static bool Capturing();
 static void SaveTextureBMP(ID3D11Texture2D* tex, const char* path);
+static void ScreenshotIfAsked(ID3D11Texture2D* tex);
 static ID3D11ShaderResourceView* GetTexture(int map, uint32_t* outW, uint32_t* outH, bool* hasMips)
 {
     uint32_t img0 = TexReg(map, 0x88, 0xA8);
@@ -2102,6 +2105,42 @@ static ID3D11ShaderResourceView* s_xfbSRV = nullptr;
 int g_screenshotEvery = 0;   // frames between automatic screenshots (0 = off)
 uint32_t g_screenshotStart = 0;
 
+// The screenshot hotkey (input/hotkeys.h): the frame just presented, at the internal
+// resolution, as a PNG in the game's screenshots folder (as Dolphin's Take Screenshot)
+static void ScreenshotIfAsked(ID3D11Texture2D* tex)
+{
+    std::filesystem::path path;
+    if (!tex || !Hotkeys_TakeScreenshot(path)) return;
+    D3D11_TEXTURE2D_DESC d;
+    tex->GetDesc(&d);
+    D3D11_TEXTURE2D_DESC sd = d;
+    sd.Usage = D3D11_USAGE_STAGING;
+    sd.BindFlags = 0;
+    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    sd.MiscFlags = 0;
+    ID3D11Texture2D* st = nullptr;
+    if (FAILED(g_device->CreateTexture2D(&sd, nullptr, &st))) return;
+    g_ctx->CopyResource(st, tex);
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (SUCCEEDED(g_ctx->Map(st, 0, D3D11_MAP_READ, 0, &m)))
+    {
+        // RGBA8 rows (the XFB textures are R8G8B8A8), alpha made opaque
+        std::vector<uint32_t> px((size_t)d.Width * d.Height);
+        for (uint32_t y = 0; y < d.Height; y++)
+        {
+            const uint32_t* src = (const uint32_t*)((const uint8_t*)m.pData + (size_t)y * m.RowPitch);
+            for (uint32_t x = 0; x < d.Width; x++) px[(size_t)y * d.Width + x] = src[x] | 0xFF000000u;
+        }
+        g_ctx->Unmap(st, 0);
+        Image_Init();   // (the PNG writer, on this thread)
+        if (Image_SavePNG(path, d.Width, d.Height, px.data()))
+            LOG_INFO("screenshot: {}", path.string());
+        else
+            LOG_WARN("screenshot: cannot write {}", path.string());
+    }
+    st->Release();
+}
+
 static void SaveTextureBMP(ID3D11Texture2D* tex, const char* path)
 {
     D3D11_TEXTURE2D_DESC d;
@@ -2199,6 +2238,7 @@ void Render_PresentRamXFB(uint32_t addr, uint32_t w, uint32_t h)
     g_framesPresented++;
     CountShown();
     Tas_OnPresent([](const char* path) { SaveTextureBMP(s_ramXfbTex, path); });
+    ScreenshotIfAsked(s_ramXfbTex);
 }
 
 static void DoEFBCopy()
@@ -2253,6 +2293,7 @@ static void DoEFBCopy()
             SaveTextureBMP(s_xfbTex, path);
         }
         Tas_OnPresent([](const char* path) { SaveTextureBMP(s_xfbTex, path); });
+        ScreenshotIfAsked(s_xfbTex);
         s_frame++;
         // evict textures and EFB copies unused for ~600 frames so VRAM stays bounded
         if ((s_frame % 300) == 0)

@@ -63,8 +63,9 @@ static std::atomic<bool> s_bindingsChanged{ true };
 static std::atomic<bool> s_keysChanged{ true };
 void Gamepad_ReloadBindings() { s_bindingsChanged = true; s_keysChanged = true; }
 
-// Keyboard and mouse names used in config.ini [Keyboard]. F1 (settings), F11 (fullscreen)
-// and Escape (closes the settings) are reserved.
+// Keyboard and mouse names used in config.ini [Keyboard] and by the mappings (devices.h).
+// Escape (closes the settings) is reserved; F1 / F11 are the default settings and fullscreen
+// hotkeys (input/hotkeys.h), bindable like the rest.
 static const struct { const char* name; int vk; } kKeys[] = {
     { "SPACE", VK_SPACE }, { "ENTER", VK_RETURN }, { "BACKSPACE", VK_BACK }, { "TAB", VK_TAB },
     { "LSHIFT", VK_LSHIFT }, { "RSHIFT", VK_RSHIFT }, { "LCTRL", VK_LCONTROL }, { "RCTRL", VK_RCONTROL },
@@ -72,7 +73,7 @@ static const struct { const char* name; int vk; } kKeys[] = {
     { "RIGHT", VK_RIGHT }, { "INSERT", VK_INSERT }, { "DELETE", VK_DELETE }, { "HOME_KEY", VK_HOME }, { "END", VK_END },
     { "PAGEUP", VK_PRIOR }, { "PAGEDOWN", VK_NEXT }, { "MOUSE1", VK_LBUTTON }, { "MOUSE2", VK_RBUTTON },
     { "MOUSE3", VK_MBUTTON }, { "MOUSE4", VK_XBUTTON1 }, { "MOUSE5", VK_XBUTTON2 },
-    { "F2", VK_F2 }, { "F3", VK_F3 }, { "F4", VK_F4 }, { "F5", VK_F5 }, { "F6", VK_F6 }, { "F7", VK_F7 },
+    { "F1", VK_F1 }, { "F11", VK_F11 }, { "F2", VK_F2 }, { "F3", VK_F3 }, { "F4", VK_F4 }, { "F5", VK_F5 }, { "F6", VK_F6 }, { "F7", VK_F7 },
     { "F8", VK_F8 }, { "F9", VK_F9 }, { "F10", VK_F10 }, { "F12", VK_F12 },
     { "NUMPAD0", VK_NUMPAD0 }, { "NUMPAD1", VK_NUMPAD1 }, { "NUMPAD2", VK_NUMPAD2 }, { "NUMPAD3", VK_NUMPAD3 },
     { "NUMPAD4", VK_NUMPAD4 }, { "NUMPAD5", VK_NUMPAD5 }, { "NUMPAD6", VK_NUMPAD6 }, { "NUMPAD7", VK_NUMPAD7 },

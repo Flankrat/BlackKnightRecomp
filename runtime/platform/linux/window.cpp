@@ -155,14 +155,14 @@ static void HandleEvent(const SDL_Event& e)
         break;
     case SDL_EVENT_KEY_DOWN:
         if (e.key.repeat) break;
-        if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT)))
+        // (F11 and F1, the fullscreen and settings hotkeys, are read by input/hotkeys.cpp,
+        // so they can be bound to other keys or buttons; Alt+Enter stays)
+        if (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))
         {
             bool on = !(SDL_GetWindowFlags(s_window) & SDL_WINDOW_FULLSCREEN);
             SDL_SetWindowFullscreen(s_window, on);
             g_config.fullscreen = on;
         }
-        else if (e.key.key == SDLK_F1)
-            Overlay_Toggle();
         else if (e.key.key == SDLK_F9 && (e.key.mod & SDL_KMOD_CTRL))
         {
             // Ctrl+F9: log every draw and EFB copy of the next frame (capture.txt + BMPs)

@@ -7,6 +7,7 @@
 #include "../input/mapping.h"
 #include "../input/wii_mapping.h"
 #include "../input/classic_mapping.h"
+#include "../input/hotkeys.h"
 #include "../input/wiimote_real.h"
 #include "../config.h"
 #include "../platform/bluetooth.h"
@@ -53,7 +54,10 @@ void ControlRow(const ControllerKind& k, int port, Mapping& m, int c)
 {
     ImGui::PushID(c);
     ImGui::TextUnformatted(k.controls[c].name);
-    ImGui::SameLine(ImGui::GetFontSize() * 5);
+    // the binding column after the kind's longest name (at least 5 font sizes)
+    float labelW = ImGui::GetFontSize() * 5;
+    for (const MapControl& mc : k.controls) labelW = std::max(labelW, ImGui::CalcTextSize(mc.name).x + ImGui::GetFontSize());
+    ImGui::SameLine(labelW);
     bool waiting = s_detect == c;
     std::string label = waiting ? std::format("Press an input... ({:.0f})", std::max(0.0, s_detectUntil - ImGui::GetTime())) : BindText(m, c);
     if (ImGui::Button((label + "###bind").c_str(), ImVec2(ImGui::GetFontSize() * 9, 0)) && !waiting)
@@ -169,7 +173,7 @@ void MappingWindow()
                             ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowBgAlpha(1.0f);
     bool open = true;
-    std::string title = std::format("{} {}###ctlmap", k.title, port + 1);
+    std::string title = k.ports > 1 ? std::format("{} {}###ctlmap", k.title, port + 1) : std::format("{}###ctlmap", k.title);
     // sized to what it holds (no scroll bar), with rows a little tighter than elsewhere so the
     // whole controller fits on a small screen too (1280x800, Steam Deck)
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 2.0f));
@@ -223,17 +227,25 @@ void MappingWindow()
         ImGui::SameLine();
         ImGui::Checkbox("All devices", &s_allDevices);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Detect inputs on every device, not only this controller's.");
-        // the port: its own mapping or the built-in one
-        bool custom = m.custom;
-        if (ImGui::Checkbox("Use this mapping", &custom))
+        // the port: its own mapping or the built-in one (hotkeys: always their mapping)
+        if (!k.alwaysUsed)
         {
-            m.custom = custom;
-            Mapping_Save(k, port);
+            bool custom = m.custom;
+            if (ImGui::Checkbox("Use this mapping", &custom))
+            {
+                m.custom = custom;
+                Mapping_Save(k, port);
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled(custom ? "(the game reads this controller through the mapping below)"
+                                       : "(off: the built-in controls from the settings' Input tab)");
+            ImGui::SameLine();
         }
-        ImGui::SameLine();
-        ImGui::TextDisabled(custom ? "(the game reads this controller through the mapping below)"
-                                   : "(off: the built-in controls from the settings' Input tab)");
-        ImGui::SameLine();
+        else
+        {
+            ImGui::TextDisabled("Keys or buttons for each action; several held together make a combination.");
+            ImGui::SameLine();
+        }
         if (ImGui::Button("Default"))
         {
             Mapping d = Mapping_Default(k, port, m.device);
@@ -276,11 +288,13 @@ void MappingWindow()
         }
         // the kind's drop-down settings (the Wii Remote's Extension), as Dolphin's Extension box;
         // a Classic Controller has its own mapping window, opened from here
+        // (on the profiles' line, so the window stays short enough for a small screen)
         bool hideNunchuk = false;
         for (const MapSetting& st : k.settings)
         {
             if (!st.choices) continue;
             int v = Mapping_Setting(k, m, st.key);
+            ImGui::SameLine(0, ImGui::GetFontSize() * 1.5f);
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(st.label);
             ImGui::SameLine();
@@ -456,12 +470,20 @@ void WiiSection()
 }
 }   // namespace
 
+void ControllersUI_OpenHotkeys()
+{
+    CloseMapping();
+    s_mapKind = &Hotkeys_Kind();
+    s_mapPort = 0;
+}
+
 void ControllersUI_Draw(bool* open)
 {
     // test aids: BKR_UI_GCMAP / BKR_UI_WIIMAP / BKR_UI_CLASSICMAP=<1-4> open that port's mapping window
     static bool once = [] {
         if (const char* v = getenv("BKR_UI_GCMAP")) { s_mapKind = &GcPad_Kind(); s_mapPort = std::clamp(atoi(v), 1, 4) - 1; }
         if (const char* v = getenv("BKR_UI_WIIMAP")) { s_mapKind = &Wiimote_Kind(); s_mapPort = std::clamp(atoi(v), 1, 4) - 1; }
+        if (getenv("BKR_UI_HOTKEYS")) ControllersUI_OpenHotkeys();
         if (const char* v = getenv("BKR_UI_CLASSICMAP")) { s_mapKind = &Classic_Kind(); s_mapPort = std::clamp(atoi(v), 1, 4) - 1; }
         // BKR_UI_WIISCAN=refresh / pairup presses that button once
         if (const char* v = getenv("BKR_UI_WIISCAN")) WiimoteReal_Scan(!strcmp(v, "pairup"));

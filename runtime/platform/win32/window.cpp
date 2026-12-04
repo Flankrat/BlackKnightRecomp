@@ -85,13 +85,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_KEYDOWN:
-        if (wp == VK_F11 || (wp == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000)))
+        // (F11 and F1, the fullscreen and settings hotkeys, are read by input/hotkeys.cpp,
+        // so they can be bound to other keys or buttons; Alt+Enter stays)
+        if (wp == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))
         {
             SetFullscreen(hwnd, !s_fullscreen);
             g_config.fullscreen = s_fullscreen;
         }
-        else if (wp == VK_F1)
-            Overlay_Toggle();
         else if (wp == VK_F9 && (GetKeyState(VK_CONTROL) & 0x8000))
         {
             // Ctrl+F9: log every draw and EFB copy of the next frame (capture.txt + BMPs)

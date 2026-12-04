@@ -4,5 +4,8 @@
 // (input/mapping.h, input/devices.h).
 #pragma once
 
-// Draws the Controllers window while *open (closing it sets *open false)
+// Draws the Controllers window while *open (closing it sets *open false), and any mapping
+// window opened from it or from ControllersUI_OpenHotkeys
 void ControllersUI_Draw(bool* open);
+// Options > Hotkey Settings: the hotkeys' mapping window (input/hotkeys.h)
+void ControllersUI_OpenHotkeys();

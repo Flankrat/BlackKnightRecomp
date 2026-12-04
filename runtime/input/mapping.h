@@ -37,6 +37,9 @@ struct ControllerKind
     std::vector<std::vector<const char*>> columns;
     // fills the bindings of a new mapping for its device (m.device): the "Default" button
     void (*defaults)(Mapping& m, int port);
+    bool alwaysUsed = false;               // no "use this mapping" switch: always in use (hotkeys)
+    const char* defaultDevice = nullptr;   // a new mapping's device (nullptr: "Pad <port+1>")
+    int ports = 4;                         // how many there are (hotkeys: one)
 };
 
 struct Mapping

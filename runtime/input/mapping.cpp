@@ -138,7 +138,7 @@ float InputValue(const Mapping& m, const std::string& one)
 Mapping Mapping_Default(const ControllerKind& k, int port, const std::string& device)
 {
     Mapping m;
-    m.device = device.empty() ? std::format("Pad {}", port + 1) : device;
+    m.device = !device.empty() ? device : k.defaultDevice ? std::string(k.defaultDevice) : std::format("Pad {}", port + 1);
     m.bind.assign(k.controls.size(), {});
     for (const MapSetting& st : k.settings) m.setting[st.key] = st.def;
     if (k.defaults) k.defaults(m, port);
@@ -155,7 +155,7 @@ Mapping& Mapping_Port(const ControllerKind& k, int port)
         ps.loaded[port] = true;
         Mapping m = Mapping_Default(k, port);
         Parse(k, PortFile(k, port), m);
-        if (m.device.empty()) m.device = std::format("Pad {}", port + 1);   // (a file without a device line)
+        if (m.device.empty()) m.device = k.defaultDevice ? k.defaultDevice : std::format("Pad {}", port + 1);   // (a file without a device line)
         LOG_INFO("controllers: {} {} {}", k.title, port + 1, m.custom ? "has its own mapping" : "uses the built-in controls");
         ps.port[port] = m;
     }

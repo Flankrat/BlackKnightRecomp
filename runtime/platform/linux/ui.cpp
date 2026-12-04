@@ -61,7 +61,8 @@ bool Overlay_HandleEvent(const SDL_Event& e)
         Queue(e);   // ImGui's gamepad navigation keeps its controller list up to date
         return false;
     case SDL_EVENT_KEY_DOWN:
-        if (!e.key.repeat && (e.key.key == SDLK_F1 || (e.key.key == SDLK_ESCAPE && Overlay_IsOpen())))
+        // (F1, the settings hotkey, is read by input/hotkeys.cpp; Escape closes them)
+        if (!e.key.repeat && e.key.key == SDLK_ESCAPE && Overlay_IsOpen())
         {
             Overlay_Toggle();
             return true;

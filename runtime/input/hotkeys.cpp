@@ -1,0 +1,128 @@
+// Hotkeys (hotkeys.h).
+#include "hotkeys.h"
+#include "devices.h"
+#include "mapping.h"
+#include "gamepad.h"
+#include "../config.h"
+#include "../game_folder.h"
+#include "../gx/video.h"
+#include "../log.h"
+#include "../ui/overlay.h"
+
+#include <atomic>
+#include <chrono>
+#include <ctime>
+#include <format>
+#include <mutex>
+#include <thread>
+
+extern std::atomic<bool> g_pauseRequested;   // cpu/cpu.cpp: the game thread waits while set
+
+namespace
+{
+std::string s_gameId;
+std::atomic<bool> s_shot{ false };
+
+// The keyboard keys Dolphin uses for these where it has them (F11 is RecompArch's fullscreen
+// key and F1 its settings key from before; Dolphin: F10 pause, F9 screenshot)
+void Defaults(Mapping& m, int)
+{
+    const ControllerKind& k = Hotkeys_Kind();
+    auto set = [&](const char* key, const char* input) {
+        // (the keyboard's own inputs, also when another device is the mapping's)
+        m.bind[Mapping_Control(k, key)] = { m.device == "Keyboard" ? std::string(input) : std::string("Keyboard:") + input };
+    };
+    set("fullscreen", "F11");
+    set("settings", "F1");
+    set("pause", "F10");
+    set("screenshot", "F9");
+}
+
+void Thread()
+{
+    const ControllerKind& k = Hotkeys_Kind();
+    bool was[8] = {};
+    for (;;)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        Devices_Update();
+        const Mapping& m = Mapping_Port(k, 0);
+        for (size_t i = 0; i < k.controls.size() && i < 8; i++)
+        {
+            bool on = Mapping_Value(m, (int)i) > 0.5f;
+            bool pressed = on && !was[i];   // (an action once per press)
+            was[i] = on;
+            if (!pressed) continue;
+            std::string key = k.controls[i].key;
+            if (key == "fullscreen")
+            {
+                g_config.fullscreen = !g_config.fullscreen;
+                Video_SetFullscreen(g_config.fullscreen);
+            }
+            else if (key == "settings")
+                Overlay_Toggle();
+            else if (key == "pause")
+            {
+                bool p = !g_pauseRequested.load();
+                g_pauseRequested = p;
+                LOG_INFO("hotkey: game {}", p ? "paused" : "running again");
+            }
+            else if (key == "screenshot")
+                s_shot = true;
+        }
+    }
+}
+}   // namespace
+
+const ControllerKind& Hotkeys_Kind()
+{
+    static const ControllerKind k = [] {
+        ControllerKind c{
+            "Hotkeys",
+            "Hotkeys",
+            {
+                { "Toggle Fullscreen", "fullscreen", "General" },
+                { "Open Settings", "settings", "General" },
+                { "Toggle Pause", "pause", "General" },
+                { "Take Screenshot", "screenshot", "General" },
+            },
+            {},
+            { { "General" } },
+            Defaults,
+        };
+        c.alwaysUsed = true;
+        c.defaultDevice = "Keyboard";
+        c.ports = 1;
+        return c;
+    }();
+    return k;
+}
+
+void Hotkeys_Start(const std::string& gameId)
+{
+    if (Gamepad_Scripted()) return;
+    static std::once_flag once;
+    s_gameId = gameId;
+    std::call_once(once, [] { std::thread(Thread).detach(); });
+}
+
+bool Hotkeys_TakeScreenshot(std::filesystem::path& out)
+{
+    if (!s_shot.exchange(false)) return false;
+    std::time_t t = std::time(nullptr);
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    char when[32];
+    std::strftime(when, sizeof(when), "%Y-%m-%d_%H-%M-%S", &tm);
+    std::filesystem::path dir = GameFolder_Current() / "screenshots";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    // (two in the same second get a number)
+    out = dir / std::format("{}_{}.png", s_gameId, when);
+    for (int n = 2; std::filesystem::exists(out); n++) out = dir / std::format("{}_{}_{}.png", s_gameId, when, n);
+    return true;
+}

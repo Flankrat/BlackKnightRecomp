@@ -287,5 +287,6 @@ int main(int argc, char** argv)
     s_watchAddr = watchAddr;
     s_profStart = profStart;
     s_profDur = profDur;
+    { extern void Hotkeys_Start(const std::string&); Hotkeys_Start(gameId); }   // input/hotkeys.h
     Platform_RunGame(RunGame);
 }
