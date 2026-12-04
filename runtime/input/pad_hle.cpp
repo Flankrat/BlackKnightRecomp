@@ -4,6 +4,7 @@
 // state from pad_status.cpp. A game whose game_addrs.txt doesn't list them talks to the
 // serial interface instead, which has the same controllers (runtime/hw/si.cpp).
 #include "pad_status.h"
+#include "gc_mapping.h"
 #include "../config.h"
 #include "../game.h"
 #include "../game_addrs.h"
@@ -51,10 +52,12 @@ PPC_OVERRIDE(PADRead)
     {
         GamepadState pad;
         // only controllers set to (or defaulting to) GameCube are plugged into a port
-        bool connected = Gamepad_IsConnected(chan) && Gamepad_Type(chan) == PadType::GameCube;
-        if (connected) Gamepad_Poll(chan, pad);
+        bool connected = GcMapping_PortConnected(chan) && Gamepad_Type(chan) == PadType::GameCube;
+        if (connected) Gamepad_Poll(chan, pad);   // (also the overlay's View button, TAS input)
         uint8_t raw[PADST_SIZE];
         PadStatus_Fill(pad, connected, raw);
+        // a port the player mapped (Options > Controllers) reads through its mapping
+        if (connected) GcMapping_Override(chan, raw);
         if (st)
             for (uint32_t i = 0; i < PADST_SIZE; i++) Write8(st + chan * PADST_SIZE + i, raw[i]);
         if (connected) answered |= 0x80000000u >> chan;

@@ -24,6 +24,7 @@
 #include "mods_ui.h"
 #include "game_list.h"
 #include "library.h"
+#include "controllers_ui.h"
 
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
@@ -110,6 +111,7 @@ struct State
     bool propsOpen = false;                // the chosen game's Properties window is open (the hub)
     bool reportsOpen = false;              // the Reports window is open (the hub: Help > Reports)
     bool configOpen = false;               // Options > Configuration (the global settings) is open
+    bool controllersOpen = false;          // Options > Controllers is open
     GameListView view = GameListView::List;
     char filter[64] = {};                  // the list's search box
     int showTab = -1;                      // a tab of the chosen game to open next frame (0 Play, 1 Settings, 2 Mods)
@@ -857,6 +859,7 @@ void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
     {
         // the global settings (a game's Properties > Settings changes it alone)
         if (ImGui::MenuItem("Configuration...")) OpenConfiguration(st);
+        if (ImGui::MenuItem("Controllers...")) st.controllersOpen = true;
         ImGui::EndMenu();
     }
     if (hub && ImGui::BeginMenu("View"))
@@ -1318,6 +1321,8 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     if (getenv("BKR_UI_PROPS")) st.propsOpen = true;
     // test aid: BKR_UI_CONFIG=1 opens Options > Configuration
     if (getenv("BKR_UI_CONFIG")) OpenConfiguration(st);
+    // test aid: BKR_UI_CONTROLLERS=1 opens Options > Controllers
+    if (getenv("BKR_UI_CONTROLLERS")) st.controllersOpen = true;
     st.promptInstall = st.status != DataStatus::Ok && !shot;
 
     bool play = false;
@@ -1396,6 +1401,7 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
             DrawProperties(st, play, isoPath, shotTab, frames);
             DrawReportsWindow(st);
             DrawConfiguration(st);
+            ControllersUI_Draw(&st.controllersOpen);
         }
 
         ImGui::Render();

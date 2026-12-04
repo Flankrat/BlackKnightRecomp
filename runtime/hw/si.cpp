@@ -12,6 +12,7 @@
 #include "hw.h"
 #include "../config.h"
 #include "../input/pad_status.h"
+#include "../input/gc_mapping.h"
 #include "../log.h"
 #include "../platform/input.h"
 
@@ -41,7 +42,7 @@ enum { SR_UNRUN = 0, SR_OVRUN = 1, SR_COLL = 2, SR_NOREP = 3, SR_WRST = 4, SR_RD
 
 bool Connected(int ch)
 {
-    return Gamepad_IsConnected(ch) && Gamepad_Type(ch) == PadType::GameCube;
+    return GcMapping_PortConnected(ch) && Gamepad_Type(ch) == PadType::GameCube;
 }
 
 // The controller's state as the hardware reports it: buttons, then unsigned sticks centred
@@ -53,6 +54,7 @@ Raw ReadPad(int ch)
     Gamepad_Poll(ch, pad);
     uint8_t st[PADST_SIZE];
     PadStatus_Fill(pad, true, st);
+    GcMapping_Override(ch, st);   // a port the player mapped (Options > Controllers)
     Raw r;
     r.buttons = (uint16_t)((st[PADST_BUTTON] << 8) | st[PADST_BUTTON + 1]);
     r.x = (uint8_t)(0x80 + (int8_t)st[PADST_STICK_X]);
