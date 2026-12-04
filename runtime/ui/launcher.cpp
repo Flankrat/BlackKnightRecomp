@@ -1150,8 +1150,14 @@ void DrawConfiguration(State& st)
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextWrapped("Global settings: every game uses these unless its own Properties > Settings change them.");
         ImGui::PopStyleColor();
+        // where the games are (Dolphin keeps its game paths in its configuration too)
+        if (ImGui::Button("Game folders...")) st.foldersOpen = true;
+
         ImGui::Spacing();
+        // every console's settings, not only the chosen game's (ui_console.h)
+        g_uiAllConsoles = true;
         SettingsUI_Draw(SettingsHost::Launcher);
+        g_uiAllConsoles = false;
     }
     ImGui::End();
     if (!open)

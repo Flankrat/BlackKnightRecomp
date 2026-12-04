@@ -8,9 +8,14 @@
 #include "app_info.h"
 #include "../game.h"
 
+// The hub's Options > Configuration (the global settings) is being drawn: no game is the
+// chosen one for what is shown, so every console the build has shows its settings
+inline bool g_uiAllConsoles = false;
+
 // the chosen game; in a one-game build that game even before it is installed
 inline const GameInfo* UiGame()
 {
+    if (g_uiAllConsoles) return nullptr;
     const GameInfo* g = Game_Current();
     return g ? g : (kGameCount == 1 ? kGames[0] : nullptr);
 }

@@ -166,8 +166,8 @@ void VideoTab(SettingsHost host)
 
     ImGui::SeparatorText("Rendering");
     // only games with a frame-rate patch (game_addrs.txt FrameRateTarget) can change it;
-    // shown while the game isn't known yet
-    if (!g_gameAddrs || GameAddr(GA::FrameRateTarget))
+    // shown while the game isn't known yet, and in the global settings (every game's)
+    if (g_uiAllConsoles || !g_gameAddrs || GameAddr(GA::FrameRateTarget))
     {
         const int fps[] = { 30, 60 };
         const char* fpsNames[] = { "30 (original)", "60" };
@@ -184,6 +184,16 @@ void VideoTab(SettingsHost host)
         Changed(host, false);
     Check(host, "HD texture packs", c.texturePack, true,
           "Dolphin-format packs in textures/<game ID> (e.g. RENE8P) next to the game, game/textures or Dolphin's Load/Textures.");
+    // the global settings: the Xbox 360 games' resolution too (a chosen 360 game shows it alone)
+    if constexpr (AppInfo::kHasXbox360)
+        if (g_uiAllConsoles)
+        {
+            ImGui::SeparatorText("Xbox 360 games");
+            const int xs[] = { 1, 2, 3 };
+            const char* xsNames[] = { "1x (1280 x 720)", "2x (2560 x 1440)", "3x (3840 x 2160)" };
+            if (Combo(host, "Internal resolution##x360", c.xboxScale, xs, xsNames, 3, false, "Resolution Xbox 360 games are rendered at."))
+                Changed(host, false);
+        }
 
     // engine internals: the game's graphics are still Wii GPU commands translated as the
     // game runs, so these exist, but nobody needs to change them to play
@@ -550,7 +560,8 @@ void SettingsUI_Draw(SettingsHost host)
         {
             if (UiWii()) tabs.push_back({ "Audio", AudioTab });
             tabs.push_back({ "System", SystemTab });
-            if (GameOptions_Count()) tabs.push_back({ "Game options", OptionsTab });
+            // (a game's own options: not in the global settings)
+            if (!g_uiAllConsoles && GameOptions_Count()) tabs.push_back({ "Game options", OptionsTab });
         }
         // test aid: BKR_UI_SHOT_SUBTAB=<tab name> opens that tab first (UI screenshots)
         static const char* shotTab = getenv("BKR_UI_SHOT_SUBTAB");
