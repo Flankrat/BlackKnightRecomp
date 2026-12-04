@@ -56,8 +56,9 @@ GROUPS = (('PAD', None), ('WPAD', 'wii'), ('KPAD', 'wii'))
 
 # raised when the search finds things differently: an experimental game's recipe made by an
 # older one is made again on its next build (tools/new_game.py writes it as "finder_version",
-# tools/build_game_code.py compares). 2: KPADReadCore from what it calls (find_kpad_read)
-VERSION = 2
+# tools/build_game_code.py compares). 2: KPADReadCore from what it calls (find_kpad_read).
+# 3: a signature on a much smaller function than the references' is only a hint (find_func)
+VERSION = 3
 
 ADDR_IMM_OPS = {14, 15, 24, 25} | set(range(32, 56))   # addi addis ori oris, loads/stores
 POSITION_REACH = 12   # how many functions away a neighbour may be
@@ -372,10 +373,12 @@ def find_func(name, tgt, refs, known=None):
         # functions with the same code all get the same name from the database (the three
         # WPADSet*Callback): then the name alone doesn't say which one it is
         vote(a, '+signature' if len(sig) == 1 else f'signature shared by {len(sig)} functions')
+    ref_sizes = []
     for game, ref, addrs in refs:
         if addrs.get(name, ('', 0))[0] != 'func' or ref.pos(addrs[name][1]) is None:
             continue
         ra = addrs[name][1]
+        ref_sizes.append(ref.size(ra))
         same = tgt.by_key.get(ref.key(ra), [])
         if len(same) == 1:
             vote(same[0], f'+same code as {game}')
@@ -441,6 +444,14 @@ def find_func(name, tgt, refs, known=None):
             elif plausible(a):
                 # one side only, other code: a hint
                 vote(a, f'position next to a neighbour as in {game} (check)')
+    # A signature on a function under a quarter the size of every reference's is only a hint:
+    # the database matched a few instructions of something else. Sonic Colors' "WPADDisconnect"
+    # by signature is 0x20 bytes starting in another function's epilogue, while Black Knight's
+    # code (0xC0 bytes) is at 803A1330; the two disagreed, neither went in, and the game's own
+    # WPADDisconnect crashed it at boot.
+    for a in sig:
+        if ref_sizes and '+signature' in votes.get(a, ()) and 4 * tgt.size(a) < min(ref_sizes):
+            votes[a] = [('signature on a much smaller function (check)' if e == '+signature' else e) for e in votes[a]]
     # a function the signature database names as another function, and as the only one with
     # that name, isn't this one, whatever its place says (4x4 Evolution 2 has no OSInitContext
     # where other games have it: its neighbours there are named OSClearContext and
