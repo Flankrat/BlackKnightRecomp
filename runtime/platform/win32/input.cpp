@@ -53,7 +53,7 @@ bool Init()
     if (s_failed) return false;
     // scripted and screenshot runs use no real controller (and must not touch it: SDL
     // sets the light bar and player LEDs when it opens a PlayStation controller)
-    if (Gamepad_Scripted() || getenv("BKR_UI_SHOT") || getenv("BKR_UI_SHOT_OVERLAY"))
+    if (Gamepad_Scripted() || getenv("BKR_UI_SHOT"))
     {
         s_failed = true;
         return false;

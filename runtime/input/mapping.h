@@ -65,8 +65,14 @@ bool Mapping_LoadProfile(const ControllerKind& k, int port, const std::string& n
 // The mapping a game reads for a port: the profile the game's settings name for it
 // (config.h padProfile / wiimoteProfile; a Classic Controller follows its Wii Remote's
 // profile name, from profiles/Classic/), else the port's own mapping (Mapping_Port). A
-// profile counts as "use this mapping" on. Changes to the setting apply at once.
-const Mapping& Mapping_InUse(const ControllerKind& k, int port);
+// profile counts as "use this mapping" on. Changes to the setting apply at once. A copy, made
+// under the lock, so the mappings may be reloaded meanwhile (Mapping_ReloadAll).
+Mapping Mapping_InUse(const ControllerKind& k, int port);
+// Reads every loaded mapping and profile from its file again: a running game takes over what
+// the hub's Controllers window changed (hub_link.h)
+void Mapping_ReloadAll();
+// Called after every Mapping_Save (the hub tells a running game to reload)
+void Mapping_SetSavedHook(void (*hook)());
 // The profile the game's settings name for a port ("" none): what Mapping_InUse uses
 std::string Mapping_GameProfile(const ControllerKind& k, int port);
 // Sets it (the settings UI; under the lock the game threads read it with)
@@ -84,5 +90,5 @@ int Mapping_Setting(const ControllerKind& k, const Mapping& m, const char* key);
 void Mapping_Stick(const ControllerKind& k, const Mapping& m, const char* group, int deadZone, float& x, float& y);
 
 // Whether the game reads mapped controllers now: not while input is scripted (TAS, input
-// scripts keep the built-in controls, reproducible) or the settings overlay has the controller
+// scripts keep the built-in controls, reproducible)
 bool Mapping_InputActive();

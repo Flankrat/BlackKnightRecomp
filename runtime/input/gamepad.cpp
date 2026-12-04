@@ -2,7 +2,6 @@
 #include "gamepad.h"
 #include "../config.h"
 #include "../tas/tas.h"
-#include "../ui/overlay.h"
 #include "../platform/input.h"
 #include "../platform/platform.h"
 #include "../platform/window.h"
@@ -64,8 +63,8 @@ static std::atomic<bool> s_keysChanged{ true };
 void Gamepad_ReloadBindings() { s_bindingsChanged = true; s_keysChanged = true; }
 
 // Keyboard and mouse names used in config.ini [Keyboard] and by the mappings (devices.h).
-// Escape (closes the settings) is reserved; F1 / F11 are the default settings and fullscreen
-// hotkeys (input/hotkeys.h), bindable like the rest.
+// Escape is reserved; F11 is the default fullscreen hotkey (input/hotkeys.h), bindable like
+// the rest.
 static const struct { const char* name; int vk; } kKeys[] = {
     { "SPACE", VK_SPACE }, { "ENTER", VK_RETURN }, { "BACKSPACE", VK_BACK }, { "TAB", VK_TAB },
     { "LSHIFT", VK_LSHIFT }, { "RSHIFT", VK_RSHIFT }, { "LCTRL", VK_LCONTROL }, { "RCTRL", VK_RCONTROL },
@@ -234,29 +233,6 @@ void Gamepad_Poll(int index, GamepadState& out)
         float lt = st.lt / 255.0f, rt = st.rt / 255.0f;
         uint32_t phys = st.buttons & ~PAD_HOME;
         if (st.buttons & PAD_HOME) out.buttons |= PAD_HOME;   // PS / Home button (SDL)
-        if (index == 0)
-        {
-            // View (Back) toggles the settings overlay when released, unless Start was
-            // pressed with it (View + Start is the Wii HOME button)
-            static bool viewHeld = false, viewCombo = false;
-            if (phys & PAD_BACK)
-            {
-                viewHeld = true;
-                if (phys & PAD_START) viewCombo = true;
-            }
-            else if (viewHeld)
-            {
-                if (!viewCombo) Overlay_Toggle();
-                viewHeld = viewCombo = false;
-            }
-            if (Overlay_IsOpen())
-            {
-                // the overlay has the controller; the game keeps running with no input
-                out = GamepadState();
-                out.connected = true;
-                return;
-            }
-        }
         if (lt > 0.6f) phys |= 1u << 16;
         if (rt > 0.6f) phys |= 1u << 17;
         // Back+Start together act as the Wii Remote HOME button
@@ -273,20 +249,6 @@ void Gamepad_Poll(int index, GamepadState& out)
     }
     if (index != 0)
         return;
-    // "Wii HOME Menu" button in the overlay: hold HOME for a moment
-    static uint64_t homeUntil = 0;
-    if (Overlay_TakeHomePress()) homeUntil = Platform_TickMs() + 250;
-    if (homeUntil && Platform_TickMs() < homeUntil)
-    {
-        out.buttons |= PAD_HOME;
-        out.connected = true;
-    }
-    if (Overlay_IsOpen())
-    {
-        out = GamepadState();
-        out.connected = true;
-        return;
-    }
     // keyboard and mouse (only when our window has focus), bindings from [Keyboard]
     if (!Window_Focused())
         return;

@@ -109,14 +109,14 @@ std::string Config_Text(const Config& c)
     for (int i = 0; i < 4; i++) s += std::format("gcpad_profile{} = {}\n", i + 1, c.padProfile[i]);
     for (int i = 0; i < 4; i++) s += std::format("wiimote_profile{} = {}\n", i + 1, c.wiimoteProfile[i]);
     s += "; controller bindings: A B X Y LB RB LT RT START BACK LS RS UP DOWN LEFT RIGHT NONE\n";
-    s += "; (BACK, the View button, opens the settings overlay; Back+Start together is HOME;\n";
+    s += "; (Back+Start together is HOME;\n";
     s += ";  the right stick also flicks slashes)\n";
     for (int i = 0; i < 12; i++) s += std::format("{} = {}\n", kBindActions[i], c.bind[i]);
     s += "\n[Keyboard]\n";
-    s += "; keyboard and mouse bindings, comma-separated: A-Z 0-9 F2-F10 F12 SPACE ENTER BACKSPACE TAB\n";
+    s += "; keyboard and mouse bindings, comma-separated: A-Z 0-9 F1-F12 SPACE ENTER BACKSPACE TAB\n";
     s += "; LSHIFT RSHIFT LCTRL RCTRL LALT RALT UP DOWN LEFT RIGHT INSERT DELETE HOME_KEY END PAGEUP\n";
     s += "; PAGEDOWN NUMPAD0-NUMPAD9 MOUSE1 (left) MOUSE2 (right) MOUSE3 (middle) MOUSE4 MOUSE5 NONE\n";
-    s += "; (F1 opens the settings, F11 toggles fullscreen; the mouse also moves the pointer)\n";
+    s += "; (the hotkeys, F11 fullscreen etc., are in Hotkey Settings; the mouse also moves the pointer)\n";
     for (int i = 0; i < 21; i++) s += std::format("{} = {}\n", kKeyActions[i], c.keys[i]);
     s += "\n[Mods]\n";
     s += "; mod folders in load order, one per line: on = <folder> loads it, off = <folder> skips it.\n";
@@ -253,6 +253,9 @@ static int ParseLanguage(const std::string& v)
     return 1;
 }
 
+// Reads a settings file's lines into c (only the settings it has)
+static void ParseFile(const std::string& path, Config& c);
+
 void Config_Load(const std::string& path)
 {
     s_path = path;
@@ -262,6 +265,23 @@ void Config_Load(const std::string& path)
         Config_Save();   // first run: write the defaults
         return;
     }
+    f.close();
+    ParseFile(path, g_config);
+}
+
+bool Config_ReadInUse(Config& out)
+{
+    if (s_path.empty()) return false;
+    out = Config{};
+    if (s_layered) ParseFile(s_globalPath, out);
+    ParseFile(s_path, out);
+    return true;
+}
+
+static void ParseFile(const std::string& path, Config& c)
+{
+    std::ifstream f(path);
+    if (!f) return;
     std::string line, section;
     while (std::getline(f, line))
     {
@@ -276,7 +296,6 @@ void Config_Load(const std::string& path)
         if (eq == std::string::npos) continue;
         std::string key = Lower(Trim(line.substr(0, eq)));
         std::string val = Trim(line.substr(eq + 1));
-        Config& c = g_config;
         if (section == "video")
         {
             if (key == "frame_rate") c.frameRate = atoi(val.c_str()) >= 60 ? 60 : 30;

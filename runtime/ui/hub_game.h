@@ -1,0 +1,32 @@
+// The game the hub plays, as Dolphin's main window keeps running beside its render window:
+// Play starts this program again for the game (--hub-child), in its own window, and the hub
+// stays open to pause, stop or reset it, take a screenshot, toggle fullscreen, and change its
+// settings and controllers while it plays (hub_link.h is the game's side). One game at a time.
+#pragma once
+
+#include <filesystem>
+#include <string>
+
+// Starts the game in this install folder (false with error when it can't)
+bool HubGame_Start(const std::filesystem::path& data, std::string& error);
+bool HubGame_Running();
+// Once per hub frame: reads what the game said, notices when it has ended
+void HubGame_Poll();
+void HubGame_Send(const std::string& command);
+void HubGame_Stop();
+// Stop and start the same game again (Emulation > Reset; a setting that needs a restart)
+void HubGame_Reset();
+bool HubGame_Paused();
+// Which install is playing
+const std::filesystem::path& HubGame_Data();
+// The game's last "status:" line (frame rate, audio), for the hub's status bar
+const std::string& HubGame_StatusLine();
+// What the game's last Bluetooth scan did (it connects real Wii Remotes while it plays)
+const std::string& HubGame_ScanMessage();
+// How the last game ended ("" while one plays or before the first): e.g. "stopped", "ended
+// with code 3"
+const std::string& HubGame_LastEnd();
+
+// The hub saved settings / a controller mapping: a playing game takes them over
+void HubGame_SettingsChanged();
+void HubGame_ControllersChanged();

@@ -375,8 +375,13 @@ void ManagerThread()
     }
 }
 
+// the hub (WiimoteReal_SetHubMode): what its game reports, per player
+bool s_hubMode = false;
+std::atomic<int> s_reportedBattery[4] = { -1, -1, -1, -1 }, s_reportedExt[4] = {};
+
 void EnsureStarted()
 {
+    if (s_hubMode) return;
     std::call_once(s_started, [] { std::thread(ManagerThread).detach(); });
 }
 
@@ -399,6 +404,7 @@ bool WiimoteReal_IsConnected(int chan) { return RemoteFor(chan) != nullptr; }
 
 RealExt WiimoteReal_Extension(int chan)
 {
+    if (s_hubMode) return (RealExt)s_reportedExt[chan & 3].load();
     auto r = RemoteFor(chan);
     return r ? (RealExt)r->ext.load() : RealExt::None;
 }
@@ -408,8 +414,17 @@ void WiimoteReal_SetRumble(int chan, bool on)
     if (auto r = RemoteFor(chan)) r->rumble = on;
 }
 
+void WiimoteReal_SetHubMode() { s_hubMode = true; }
+
+void WiimoteReal_SetReported(int chan, int battery, int ext)
+{
+    s_reportedBattery[chan & 3] = battery;
+    s_reportedExt[chan & 3] = ext;
+}
+
 int WiimoteReal_Battery(int chan)
 {
+    if (s_hubMode) return s_reportedBattery[chan & 3];
     auto r = RemoteFor(chan);
     return r ? r->battery.load() : -1;
 }
@@ -430,6 +445,12 @@ std::string WiimoteReal_ScanMessage()
 
 int WiimoteReal_Count()
 {
+    if (s_hubMode)
+    {
+        int n = 0;
+        for (auto& b : s_reportedBattery) n += b >= 0;
+        return n;
+    }
     EnsureStarted();
     std::lock_guard<std::mutex> g(s_lock);
     int n = 0;

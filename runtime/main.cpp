@@ -40,13 +40,6 @@ extern bool g_noMessageBox;
 extern int g_logLevel;
 // g_cfgFrameRate: ppc_context.h (through region.h)
 
-// Restarts the game (settings that need a restart): same command line, no launcher.
-void App_Restart()
-{
-    LOG_INFO("restarting");
-    Platform_Restart(true, true);
-}
-
 // What the game thread needs from main()
 static std::string s_dataDir, s_isoPath, s_nand;
 static uint32_t s_watchAddr = 0;
@@ -105,7 +98,16 @@ int main(int argc, char** argv)
     CrashReport_SessionStart(Platform_UserDir());
     // --log <file>: this run's log goes there instead (a probe run while the launcher is open,
     // tools/new_game.py --probe, keeps the launcher's log intact); its reports copy that log
-    std::string logPath = root + "/" + AppInfo::kName + ".log";
+    // The hub (no game on the command line: it shows the launcher and plays games in a process
+    // of their own, ui/hub_game.h) keeps <name>-hub.log, so the game's <name>.log, which crash
+    // reports and test scripts read, is the game's alone.
+    bool runsGame = false;
+    for (int i = 1; i < argc; i++)
+    {
+        std::string a = argv[i];
+        runsGame |= a == "--skip-launcher" || a == "--hub-child" || a == "--tas";
+    }
+    std::string logPath = root + "/" + AppInfo::kName + (runsGame ? ".log" : "-hub.log");
     for (int i = 1; i + 1 < argc; i++)
         if (std::string(argv[i]) == "--log") logPath = argv[i + 1];
     CrashReport_SetLogPath(logPath);
@@ -143,7 +145,7 @@ int main(int argc, char** argv)
     int profStart = -1, profDur = 0;
     std::string nandDir;   // --nand: separate save data (test runs)
     // command line overrides for this run only (never written to config.ini)
-    bool fps60 = false, singleCore = false, skipLauncher = false;
+    bool fps60 = false, singleCore = false, skipLauncher = false, hubChild = false;
     int scaleOverride = 0;
     for (int i = 1; i < argc; i++)
     {
@@ -167,6 +169,8 @@ int main(int argc, char** argv)
         else if (a == "--profile-gx") { extern bool g_profileGX; g_profileGX = true; }
         else if (a == "--single-core") singleCore = true;
         else if (a == "--skip-launcher") skipLauncher = true;
+        // played for the hub, which stays open beside it and talks to it (hub_link.h)
+        else if (a == "--hub-child") { hubChild = true; skipLauncher = true; }
         else if (a == "--dump-textures") { extern bool g_dumpTextures; g_dumpTextures = true; }
         else if (a == "--autopress") { extern bool g_autoPress; g_autoPress = true; }
         else if (a == "--input-script" && i + 1 < argc) { extern void Gamepad_LoadScript(const char*); Gamepad_LoadScript(argv[++i]); }
@@ -288,5 +292,6 @@ int main(int argc, char** argv)
     s_profStart = profStart;
     s_profDur = profDur;
     { extern void Hotkeys_Start(const std::string&); Hotkeys_Start(gameId); }   // input/hotkeys.h
+    if (hubChild) { extern void HubLink_Start(); HubLink_Start(); }
     Platform_RunGame(RunGame);
 }

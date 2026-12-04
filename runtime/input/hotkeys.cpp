@@ -7,7 +7,7 @@
 #include "../game_folder.h"
 #include "../gx/video.h"
 #include "../log.h"
-#include "../ui/overlay.h"
+#include "../platform/platform.h"
 
 #include <atomic>
 #include <chrono>
@@ -24,7 +24,7 @@ std::string s_gameId;
 std::atomic<bool> s_shot{ false };
 
 // The keyboard keys Dolphin uses for these where it has them (F11 is RecompArch's fullscreen
-// key and F1 its settings key from before; Dolphin: F10 pause, F9 screenshot)
+// key from before; Dolphin: F10 pause, F9 screenshot). Stop has none by default, as Dolphin's.
 void Defaults(Mapping& m, int)
 {
     const ControllerKind& k = Hotkeys_Kind();
@@ -33,7 +33,6 @@ void Defaults(Mapping& m, int)
         m.bind[Mapping_Control(k, key)] = { m.device == "Keyboard" ? std::string(input) : std::string("Keyboard:") + input };
     };
     set("fullscreen", "F11");
-    set("settings", "F1");
     set("pause", "F10");
     set("screenshot", "F9");
 }
@@ -46,7 +45,7 @@ void Thread()
     {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         Devices_Update();
-        const Mapping& m = Mapping_Port(k, 0);
+        const Mapping m = Mapping_InUse(k, 0);   // (a copy: the hub may have it reloaded)
         for (size_t i = 0; i < k.controls.size() && i < 8; i++)
         {
             bool on = Mapping_Value(m, (int)i) > 0.5f;
@@ -59,8 +58,14 @@ void Thread()
                 g_config.fullscreen = !g_config.fullscreen;
                 Video_SetFullscreen(g_config.fullscreen);
             }
-            else if (key == "settings")
-                Overlay_Toggle();
+            else if (key == "stop")
+            {
+                // as the hub's Emulation > Stop: the game's window closes (saves are written
+                // as the game makes them)
+                LOG_INFO("hotkey: stop");
+                Gamepad_StopRumble();
+                Platform_Terminate(0);
+            }
             else if (key == "pause")
             {
                 bool p = !g_pauseRequested.load();
@@ -82,7 +87,7 @@ const ControllerKind& Hotkeys_Kind()
             "Hotkeys",
             {
                 { "Toggle Fullscreen", "fullscreen", "General" },
-                { "Open Settings", "settings", "General" },
+                { "Stop Game", "stop", "General" },
                 { "Toggle Pause", "pause", "General" },
                 { "Take Screenshot", "screenshot", "General" },
             },
@@ -105,6 +110,8 @@ void Hotkeys_Start(const std::string& gameId)
     s_gameId = gameId;
     std::call_once(once, [] { std::thread(Thread).detach(); });
 }
+
+void Hotkeys_RequestScreenshot() { s_shot = true; }
 
 bool Hotkeys_TakeScreenshot(std::filesystem::path& out)
 {

@@ -1,5 +1,5 @@
 #pragma once
-// What the launcher, the settings overlay and the installer need from the platform: the
+// What the launcher, the in-game notices and the installer need from the platform: the
 // ImGui platform backend (Win32 or SDL3; rendering is ImGui's D3D11 backend everywhere),
 // the launcher's window, and the installer's file and progress dialogs.
 #include <cstdint>
@@ -11,8 +11,6 @@
 void UiBackend_Init(void* window);
 void UiBackend_NewFrame();
 void UiBackend_Shutdown();
-// Overlay (render thread): feeds ImGui the input the window thread queued for it.
-void UiBackend_ReplayInput();
 
 // ---------------------------------------------------------------- launcher window
 // Creates the launcher window (hidden until UiWindow_Show), centered on the desktop.

@@ -1,0 +1,155 @@
+// A game the hub plays, talking to it (hub_link.h).
+#include "hub_link.h"
+#include "config.h"
+#include "log.h"
+#include "gx/video.h"
+#include "input/gamepad.h"
+#include "input/hotkeys.h"
+#include "input/mapping.h"
+#include "input/gc_mapping.h"
+#include "input/wii_mapping.h"
+#include "input/wiimote_real.h"
+#include "platform/platform.h"
+
+#include <atomic>
+#include <chrono>
+#include <format>
+#include <mutex>
+#include <string>
+#include <thread>
+
+extern std::atomic<bool> g_pauseRequested;   // cpu/cpu.cpp
+extern bool g_asyncShaders;                  // gx: compile shaders in the background
+void Renderer_ResetSamplers();
+
+namespace
+{
+// the settings as last read from their files: a reload applies only what changed in them
+// (so a key the player pressed in the game, F11, isn't undone by an unrelated change)
+Config s_fileConfig;
+std::mutex s_lock;
+Config s_pendingFrame;            // what the render thread applies (HubLink_OnFrame)
+std::atomic<bool> s_framePending{ false };
+
+// The hub changed the settings: take over what changed and can change while playing (the rest
+// is for the next start; the hub says so)
+void ReloadConfig()
+{
+    Config n;
+    if (!Config_ReadInUse(n)) return;
+    Config& o = s_fileConfig;
+    Config& c = g_config;
+    bool frame = false;
+    if (n.fullscreen != o.fullscreen) { c.fullscreen = n.fullscreen; Video_SetFullscreen(c.fullscreen); }
+    if (n.windowWidth != o.windowWidth || n.windowHeight != o.windowHeight)
+    {
+        c.windowWidth = n.windowWidth;
+        c.windowHeight = n.windowHeight;
+        Video_SetWindowSize(c.windowWidth, c.windowHeight);
+    }
+    if (n.vsync != o.vsync || n.anisotropy != o.anisotropy || n.asyncShaders != o.asyncShaders) frame = true;
+    c.rumble = n.rumble;
+    c.remoteSpeaker = n.remoteSpeaker;
+    c.pauseOnFocusLoss = n.pauseOnFocusLoss;
+    c.wiimoteScan = n.wiimoteScan;
+    for (int i = 0; i < 4; i++)
+    {
+        c.controllerType[i] = n.controllerType[i];
+        Mapping_SetGameProfile(GcPad_Kind(), i, n.padProfile[i]);
+        Mapping_SetGameProfile(Wiimote_Kind(), i, n.wiimoteProfile[i]);
+    }
+    bool binds = false;
+    for (int i = 0; i < 12; i++) binds |= c.bind[i] != n.bind[i];
+    for (int i = 0; i < 21; i++) binds |= c.keys[i] != n.keys[i];
+    if (binds)
+    {
+        // (as the settings window did: the input thread reads them again once told)
+        for (int i = 0; i < 12; i++) c.bind[i] = n.bind[i];
+        for (int i = 0; i < 21; i++) c.keys[i] = n.keys[i];
+        Gamepad_ReloadBindings();
+    }
+    if (frame)
+    {
+        std::lock_guard g(s_lock);
+        s_pendingFrame = n;
+        s_framePending = true;
+    }
+    o = n;
+    LOG_INFO("hub: settings reloaded");
+}
+
+void Thread()
+{
+    using namespace std::chrono;
+    auto nextState = steady_clock::now(), nextRemotes = steady_clock::now();
+    std::string lastScan;
+    for (;;)
+    {
+        for (const std::string& cmd : Platform_ParentLines())
+        {
+            LOG_INFO("hub: {}", cmd);
+            if (cmd == "pause") g_pauseRequested = true;
+            else if (cmd == "resume") g_pauseRequested = false;
+            else if (cmd == "toggle-pause") g_pauseRequested = !g_pauseRequested.load();
+            else if (cmd == "stop")
+            {
+                Gamepad_StopRumble();
+                Platform_Terminate(0);
+            }
+            else if (cmd == "fullscreen")
+            {
+                g_config.fullscreen = !g_config.fullscreen;
+                Video_SetFullscreen(g_config.fullscreen);
+            }
+            else if (cmd == "screenshot") Hotkeys_RequestScreenshot();
+            else if (cmd == "reload-config") ReloadConfig();
+            else if (cmd == "reload-controllers") Mapping_ReloadAll();
+            else if (cmd.rfind("wiimote-scan ", 0) == 0) WiimoteReal_Scan(cmd.back() == '1');
+        }
+        auto now = steady_clock::now();
+        if (now >= nextState)
+        {
+            nextState = now + milliseconds(500);
+            Platform_ParentSend(std::string("@@hub state ") + (g_pauseRequested ? "paused" : "running"));
+            std::string scan = WiimoteReal_ScanMessage();
+            if (scan != lastScan)
+            {
+                lastScan = scan;
+                Platform_ParentSend("@@hub scan " + scan);
+            }
+        }
+        if (now >= nextRemotes)
+        {
+            nextRemotes = now + seconds(2);
+            for (int c = 0; c < 4; c++)
+                if (Gamepad_Type(c) == PadType::RealWiiRemote)
+                    Platform_ParentSend(std::format("@@hub wiimote {} {} {}", c, WiimoteReal_Battery(c), (int)WiimoteReal_Extension(c)));
+        }
+        std::this_thread::sleep_for(milliseconds(30));
+    }
+}
+}   // namespace
+
+void HubLink_Start()
+{
+    Config_ReadInUse(s_fileConfig);
+    LOG_INFO("hub: playing for the hub (commands on the input)");
+    std::thread(Thread).detach();
+}
+
+void HubLink_OnFrame()
+{
+    if (!s_framePending.exchange(false)) return;
+    Config n;
+    {
+        std::lock_guard g(s_lock);
+        n = s_pendingFrame;
+    }
+    // (as the settings window applied them, on this thread: the samplers are the renderer's)
+    g_config.vsync = n.vsync;
+    g_config.anisotropy = n.anisotropy;
+    g_config.asyncShaders = n.asyncShaders;
+    g_videoConfig.vsync = n.vsync;
+    g_asyncShaders = n.asyncShaders;
+    Renderer_ResetSamplers();
+}

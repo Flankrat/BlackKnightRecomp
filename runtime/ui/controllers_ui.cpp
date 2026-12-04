@@ -8,6 +8,7 @@
 #include "../input/wii_mapping.h"
 #include "../input/classic_mapping.h"
 #include "../input/hotkeys.h"
+#include "hub_game.h"
 #include "../input/wiimote_real.h"
 #include "../config.h"
 #include "../platform/bluetooth.h"
@@ -394,6 +395,7 @@ void WiiSection()
                 {
                     type = c.value;
                     Config_Save();
+                    HubGame_SettingsChanged();   // (a playing game takes it over)
                 }
             ImGui::EndCombo();
         }
@@ -436,9 +438,18 @@ void WiiSection()
     }
     // real remotes over the PC's Bluetooth
     ImGui::Spacing();
-    bool scanning = WiimoteReal_Scanning();
+    // A playing game drives the real remotes, so it scans (and connects what it finds); else
+    // this program does. On Linux remotes are connected straight to the game (L2CAP), so there
+    // they connect only while a game plays.
+    bool gameOn = HubGame_Running();
+    auto scan = [&](bool pair) {
+        if (gameOn) HubGame_Send(pair ? "wiimote-scan 1" : "wiimote-scan 0");
+        else if (Bt_CanPairForGood()) WiimoteReal_Scan(pair);
+    };
+    bool scanning = !gameOn && WiimoteReal_Scanning();
     ImGui::BeginDisabled(scanning);
-    if (ImGui::Button("Pair Up")) WiimoteReal_Scan(true);
+    ImGui::BeginDisabled(!gameOn && !Bt_CanPairForGood());
+    if (ImGui::Button("Pair Up")) scan(true);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip(Bt_CanPairForGood()
                               ? "Press the red sync button under the remote's battery cover, then this: the remote is "
@@ -448,13 +459,18 @@ void WiiSection()
                                 "until it is switched off.\nFor a remote that reconnects with any button, pair it once in "
                                 "the system's Bluetooth settings.");
     ImGui::SameLine();
-    if (ImGui::Button("Refresh")) WiimoteReal_Scan(false);
+    if (ImGui::Button("Refresh")) scan(false);
+    ImGui::EndDisabled();
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Press 1+2 on the remote, then this: the PC looks for remotes in pairing mode for a few seconds "
                           "and connects them.");
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Checkbox("Continuous Scanning", &g_config.wiimoteScan)) Config_Save();
+    if (ImGui::Checkbox("Continuous Scanning", &g_config.wiimoteScan))
+    {
+        Config_Save();
+        HubGame_SettingsChanged();
+    }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Keep looking for remotes in pairing mode while a Wii Remote set to Real has none, so pressing "
                           "1+2 is enough.\n(A scan slows the other remotes for a moment, so it stops once each has one.)");
@@ -463,7 +479,9 @@ void WiiSection()
         ImGui::TextDisabled("Scanning...");
     else
         ImGui::TextDisabled("%d connected", WiimoteReal_Count());
-    std::string msg = WiimoteReal_ScanMessage();
+    std::string msg = gameOn ? HubGame_ScanMessage() : WiimoteReal_ScanMessage();
+    if (msg.empty() && !gameOn && !Bt_CanPairForGood())
+        msg = "Real Wii Remotes connect to the game while it plays: start it, then press 1+2 and Refresh.";
     if (!msg.empty()) ImGui::TextDisabled("%s", msg.c_str());
     ImGui::TextDisabled("A DolphinBar (mode 4) or a remote paired in the system's Bluetooth settings works too.");
     ImGui::PopID();

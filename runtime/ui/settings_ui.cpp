@@ -27,8 +27,6 @@
 #include <string>
 #include <vector>
 
-extern bool g_asyncShaders;
-void Renderer_ResetSamplers();
 
 namespace
 {
@@ -40,25 +38,16 @@ bool s_captureArmed = false;   // all keys were released since "Set" was clicked
 bool s_askRestart = false;          // open the "needs a restart" prompt next frame
 const char* s_help = nullptr;      // description of the hovered setting
 
-// Applies settings that can change while the game runs (called on the render thread).
-void ApplyLive()
-{
-    g_videoConfig.vsync = g_config.vsync;
-    g_asyncShaders = g_config.asyncShaders;
-    Video_SetFullscreen(g_config.fullscreen);
-    Video_SetWindowSize(g_config.windowWidth, g_config.windowHeight);
-    Renderer_ResetSamplers();      // anisotropy
-    Gamepad_ReloadBindings();
-    // rumble, remote speaker and pause-on-focus-loss read g_config directly
-}
+void (*s_liveHook)() = nullptr;   // the hub: a playing game takes the saved settings over
 
-// A setting changed: save it, then apply it live or (in game) offer a restart.
+// A setting changed: save it; a game the hub plays takes it over (hub_link.h applies what can
+// change while playing), and one that needs a restart offers it (host InGame: the settings
+// are the playing game's)
 void Changed(SettingsHost host, bool needsRestart)
 {
     Config_Save();
-    if (host != SettingsHost::InGame) return;
-    if (needsRestart) s_askRestart = true;
-    else ApplyLive();
+    if (s_liveHook) s_liveHook();
+    if (host == SettingsHost::InGame && needsRestart) s_askRestart = true;
 }
 
 void Help(const char* text)
@@ -366,23 +355,20 @@ void InputTab(SettingsHost host)
             ImGui::PopID();
         }
     }
-    if (ps)
-        ImGui::TextDisabled(BindingsAsGameCube() ? "Create or the touchpad opens these settings."
-                                                 : "Create or the touchpad opens these settings. The PS button (or Create + Options) is the Wii HOME button.");
-    else
-        ImGui::TextDisabled(BindingsAsGameCube() ? "View (Back) opens these settings."
-                                                 : "View (Back) opens these settings. View + Start is the Wii HOME button.");
+    if (!BindingsAsGameCube())
+        ImGui::TextDisabled(ps ? "The PS button (or Create + Options) is the Wii HOME button."
+                               : "View + Start is the Wii HOME button.");
 
     ImGui::SeparatorText("Button bindings");
     ImGui::TextDisabled(BindingsAsGameCube() ? "Names for player 1's GameCube controller; rows the GameCube controller doesn't have are hidden."
                                              : "Names for player 1's Wii Remote + Nunchuk. Real Wii Remotes use their own buttons.");
     static const std::string buttons[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "START", "BACK",
                                            "LS", "RS", "UP", "DOWN", "LEFT", "RIGHT", "NONE" };
-    static const char* names[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Start", "View (Back, also opens settings)",
+    static const char* names[] = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Start", "View (Back)",
                                    "Left stick click", "Right stick click", "D-pad up", "D-pad down", "D-pad left",
                                    "D-pad right", "None" };
     static const char* psNames[] = { "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Options",
-                                     "Create (Share, also opens settings)", "L3", "R3", "D-pad up", "D-pad down",
+                                     "Create (Share)", "L3", "R3", "D-pad up", "D-pad down",
                                      "D-pad left", "D-pad right", "None" };
     for (int i = 0; i < 12; i++)
     {
@@ -466,8 +452,8 @@ void InputTab(SettingsHost host)
         for (int i = 0; i < 21; i++) c.keys[i] = defaults.keys[i];
         Changed(host, false);
     }
-    ImGui::TextDisabled(BindingsAsGameCube() ? "F1 opens the settings, F11 toggles fullscreen."
-                                             : "F1 opens the settings, F11 toggles fullscreen; the mouse also moves the Wii Remote pointer.");
+    ImGui::TextDisabled(BindingsAsGameCube() ? "Fullscreen, pause and screenshot keys are in Options > Hotkey Settings."
+                                             : "Fullscreen, pause and screenshot keys are in Options > Hotkey Settings; the mouse also moves the Wii Remote pointer.");
 }
 
 void AudioTab(SettingsHost host)
@@ -677,11 +663,7 @@ bool SettingsUI_TabItem(const char* name, int index, int pick, bool select)
     return open;
 }
 
-bool SettingsUI_ShotMods()
-{
-    const char* tab = getenv("BKR_UI_SHOT_SUBTAB");
-    return tab && !_stricmp(tab, "Mods");
-}
+void SettingsUI_SetLiveHook(void (*hook)()) { s_liveHook = hook; }
 
 bool SettingsUI_TakeRestartRequest()
 {

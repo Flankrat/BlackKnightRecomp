@@ -46,9 +46,27 @@ bool Platform_ChildDone(PlatformChild* child, int& exitCode);
 // it has ended.
 void Platform_ChildStop(PlatformChild* child);
 
+// A game the hub plays (ui/hub_game.h): like Platform_StartChild (stopped with everything it
+// started, and when this program ends), but its window shows and it is talked to through
+// pipes: lines sent to its input, the lines of its output read back (its log lines among them).
+PlatformChild* Platform_StartChildPiped(const std::filesystem::path& exe, const std::vector<std::string>& args,
+                                        const std::filesystem::path& workDir, std::string& error);
+// Sends one line to its input (false: it is gone)
+bool Platform_ChildSend(PlatformChild* child, const std::string& line);
+// The lines it wrote since the last call (read by a thread meanwhile, so it never waits on a
+// full pipe)
+std::vector<std::string> Platform_ChildLines(PlatformChild* child);
+
+// The other end, in the game: the lines the hub sent (a thread reads them; first call starts
+// it), and a line written back (on its output, as the log is)
+std::vector<std::string> Platform_ParentLines();
+void Platform_ParentSend(const std::string& line);
+
 // ---------------------------------------------------------------- paths and files
 // The directory of the executable (read-only files shipped with it).
 std::filesystem::path Platform_ExeDir();
+// The executable itself (the hub starts it again for a game: ui/hub_game.h)
+std::filesystem::path Platform_ExePath();
 // Where the game writes: log, config.ini, saves (nand), shader cache, screenshots and,
 // by default, the installed game data. The exe directory on Windows; on Linux too for a
 // plain build, but $XDG_DATA_HOME/<RECOMP_APP_NAME> when it runs from an AppImage or its

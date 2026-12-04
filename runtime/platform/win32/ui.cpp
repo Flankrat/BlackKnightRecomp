@@ -1,11 +1,10 @@
-// Launcher window, overlay input and installer dialogs on Windows (Win32, COM dialogs and
+// Launcher window and installer dialogs on Windows (Win32, COM dialogs and
 // ImGui's Win32 backend).
 #include "../ui.h"
 #include "app_info.h"
 #include "../../cpu/game_dll.h"
 #include "../../install/install.h"
 #include "../../install/releases.h"
-#include "../../ui/overlay.h"
 
 #include <algorithm>
 #include <imgui.h>
@@ -36,51 +35,6 @@ void UiBackend_NewFrame()
     Pad_FeedImGui();
 }
 void UiBackend_Shutdown() { ImGui_ImplWin32_Shutdown(); }
-
-// The overlay's input: window messages, replayed on the render thread
-namespace
-{
-std::mutex s_msgMutex;
-std::vector<MSG> s_msgs;
-
-bool IsInput(UINT msg)
-{
-    return (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) || (msg >= WM_KEYFIRST && msg <= WM_KEYLAST) ||
-           msg == WM_INPUTLANGCHANGE || msg == WM_SETFOCUS || msg == WM_KILLFOCUS || msg == WM_MOUSELEAVE;
-}
-}   // namespace
-
-// Window thread (platform/win32/window.cpp): forwards input to the overlay. True if the
-// message was consumed.
-bool Overlay_WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
-{
-    if (!Overlay_Ready() || !IsInput(msg)) return false;
-    // (F1, the settings hotkey, is read by input/hotkeys.cpp; Escape closes them)
-    if (msg == WM_KEYDOWN && wp == VK_ESCAPE && Overlay_IsOpen())
-    {
-        Overlay_Toggle();
-        return true;
-    }
-    if (!Overlay_IsOpen()) return false;
-    std::lock_guard lk(s_msgMutex);
-    MSG m{};
-    m.hwnd = hwnd;
-    m.message = msg;
-    m.wParam = wp;
-    m.lParam = lp;
-    s_msgs.push_back(m);
-    return msg != WM_SETFOCUS && msg != WM_KILLFOCUS;   // the game sees no keys or clicks while open
-}
-
-void UiBackend_ReplayInput()
-{
-    std::vector<MSG> msgs;
-    {
-        std::lock_guard lk(s_msgMutex);
-        msgs.swap(s_msgs);
-    }
-    for (auto& m : msgs) ImGui_ImplWin32_WndProcHandler(m.hwnd, m.message, m.wParam, m.lParam);
-}
 
 // ---------------------------------------------------------------- launcher window
 namespace

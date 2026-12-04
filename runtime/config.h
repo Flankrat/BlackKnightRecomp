@@ -44,9 +44,9 @@ struct Config
     std::string padProfile[4], wiimoteProfile[4];
     // button bindings, action -> controller button name (A, B, X, Y, LB, RB, LT, RT,
     // START, BACK, LS, RS, UP, DOWN, LEFT, RIGHT or NONE); see config.cpp for actions.
-    // Wii "-" is unbound by default: the game does not use it, and BACK (the View button)
-    // opens the settings overlay.
-    std::string bind[12] = { "A", "X", "B", "Y", "RB", "LB", "START", "NONE", "LS", "RS", "RT", "LT" };
+    // Wii "-" is the View (Back) button (it opened the settings overlay before the hub took
+    // the settings over: ui/hub_game.h).
+    std::string bind[12] = { "A", "X", "B", "Y", "RB", "LB", "START", "BACK", "LS", "RS", "RT", "LT" };
     // [Keyboard] keyboard and mouse bindings: the 12 actions above, then HOME, the D-pad
     // and the movement stick (see kKeyActions). Each is a comma-separated list of key
     // names (SPACE, J, LSHIFT, MOUSE1, ...; see input/gamepad.cpp) or NONE.
@@ -74,6 +74,10 @@ extern const char* const kKeyActions[21];   // config.ini names of Config::keys
 void Config_Load(const std::string& path);
 // Writes the current g_config back to config.ini (with comments).
 bool Config_Save();
+// The settings in use read from their files again (the global ones and the game's own on top,
+// when layered) into out, leaving g_config alone: a running game takes over what the hub
+// changed (hub_link.h). false when no file is in use.
+bool Config_ReadInUse(Config& out);
 const std::string& Config_Path();
 // Makes another file the settings in use (a hub game's own config.ini, game_folder.h): it is
 // loaded from defaults, or, if it doesn't exist yet, created as a copy of the settings in use

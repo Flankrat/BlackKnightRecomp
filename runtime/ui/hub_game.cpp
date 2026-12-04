@@ -1,0 +1,120 @@
+// The game the hub plays (hub_game.h).
+#include "hub_game.h"
+#include "../input/wiimote_real.h"
+#include "../log.h"
+#include "../platform/platform.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <format>
+
+namespace
+{
+PlatformChild* s_child = nullptr;
+std::filesystem::path s_data;
+bool s_paused = false, s_stopping = false;
+std::string s_status, s_scan, s_lastEnd;
+
+// One line the game wrote: its status lines, and the log's frame rate line
+void Handle(const std::string& line)
+{
+    const std::string tag = "@@hub ";
+    if (line.rfind(tag, 0) == 0)
+    {
+        std::string rest = line.substr(tag.size());
+        if (rest == "state paused") s_paused = true;
+        else if (rest == "state running") s_paused = false;
+        else if (rest.rfind("scan ", 0) == 0) s_scan = rest.substr(5);
+        else if (rest.rfind("wiimote ", 0) == 0)
+        {
+            int c = 0, battery = -1, ext = 0;
+            if (sscanf(rest.c_str() + 8, "%d %d %d", &c, &battery, &ext) == 3 && c >= 0 && c < 4)
+                WiimoteReal_SetReported(c, battery, ext);
+        }
+        return;
+    }
+    // the log's "[I] status: 59.8 fps, VI 59.83 Hz, ..." every few seconds
+    // (the frame rate: what Dolphin's status bar shows)
+    size_t at = line.find("status: ");
+    size_t fps = line.find(" fps");
+    if (at != std::string::npos && fps != std::string::npos && fps > at) s_status = line.substr(at + 8, fps + 4 - (at + 8));
+}
+}   // namespace
+
+bool HubGame_Start(const std::filesystem::path& data, std::string& error)
+{
+    if (s_child) return false;
+    // this program again, straight into the game, for the hub (its saves, settings, mods are
+    // the game's folder's, as when it was started on its own)
+    std::vector<std::string> args = { "--hub-child", "--data", data.string() };
+    s_child = Platform_StartChildPiped(Platform_ExePath(), args, Platform_ExeDir(), error);
+    if (!s_child) return false;
+    s_data = data;
+    s_paused = s_stopping = false;
+    s_status.clear();
+    s_lastEnd.clear();
+    for (int c = 0; c < 4; c++) WiimoteReal_SetReported(c, -1, 0);
+    LOG_INFO("hub: playing {}", data.string());
+    return true;
+}
+
+bool HubGame_Running() { return s_child != nullptr; }
+
+void HubGame_Poll()
+{
+    if (!s_child) return;
+    for (const std::string& l : Platform_ChildLines(s_child)) Handle(l);
+    int code = 0;
+    if (Platform_ChildDone(s_child, code))
+    {
+        s_child = nullptr;
+        s_lastEnd = s_stopping || code == 0 ? "stopped" : std::format("ended with code {}", code);
+        LOG_INFO("hub: the game {}", s_lastEnd);
+        for (int c = 0; c < 4; c++) WiimoteReal_SetReported(c, -1, 0);
+    }
+}
+
+void HubGame_Send(const std::string& command)
+{
+    if (s_child) Platform_ChildSend(s_child, command);
+}
+
+void HubGame_Stop()
+{
+    if (!s_child) return;
+    s_stopping = true;
+    // asked first (it stops the rumble and ends itself), then made to if it doesn't
+    Platform_ChildSend(s_child, "stop");
+    for (int i = 0; i < 40 && s_child; i++)
+    {
+        Platform_SleepMs(50);
+        HubGame_Poll();
+    }
+    if (s_child)
+    {
+        Platform_ChildStop(s_child);
+        for (int i = 0; i < 40 && s_child; i++)
+        {
+            Platform_SleepMs(50);
+            HubGame_Poll();
+        }
+    }
+}
+
+void HubGame_Reset()
+{
+    if (!s_child) return;
+    std::filesystem::path data = s_data;
+    HubGame_Stop();
+    std::string error;
+    if (!HubGame_Start(data, error)) LOG_WARN("hub: cannot start the game again: {}", error);
+}
+
+bool HubGame_Paused() { return s_paused; }
+const std::filesystem::path& HubGame_Data() { return s_data; }
+const std::string& HubGame_StatusLine() { return s_status; }
+const std::string& HubGame_ScanMessage() { return s_scan; }
+const std::string& HubGame_LastEnd() { return s_lastEnd; }
+
+void HubGame_SettingsChanged() { HubGame_Send("reload-config"); }
+void HubGame_ControllersChanged() { HubGame_Send("reload-controllers"); }

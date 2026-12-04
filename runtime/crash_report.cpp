@@ -97,7 +97,13 @@ static std::vector<std::string> Lines(const std::string& s)
 static fs::path s_logPath;   // CrashReport_SetLogPath (--log); empty: the usual one
 static fs::path LogPath() { return !s_logPath.empty() ? s_logPath : s_userDir / (std::string(AppInfo::kName) + ".log"); }
 
-void CrashReport_SetLogPath(const fs::path& path) { s_logPath = path; }
+static void WriteMarker();
+
+void CrashReport_SetLogPath(const fs::path& path)
+{
+    s_logPath = path;
+    WriteMarker();   // (the marker names this session's log)
+}
 
 // A guest code address with the function it is in, when the recipe's symbols name it
 // (cpu.cpp): "8001a2c4  OSReport+0x1c"
@@ -185,7 +191,8 @@ static void CopyPrivate(const fs::path& from, const fs::path& to)
 static void WriteMarker()
 {
     if (s_marker.empty()) return;
-    WriteFile(s_marker, std::format("started={}\nversion={}\ngame={}\ndata={}\n", s_started, (const char*)g_version, s_game, s_dataDir));
+    WriteFile(s_marker, std::format("started={}\nversion={}\ngame={}\ndata={}\nlog={}\n", s_started, (const char*)g_version,
+                                    s_game, s_dataDir, LogPath().string()));
 }
 
 // ---------------------------------------------------------------- the API
@@ -210,7 +217,16 @@ void CrashReport_SessionStart(const fs::path& userDir)
         fs::path rep = NewReportDir("unclean");
         if (!rep.empty())
         {
-            std::string log = ReadFile(LogPath());
+            // its own log (the marker says which: the hub and the game it plays keep separate
+            // ones), else the usual one
+            fs::path logOf = LogPath();
+            size_t at = marker.find("\nlog=");
+            if (at != std::string::npos)
+            {
+                size_t end = marker.find('\n', at + 5);
+                logOf = fs::path(marker.substr(at + 5, end == std::string::npos ? std::string::npos : end - at - 5));
+            }
+            std::string log = ReadFile(logOf);
             WriteFile(rep / (std::string(AppInfo::kName) + ".log"), Private(log));
             CopyPrivate(userDir / "config.ini", rep / "config.ini");
             std::string what = "the previous session ended without a clean exit (closed from the task manager, killed, "

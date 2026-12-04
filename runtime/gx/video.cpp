@@ -24,9 +24,6 @@ static ID3D11Buffer* s_blitCB = nullptr;
 static ID3D11RasterizerState* s_blitRS = nullptr;
 static ID3D11BlendState* s_blitBS = nullptr;
 static ID3D11DepthStencilState* s_blitDS = nullptr;
-// UI screenshots of a minimized test window (BKR_UI_SHOT_OVERLAY): drawn off screen
-static ID3D11Texture2D* s_shotTex = nullptr;
-static ID3D11RenderTargetView* s_shotRTV = nullptr;
 static ID3DBlob* Compile(const char* src, const char* entry, const char* target)
 {
     ID3DBlob* blob = nullptr;
@@ -180,22 +177,6 @@ void Video_Present(ID3D11ShaderResourceView* srv, float u0, float v0, float u1, 
     float w = (float)std::max(1, cw);
     float h = (float)std::max(1, ch);
     ID3D11RenderTargetView* target = s_backbufferRTV;
-    if (Overlay_ShotPending() && w < 64)
-    {
-        if (!s_shotTex)
-        {
-            D3D11_TEXTURE2D_DESC td{};
-            td.Width = 1280; td.Height = 720; td.MipLevels = 1; td.ArraySize = 1;
-            td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-            td.SampleDesc.Count = 1;
-            td.BindFlags = D3D11_BIND_RENDER_TARGET;
-            g_device->CreateTexture2D(&td, nullptr, &s_shotTex);
-            g_device->CreateRenderTargetView(s_shotTex, nullptr, &s_shotRTV);
-        }
-        target = s_shotRTV;
-        w = 1280;
-        h = 720;
-    }
     D3D11_VIEWPORT vp{ 0, 0, w, h, 0, 1 };
     g_ctx->RSSetViewports(1, &vp);
     float black[4] = { 0, 0, 0, 1 };
@@ -230,7 +211,7 @@ void Video_Present(ID3D11ShaderResourceView* srv, float u0, float v0, float u1, 
         ID3D11ShaderResourceView* nullSrv = nullptr;
         g_ctx->PSSetShaderResources(0, 1, &nullSrv);
     }
-    Overlay_Render(w, h);   // in-game settings, drawn over the game while it keeps running
+    Overlay_Render(w, h);   // in-game notices (interpreter fallback), drawn over the game
     HRESULT hr = s_swapchain->Present(g_videoConfig.vsync ? 1 : 0, 0);
     if (FAILED(hr))
     {

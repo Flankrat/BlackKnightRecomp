@@ -24,5 +24,5 @@ struct WiiMapped
 };
 
 // A remote that has its own mapping: reads it into out and returns true; false: the
-// built-in controls apply. Not while input is scripted or the overlay has the controller.
+// built-in controls apply. Not while input is scripted.
 bool WiiMapping_Read(int chan, WiiMapped& out);

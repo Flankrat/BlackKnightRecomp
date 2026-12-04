@@ -16,6 +16,7 @@
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
+#include <thread>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <time.h>
@@ -135,7 +136,32 @@ bool Platform_ExecProgram(const fs::path& exe, const std::vector<std::string>& a
 struct PlatformChild
 {
     pid_t pid;   // also its process group (setsid): stopping the group stops what it started
+    // a piped child (Platform_StartChildPiped): its input, its output read by a thread
+    int in = -1, out = -1;
+    std::thread reader;
+    std::mutex m;
+    std::vector<std::string> lines;
 };
+
+// Reads a pipe into lines until it closes (the other end exited)
+static void ReadLines(int fd, std::mutex& m, std::vector<std::string>& lines)
+{
+    std::string part;
+    char buf[4096];
+    ssize_t n;
+    while ((n = read(fd, buf, sizeof(buf))) > 0 || (n < 0 && errno == EINTR))
+    {
+        if (n <= 0) continue;
+        part.append(buf, (size_t)n);
+        size_t nl;
+        std::lock_guard g(m);
+        while ((nl = part.find('\n')) != std::string::npos)
+        {
+            lines.push_back(part.substr(0, nl));
+            part.erase(0, nl + 1);
+        }
+    }
+}
 
 PlatformChild* Platform_StartChild(const fs::path& exe, const std::vector<std::string>& args, const fs::path& workDir,
                                    const fs::path& log, std::string& error)
@@ -168,7 +194,90 @@ PlatformChild* Platform_StartChild(const fs::path& exe, const std::vector<std::s
         execv(path.c_str(), argv.data());
         _exit(127);
     }
-    return new PlatformChild{ pid };
+    auto* c = new PlatformChild;
+    c->pid = pid;
+    return c;
+}
+
+PlatformChild* Platform_StartChildPiped(const fs::path& exe, const std::vector<std::string>& args, const fs::path& workDir,
+                                        std::string& error)
+{
+    std::string path = exe.string(), dir = workDir.string();
+    std::vector<std::string> all = { path };
+    all.insert(all.end(), args.begin(), args.end());
+    std::vector<char*> argv;
+    for (auto& a : all) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    int toChild[2], fromChild[2];
+    if (pipe2(toChild, O_CLOEXEC) != 0 || pipe2(fromChild, O_CLOEXEC) != 0)
+    {
+        error = std::string("cannot make pipes: ") + strerror(errno);
+        return nullptr;
+    }
+    pid_t pid = fork();
+    if (pid < 0)
+    {
+        error = std::string("cannot start ") + path + ": " + strerror(errno);
+        return nullptr;
+    }
+    if (pid == 0)
+    {
+        setsid();   // its own process group (Platform_ChildStop)
+        dup2(toChild[0], 0);
+        dup2(fromChild[1], 1);
+        dup2(fromChild[1], 2);
+        if (chdir(dir.c_str()) != 0) _exit(127);
+        execv(path.c_str(), argv.data());
+        _exit(127);
+    }
+    close(toChild[0]);
+    close(fromChild[1]);
+    signal(SIGPIPE, SIG_IGN);   // (a write to a game that has ended fails instead of ending us)
+    auto* c = new PlatformChild;
+    c->pid = pid;
+    c->in = toChild[1];
+    c->out = fromChild[0];
+    c->reader = std::thread(ReadLines, c->out, std::ref(c->m), std::ref(c->lines));
+    return c;
+}
+
+bool Platform_ChildSend(PlatformChild* child, const std::string& line)
+{
+    if (child->in < 0) return false;
+    std::string l = line + "\n";
+    return write(child->in, l.data(), l.size()) == (ssize_t)l.size();
+}
+
+std::vector<std::string> Platform_ChildLines(PlatformChild* child)
+{
+    std::lock_guard g(child->m);
+    std::vector<std::string> out;
+    out.swap(child->lines);
+    return out;
+}
+
+namespace
+{
+std::mutex s_parentMutex;
+std::vector<std::string> s_parentLines;
+}
+
+std::vector<std::string> Platform_ParentLines()
+{
+    static std::once_flag once;
+    std::call_once(once, [] { std::thread(ReadLines, 0, std::ref(s_parentMutex), std::ref(s_parentLines)).detach(); });
+    std::lock_guard g(s_parentMutex);
+    std::vector<std::string> out;
+    out.swap(s_parentLines);
+    return out;
+}
+
+void Platform_ParentSend(const std::string& line)
+{
+    // through stdio's stdout, as the log's lines go (log.cpp): each fprintf is one locked
+    // write there, so a status line never lands in the middle of a log line
+    fprintf(stdout, "%s\n", line.c_str());
+    fflush(stdout);
 }
 
 bool Platform_ChildDone(PlatformChild* child, int& exitCode)
@@ -177,6 +286,9 @@ bool Platform_ChildDone(PlatformChild* child, int& exitCode)
     pid_t r = waitpid(child->pid, &st, WNOHANG);
     if (r == 0) return false;   // still running
     exitCode = r < 0 ? 1 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+    if (child->in >= 0) close(child->in);
+    if (child->reader.joinable()) child->reader.join();   // (its output closed with it)
+    if (child->out >= 0) close(child->out);
     delete child;
     return true;
 }
@@ -207,6 +319,13 @@ fs::path Platform_ExeDir()
         return ec ? fs::current_path() : exe.parent_path();
     }();
     return dir;
+}
+
+fs::path Platform_ExePath()
+{
+    std::error_code ec;
+    fs::path exe = fs::read_symlink("/proc/self/exe", ec);
+    return ec ? fs::path() : exe;
 }
 
 static fs::path XdgDir(const char* var, const char* fallback)

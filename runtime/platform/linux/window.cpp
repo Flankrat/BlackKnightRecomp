@@ -7,7 +7,6 @@
 #include "sdl.h"
 #include "../../config.h"
 #include "../../log.h"
-#include "../../ui/overlay.h"
 
 #include <atomic>
 
@@ -118,7 +117,6 @@ bool Window_CursorInClient(int x, int y, float& u, float& v)
 static void HandleEvent(const SDL_Event& e)
 {
     Input_HandleEvent(e);   // controllers coming and going
-    if (Overlay_HandleEvent(e)) return;   // the settings overlay has the input
     switch (e.type)
     {
     case SDL_EVENT_QUIT:
@@ -175,7 +173,7 @@ static void HandleEvent(const SDL_Event& e)
 
 void Window_RunEventLoop()
 {
-    bool cursorShown = false;
+    bool cursorHidden = false;
     for (;;)
     {
         SDL_Event e;
@@ -184,13 +182,11 @@ void Window_RunEventLoop()
             HandleEvent(e);
             while (SDL_PollEvent(&e)) HandleEvent(e);
         }
-        // the overlay needs the mouse cursor; the game draws its own pointer
-        bool show = Overlay_IsOpen();
-        if (s_window && show != cursorShown)
+        // the game draws its own pointer: no mouse cursor over its window
+        if (s_window && !cursorHidden)
         {
-            cursorShown = show;
-            if (show) SDL_ShowCursor();
-            else SDL_HideCursor();
+            cursorHidden = true;
+            SDL_HideCursor();
         }
     }
 }

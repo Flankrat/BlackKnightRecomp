@@ -25,6 +25,9 @@
 #include "game_list.h"
 #include "library.h"
 #include "controllers_ui.h"
+#include "hub_game.h"
+#include "../input/mapping.h"
+#include "../input/wiimote_real.h"
 
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
@@ -804,9 +807,9 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     else if (external)
         ImGui::TextDisabled("Controllers work like an Xbox controller.");
     else if (UiWii())
-        ImGui::TextDisabled("In game: View (Back) or F1 opens the settings. View + Start is the Wii HOME button.");
+        ImGui::TextDisabled("The game plays in its own window; this one stays open for its settings. View + Start is the Wii HOME button.");
     else
-        ImGui::TextDisabled("In game: View (Back) or F1 opens the settings.");
+        ImGui::TextDisabled("The game plays in its own window; this one stays open for its settings.");
 }
 void OpenConfiguration(State& st);   // (Options > Configuration, further down)
 
@@ -833,7 +836,6 @@ void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
     }
     if (ImGui::BeginMenu("Game"))
     {
-        if (ImGui::MenuItem("Play", "Enter", false, ready)) play = true;
         // the chosen game's Properties window (the hub), at one of its tabs
         bool chosen = st.status != DataStatus::Missing || !st.chosenImage.empty();
         if (hub && ImGui::MenuItem("Properties", nullptr, false, chosen)) { st.propsOpen = true; st.showTab = 0; }
@@ -853,6 +855,20 @@ void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
             RunInstall(st, isoPath, false);
         if (ImGui::MenuItem("Check all game files", nullptr, false, !busy && st.status != DataStatus::Missing)) StartVerify(st);
         if (ImGui::MenuItem("Open game folder", nullptr, false, st.status != DataStatus::Missing)) Shell_OpenFolder(st.data);
+        ImGui::EndMenu();
+    }
+    // Dolphin's Emulation menu: the game the hub plays (hub_game.h)
+    if (ImGui::BeginMenu("Emulation"))
+    {
+        bool running = HubGame_Running();
+        if (ImGui::MenuItem("Play", "Enter", false, ready && !running)) play = true;
+        if (ImGui::MenuItem(HubGame_Paused() ? "Resume" : "Pause", nullptr, false, running))
+            HubGame_Send(HubGame_Paused() ? "resume" : "pause");
+        if (ImGui::MenuItem("Stop", nullptr, false, running)) HubGame_Stop();
+        if (ImGui::MenuItem("Reset", nullptr, false, running)) HubGame_Reset();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Toggle Fullscreen", nullptr, false, running)) HubGame_Send("fullscreen");
+        if (ImGui::MenuItem("Take Screenshot", nullptr, false, running)) HubGame_Send("screenshot");
         ImGui::EndMenu();
     }
     if (hub && ImGui::BeginMenu("Options"))
@@ -893,9 +909,23 @@ void DrawToolbar(State& st, bool& play, const std::string& isoPath)
     }
     else
     {
-        ImGui::BeginDisabled(!ready);
-        if (ImGui::Button("Play")) play = true;
-        ImGui::EndDisabled();
+        // Dolphin's toolbar: Play, or while a game plays Pause / Stop / Fullscreen / Screenshot
+        if (HubGame_Running())
+        {
+            if (ImGui::Button(HubGame_Paused() ? "Resume" : "Pause")) HubGame_Send(HubGame_Paused() ? "resume" : "pause");
+            ImGui::SameLine();
+            if (ImGui::Button("Stop")) HubGame_Stop();
+            ImGui::SameLine();
+            if (ImGui::Button("Fullscreen")) HubGame_Send("fullscreen");
+            ImGui::SameLine();
+            if (ImGui::Button("Screenshot")) HubGame_Send("screenshot");
+        }
+        else
+        {
+            ImGui::BeginDisabled(!ready);
+            if (ImGui::Button("Play")) play = true;
+            ImGui::EndDisabled();
+        }
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(busy);
@@ -1070,6 +1100,14 @@ void DrawNotInstalled(State& st, const std::string& isoPath)
     (void)isoPath;
 }
 
+// Which settings host: the playing game's settings (Configuration's global ones, or its own
+// in its Properties) are passed to it as they change, and mark what needs a restart
+SettingsHost HostFor(const State& st, bool global)
+{
+    if (!HubGame_Running()) return SettingsHost::Launcher;
+    return global || st.data == HubGame_Data() ? SettingsHost::InGame : SettingsHost::Launcher;
+}
+
 // The chosen game: its title, then the Play / Settings / Mods tabs
 void DrawDetails(State& st, bool& play, const std::string& isoPath, const char* shotTab, int frames)
 {
@@ -1117,13 +1155,13 @@ void DrawDetails(State& st, bool& play, const std::string& isoPath, const char* 
                                    "the global settings are in Options > Configuration.");
                 ImGui::PopStyleColor();
             }
-            SettingsUI_Draw(SettingsHost::Launcher);
+            SettingsUI_Draw(HostFor(st, false));
             ImGui::EndTabItem();
         }
         if (mods && SettingsUI_TabItem("Mods", 2, pick, frames < 2 && shotTab && !strcmp(shotTab, "mods")))
         {
             selected = 2;
-            SettingsUI_DrawMods(SettingsHost::Launcher);
+            SettingsUI_DrawMods(HostFor(st, false));
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
@@ -1160,7 +1198,7 @@ void DrawConfiguration(State& st)
         ImGui::Spacing();
         // every console's settings, not only the chosen game's (ui_console.h)
         g_uiAllConsoles = true;
-        SettingsUI_Draw(SettingsHost::Launcher);
+        SettingsUI_Draw(HostFor(st, true));
         g_uiAllConsoles = false;
     }
     ImGui::End();
@@ -1215,6 +1253,30 @@ void DrawReportsWindow(State& st)
 void DrawStatusBar(State& st)
 {
     ImGui::Separator();
+    // the game being played, as Dolphin's status bar shows its speed
+    if (HubGame_Running())
+    {
+        std::string title = HubGame_Data().filename().string();
+        for (const GameListEntry& e : st.list)
+            if (!e.data.empty() && e.data == HubGame_Data()) title = e.title;
+        ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "%s %s", HubGame_Paused() ? "Paused:" : "Playing:",
+                           title.c_str());
+        if (!HubGame_StatusLine().empty())
+        {
+            ImGui::SameLine();
+            ImGui::TextDisabled("(%s)", HubGame_StatusLine().c_str());
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("  |");
+        ImGui::SameLine();
+    }
+    else if (!HubGame_LastEnd().empty() && HubGame_LastEnd() != "stopped")
+    {
+        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1), "The game %s.", HubGame_LastEnd().c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("  |");
+        ImGui::SameLine();
+    }
     if (kGameCount > 1)
     {
         int installed = 0, ready = 0;
@@ -1326,11 +1388,46 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     if (getenv("BKR_UI_CONTROLLERS")) st.controllersOpen = true;
     st.promptInstall = st.status != DataStatus::Ok && !shot;
 
+    // the hub plays games in their own process and stays open (hub_game.h): settings and
+    // controller mappings it saves go to the playing game, and it never opens real Wii
+    // Remotes itself (the game does)
+    WiimoteReal_SetHubMode();
+    SettingsUI_SetLiveHook(HubGame_SettingsChanged);
+    Mapping_SetSavedHook(HubGame_ControllersChanged);
+    const ImGuiConfigFlags navFlags = io.ConfigFlags;
+    // test aid: BKR_UI_HUBTEST="<seconds>:<action>,..." drives the hub's game from the
+    // launcher: play, pause, resume, screenshot (the game's), fullscreen, reset, stop, quit,
+    // and shot (the hub's window to BKR_UI_HUBTEST_SHOT<n>.bmp); seconds from the start
+    struct HubStep { uint64_t at; std::string what; };
+    std::vector<HubStep> hubSteps;
+    if (const char* v = getenv("BKR_UI_HUBTEST"))
+    {
+        std::string all = v;
+        uint64_t t0 = Platform_TickMs();
+        for (size_t at = 0; at < all.size();)
+        {
+            size_t end = all.find(',', at);
+            if (end == std::string::npos) end = all.size();
+            std::string one = all.substr(at, end - at);
+            size_t colon = one.find(':');
+            if (colon != std::string::npos) hubSteps.push_back({ t0 + (uint64_t)(atof(one.c_str()) * 1000), one.substr(colon + 1) });
+            at = end + 1;
+        }
+    }
+    int hubShots = 0;
+    bool hubShotNow = false;
+
     bool play = false;
     s_quit = false;
     int frames = 0;
-    while (!s_quit && !play)
+    while (!s_quit)
     {
+        HubGame_Poll();
+        // while a game plays, its controller is the game's: the hub doesn't move with it; and
+        // a hub in the background draws a few times a second, not 60
+        bool gameOn = HubGame_Running();
+        io.ConfigFlags = gameOn ? (navFlags & ~ImGuiConfigFlags_NavEnableGamepad) : navFlags;
+        if (gameOn && io.AppFocusLost) Platform_SleepMs(100);
         uint32_t resizeW, resizeH;
         if (!UiWindow_Pump(resizeW, resizeH)) s_quit = true;
         if (s_quit) break;
@@ -1410,13 +1507,45 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         s_ctx->OMSetRenderTargets(1, &s_rtv, nullptr);
         s_ctx->ClearRenderTargetView(s_rtv, clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        if (hubShotNow)
+        {
+            hubShotNow = false;
+            const char* base = getenv("BKR_UI_HUBTEST_SHOT");
+            if (base) UI_SaveBoundTarget(s_dev, s_ctx, (std::string(base) + std::to_string(++hubShots) + ".bmp").c_str());
+        }
         if (shot && ++frames > 5 && Platform_TickMs() >= shotAt)
         {
             UI_SaveBoundTarget(s_dev, s_ctx, shot);
             s_quit = true;
         }
         s_swap->Present(1, 0);
+        // Play: the chosen game in its own window (the hub stays)
+        if (play)
+        {
+            play = false;
+            if (!HubGame_Running())
+            {
+                RememberChosen(st.data);
+                std::string error;
+                if (!HubGame_Start(st.data, error)) Platform_ErrorBox(AppInfo::kTitle, "Cannot start the game: " + error);
+            }
+        }
+        // a setting that needs the game restarted, and the player said so
+        if (SettingsUI_TakeRestartRequest()) HubGame_Reset();
+        if (!hubSteps.empty() && Platform_TickMs() >= hubSteps.front().at)
+        {
+            std::string w = hubSteps.front().what;
+            hubSteps.erase(hubSteps.begin());
+            LOG_INFO("hub test: {}", w);
+            if (w == "play") play = true;
+            else if (w == "stop") HubGame_Stop();
+            else if (w == "reset") HubGame_Reset();
+            else if (w == "quit") s_quit = true;
+            else if (w == "shot") hubShotNow = true;
+            else HubGame_Send(w);
+        }
     }
+    HubGame_Stop();   // (closing the hub stops the game it plays, as Dolphin's does)
 
     st.verify.cancel = true;
     Library_Stop();
@@ -1432,11 +1561,7 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     s_dev->Release();
     s_rtv = nullptr;
     UiWindow_Destroy();
-    if (play)
-    {
-        dataDir = st.data.string();
-        RememberChosen(st.data);
-    }
-    LOG_INFO("launcher: {}", play ? "play" : "quit");
-    return play;
+    (void)dataDir;   // (the games play in their own process now: this one never becomes a game)
+    LOG_INFO("launcher: quit");
+    return false;
 }

@@ -1,4 +1,4 @@
-// Launcher window, overlay input and installer dialogs on Linux: SDL3 windows, ImGui's
+// Launcher window and installer dialogs on Linux: SDL3 windows, ImGui's
 // SDL3 backend, SDL's file dialog (desktop portal or zenity) and a small progress window.
 #include "../ui.h"
 #include "app_info.h"
@@ -7,7 +7,6 @@
 #include "sdl.h"
 #include "../../log.h"
 #include "../../install/releases.h"
-#include "../../ui/overlay.h"
 
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
@@ -30,77 +29,6 @@ void UiBackend_Init(void* window)
 
 void UiBackend_NewFrame() { ImGui_ImplSDL3_NewFrame(); }
 void UiBackend_Shutdown() { ImGui_ImplSDL3_Shutdown(); }
-
-// The overlay's input: events from the main thread, replayed on the render thread
-namespace
-{
-struct QueuedEvent
-{
-    SDL_Event e;
-    std::string text;   // SDL owns the text of a text input event only until the next poll
-};
-std::mutex s_eventMutex;
-std::vector<QueuedEvent> s_events;
-
-void Queue(const SDL_Event& e)
-{
-    QueuedEvent q{ e, {} };
-    if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text) q.text = e.text.text;
-    std::lock_guard lk(s_eventMutex);
-    s_events.push_back(std::move(q));
-}
-}   // namespace
-
-bool Overlay_HandleEvent(const SDL_Event& e)
-{
-    if (!Overlay_Ready()) return false;
-    switch (e.type)
-    {
-    case SDL_EVENT_GAMEPAD_ADDED:
-    case SDL_EVENT_GAMEPAD_REMOVED:
-        Queue(e);   // ImGui's gamepad navigation keeps its controller list up to date
-        return false;
-    case SDL_EVENT_KEY_DOWN:
-        // (F1, the settings hotkey, is read by input/hotkeys.cpp; Escape closes them)
-        if (!e.key.repeat && e.key.key == SDLK_ESCAPE && Overlay_IsOpen())
-        {
-            Overlay_Toggle();
-            return true;
-        }
-        [[fallthrough]];
-    case SDL_EVENT_KEY_UP:
-    case SDL_EVENT_TEXT_INPUT:
-    case SDL_EVENT_MOUSE_MOTION:
-    case SDL_EVENT_MOUSE_BUTTON_DOWN:
-    case SDL_EVENT_MOUSE_BUTTON_UP:
-    case SDL_EVENT_MOUSE_WHEEL:
-        if (!Overlay_IsOpen()) return false;
-        Queue(e);
-        return true;   // the game sees no keys or clicks while it is open
-    case SDL_EVENT_WINDOW_FOCUS_GAINED:
-    case SDL_EVENT_WINDOW_FOCUS_LOST:
-    case SDL_EVENT_WINDOW_MOUSE_ENTER:
-    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
-        if (Overlay_IsOpen()) Queue(e);
-        return false;
-    default:
-        return false;
-    }
-}
-
-void UiBackend_ReplayInput()
-{
-    std::vector<QueuedEvent> events;
-    {
-        std::lock_guard lk(s_eventMutex);
-        events.swap(s_events);
-    }
-    for (auto& q : events)
-    {
-        if (q.e.type == SDL_EVENT_TEXT_INPUT) q.e.text.text = q.text.c_str();
-        ImGui_ImplSDL3_ProcessEvent(&q.e);
-    }
-}
 
 // ---------------------------------------------------------------- launcher window
 static SDL_Window* s_launcher = nullptr;

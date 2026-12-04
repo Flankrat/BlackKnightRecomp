@@ -2,20 +2,18 @@
 #include <string>
 #include <vector>
 
-// Settings panel shared by the launcher and the in-game overlay (Dear ImGui). Every
-// change is written to config.ini at once. In game, settings that can change live are
-// applied immediately; the others ask whether to restart the game.
+// Settings panel of the launcher / hub (Dear ImGui). Every change is written to config.ini
+// at once. While the hub plays a game with these settings (host InGame), the game takes over
+// what can change while playing (hub_link.h) and the others ask whether to restart it.
 enum class SettingsHost
 {
     Launcher,
-    InGame,
+    InGame,   // the hub, with the settings of the game it plays (hub_game.h)
 };
 
 void SettingsUI_Draw(SettingsHost host);
 // The Mods section (its own tab next to the settings in the launcher and in game).
 void SettingsUI_DrawMods(SettingsHost host);
-// Test aid: BKR_UI_SHOT_SUBTAB=Mods, the Mods section opens first.
-bool SettingsUI_ShotMods();
 // Controller tab switching: LB/RB step through the top tabs (outer), LT/RT through the tabs
 // inside a page. Call before the tab bar with the tab selected last frame; returns the tab
 // to select now, or -1.
@@ -24,8 +22,10 @@ int SettingsUI_PadTab(int selected, int count, bool outer);
 // aid when select is set) and then moves the controller/keyboard focus onto it. A tab the
 // D-pad/arrow keys move onto is selected as well.
 bool SettingsUI_TabItem(const char* name, int index, int pick, bool select = false);
-// In game: the user confirmed "Restart the game?" (the overlay restarts the process).
+// The player confirmed "Restart the game?" (the hub starts the game again: hub_game.h).
 bool SettingsUI_TakeRestartRequest();
+// The hub: called after every saved change (it passes them to the game it plays, hub_game.h)
+void SettingsUI_SetLiveHook(void (*hook)());
 
 // The installed release (game ID and data folder) the Mods section checks mods against
 // (mod.ini "releases", the disc's files for installs); rescans the mods folder.

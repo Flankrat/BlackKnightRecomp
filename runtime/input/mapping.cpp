@@ -2,7 +2,6 @@
 #include "mapping.h"
 #include "devices.h"
 #include "gamepad.h"
-#include "../ui/overlay.h"
 #include "../log.h"
 #include "../platform/platform.h"
 #include "../config.h"
@@ -185,7 +184,7 @@ void Mapping_SetGameProfile(const ControllerKind& k, int port, const std::string
     if (std::string* s = GameProfileSetting(k, port)) *s = name;
 }
 
-const Mapping& Mapping_InUse(const ControllerKind& k, int port)
+Mapping Mapping_InUse(const ControllerKind& k, int port)
 {
     port &= 3;
     std::lock_guard lk(s_mutex);
@@ -214,11 +213,32 @@ const Mapping& Mapping_InUse(const ControllerKind& k, int port)
     return it->second;
 }
 
+namespace
+{
+void (*s_savedHook)() = nullptr;
+}
+
+void Mapping_SetSavedHook(void (*hook)()) { s_savedHook = hook; }
+
 bool Mapping_Save(const ControllerKind& k, int port)
 {
     port &= 3;
-    Mapping& m = Mapping_Port(k, port);
-    return Write(PortFile(k, port), Text(k, m, std::format("{} {} mapping", k.title, port + 1)));
+    bool ok;
+    {
+        std::lock_guard lk(s_mutex);
+        Mapping& m = Mapping_Port(k, port);
+        ok = Write(PortFile(k, port), Text(k, m, std::format("{} {} mapping", k.title, port + 1)));
+    }
+    if (s_savedHook) s_savedHook();
+    return ok;
+}
+
+void Mapping_ReloadAll()
+{
+    std::lock_guard lk(s_mutex);
+    for (auto& [id, ps] : s_ports) ps.loaded = {};   // (read again from their files when next asked for)
+    s_inUse.clear();
+    LOG_INFO("controllers: mappings reloaded");
 }
 
 std::vector<std::string> Mapping_Profiles(const ControllerKind& k)
@@ -310,4 +330,4 @@ void Mapping_Stick(const ControllerKind& k, const Mapping& m, const char* group,
     y *= scale;
 }
 
-bool Mapping_InputActive() { return !Gamepad_Scripted() && !Overlay_IsOpen(); }
+bool Mapping_InputActive() { return !Gamepad_Scripted(); }

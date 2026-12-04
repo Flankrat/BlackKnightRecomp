@@ -53,7 +53,7 @@ PPC_OVERRIDE(PADRead)
         GamepadState pad;
         // only controllers set to (or defaulting to) GameCube are plugged into a port
         bool connected = GcMapping_PortConnected(chan) && Gamepad_Type(chan) == PadType::GameCube;
-        if (connected) Gamepad_Poll(chan, pad);   // (also the overlay's View button, TAS input)
+        if (connected) Gamepad_Poll(chan, pad);   // (TAS input too)
         uint8_t raw[PADST_SIZE];
         PadStatus_Fill(pad, connected, raw);
         // a port the player mapped (Options > Controllers) reads through its mapping

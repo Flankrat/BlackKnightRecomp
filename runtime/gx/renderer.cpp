@@ -7,6 +7,7 @@
 #include "hires.h"
 #include "../tas/tas.h"
 #include "../input/hotkeys.h"
+#include "../hub_link.h"
 #include "../platform/image.h"
 #include <algorithm>
 #include <type_traits>
@@ -2239,6 +2240,7 @@ void Render_PresentRamXFB(uint32_t addr, uint32_t w, uint32_t h)
     CountShown();
     Tas_OnPresent([](const char* path) { SaveTextureBMP(s_ramXfbTex, path); });
     ScreenshotIfAsked(s_ramXfbTex);
+    HubLink_OnFrame();
 }
 
 static void DoEFBCopy()
@@ -2294,6 +2296,7 @@ static void DoEFBCopy()
         }
         Tas_OnPresent([](const char* path) { SaveTextureBMP(s_xfbTex, path); });
         ScreenshotIfAsked(s_xfbTex);
+        HubLink_OnFrame();
         s_frame++;
         // evict textures and EFB copies unused for ~600 frames so VRAM stays bounded
         if ((s_frame % 300) == 0)

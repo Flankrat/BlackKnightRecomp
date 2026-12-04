@@ -5,13 +5,11 @@
 #include "../../config.h"
 #include "../../cpu/game_dll.h"
 #include "../../log.h"
-#include "../../ui/overlay.h"
 
 #include <atomic>
 #include <thread>
 #include <windows.h>
 
-bool Overlay_WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);   // platform/win32/ui.cpp
 
 static HWND s_hwnd = nullptr;
 static std::atomic<bool> s_resized{ false };
@@ -44,7 +42,6 @@ static void SetFullscreen(HWND hwnd, bool on)
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
-    if (Overlay_WndProc(hwnd, msg, wp, lp)) return 0;   // the settings overlay has the input
     switch (msg)
     {
     case WM_CLOSE:
@@ -66,10 +63,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         break;
     case WM_SETCURSOR:
-        // the game draws its own Wii Remote pointer; the overlay needs the mouse cursor
+        // the game draws its own Wii Remote pointer: no mouse cursor over its window
         if (LOWORD(lp) == HTCLIENT)
         {
-            SetCursor(Overlay_IsOpen() ? LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)) : nullptr);
+            SetCursor(nullptr);
             return TRUE;
         }
         break;

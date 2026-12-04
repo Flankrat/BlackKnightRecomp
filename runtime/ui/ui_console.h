@@ -31,7 +31,7 @@ inline bool UiShows(bool buildHas, const char* console)
 
 inline bool UiWii() { return UiShows(AppInfo::kHasWii, "wii"); }
 inline bool UiGameCube() { return UiShows(AppInfo::kHasGameCube, "gc"); }
-// a GameCube or Wii game (this exe runs it: Gecko codes, mods, the in-game overlay)
+// a GameCube or Wii game (this exe runs it: Gecko codes, mods)
 inline bool UiGcWii() { return UiWii() || UiGameCube(); }
 // a game of another core (Xbox 360, Xbox): its own program, settings partly from here
 inline bool UiExternal() { return (AppInfo::kHasXbox360 || AppInfo::kHasXbox) && Game_IsExternal(UiGame()); }

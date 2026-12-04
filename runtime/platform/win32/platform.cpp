@@ -5,6 +5,10 @@
 
 #include <algorithm>
 #include <windows.h>
+#include <string>
+#include <vector>
+#include <mutex>
+#include <thread>
 #include <timeapi.h>
 
 namespace fs = std::filesystem;
@@ -128,7 +132,33 @@ bool Platform_ExecProgram(const fs::path& exe, const std::vector<std::string>& a
 struct PlatformChild
 {
     HANDLE process, job;
+    // a piped child (Platform_StartChildPiped): its input, its output read by a thread
+    HANDLE in = nullptr, out = nullptr;
+    std::thread reader;
+    std::mutex m;
+    std::vector<std::string> lines;
 };
+
+// Reads a pipe into lines until it closes (the other end exited)
+static void ReadLines(HANDLE h, std::mutex& m, std::vector<std::string>& lines)
+{
+    std::string part;
+    char buf[4096];
+    DWORD n = 0;
+    while (ReadFile(h, buf, sizeof(buf), &n, nullptr) && n > 0)
+    {
+        part.append(buf, n);
+        size_t nl;
+        std::lock_guard g(m);
+        while ((nl = part.find('\n')) != std::string::npos)
+        {
+            std::string line = part.substr(0, nl);
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            lines.push_back(std::move(line));
+            part.erase(0, nl + 1);
+        }
+    }
+}
 
 PlatformChild* Platform_StartChild(const fs::path& exe, const std::vector<std::string>& args, const fs::path& workDir,
                                    const fs::path& log, std::string& error)
@@ -177,7 +207,107 @@ PlatformChild* Platform_StartChild(const fs::path& exe, const std::vector<std::s
     }
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
-    return new PlatformChild{ pi.hProcess, job };
+    auto* c = new PlatformChild;
+    c->process = pi.hProcess;
+    c->job = job;
+    return c;
+}
+
+PlatformChild* Platform_StartChildPiped(const fs::path& exe, const std::vector<std::string>& args, const fs::path& workDir,
+                                        std::string& error)
+{
+    std::wstring cmd = QuoteArg(exe.wstring());
+    for (auto& a : args) cmd += L" " + QuoteArg(Wide(a));
+    // two pipes; the child's ends inheritable, ours not
+    SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
+    HANDLE inRead = nullptr, inWrite = nullptr, outRead = nullptr, outWrite = nullptr;
+    if (!CreatePipe(&inRead, &inWrite, &sa, 0) || !CreatePipe(&outRead, &outWrite, &sa, 1 << 16))
+    {
+        error = "cannot make pipes (error " + std::to_string(GetLastError()) + ")";
+        return nullptr;
+    }
+    SetHandleInformation(inWrite, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si{ sizeof(si) };
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = inRead;
+    si.hStdOutput = outWrite;
+    si.hStdError = outWrite;
+    PROCESS_INFORMATION pi{};
+    BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, workDir.c_str(), &si,
+                             &pi);
+    DWORD err = GetLastError();
+    CloseHandle(inRead);    // (the child has them now; ours closed so its exit ends our reads)
+    CloseHandle(outWrite);
+    if (!ok)
+    {
+        CloseHandle(inWrite);
+        CloseHandle(outRead);
+        error = "cannot start " + exe.string() + " (error " + std::to_string(err) + ")";
+        return nullptr;
+    }
+    // in a job, as Platform_StartChild: it ends with what it started, and with this program
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{};
+    lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (job && (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof(lim)) ||
+                !AssignProcessToJobObject(job, pi.hProcess)))
+    {
+        CloseHandle(job);
+        job = nullptr;
+    }
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    auto* c = new PlatformChild;
+    c->process = pi.hProcess;
+    c->job = job;
+    c->in = inWrite;
+    c->out = outRead;
+    c->reader = std::thread(ReadLines, outRead, std::ref(c->m), std::ref(c->lines));
+    return c;
+}
+
+bool Platform_ChildSend(PlatformChild* child, const std::string& line)
+{
+    if (!child->in) return false;
+    std::string l = line + "\n";
+    DWORD n = 0;
+    return WriteFile(child->in, l.data(), (DWORD)l.size(), &n, nullptr) && n == l.size();
+}
+
+std::vector<std::string> Platform_ChildLines(PlatformChild* child)
+{
+    std::lock_guard g(child->m);
+    std::vector<std::string> out;
+    out.swap(child->lines);
+    return out;
+}
+
+namespace
+{
+std::mutex s_parentMutex;
+std::vector<std::string> s_parentLines;
+}
+
+std::vector<std::string> Platform_ParentLines()
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+        if (in && in != INVALID_HANDLE_VALUE) std::thread(ReadLines, in, std::ref(s_parentMutex), std::ref(s_parentLines)).detach();
+    });
+    std::lock_guard g(s_parentMutex);
+    std::vector<std::string> out;
+    out.swap(s_parentLines);
+    return out;
+}
+
+void Platform_ParentSend(const std::string& line)
+{
+    // through the C runtime's stdout, as the log's lines go (log.cpp): each fprintf is one
+    // locked write there, so a status line never lands in the middle of a log line
+    fprintf(stdout, "%s\n", line.c_str());
+    fflush(stdout);
 }
 
 bool Platform_ChildDone(PlatformChild* child, int& exitCode)
@@ -188,6 +318,9 @@ bool Platform_ChildDone(PlatformChild* child, int& exitCode)
     exitCode = (int)code;
     CloseHandle(child->process);
     if (child->job) CloseHandle(child->job);   // stops anything it left running
+    if (child->in) CloseHandle(child->in);
+    if (child->reader.joinable()) child->reader.join();   // (its output closed with it)
+    if (child->out) CloseHandle(child->out);
     delete child;
     return true;
 }
@@ -212,6 +345,13 @@ fs::path Platform_ExeDir()
     wchar_t buf[MAX_PATH];
     GetModuleFileNameW(nullptr, buf, MAX_PATH);
     return fs::path(buf).parent_path();
+}
+
+fs::path Platform_ExePath()
+{
+    wchar_t buf[MAX_PATH];
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    return fs::path(buf);
 }
 
 fs::path Platform_UserDir() { return Platform_ExeDir(); }
