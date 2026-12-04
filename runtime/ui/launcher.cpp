@@ -10,6 +10,7 @@
 #include "../config.h"
 #include "../external.h"
 #include "../gecko/gecko.h"
+#include "../install/install.h"
 #include "../install/verify.h"
 #include "../install/wii_key.h"
 #include "../log.h"
@@ -646,9 +647,38 @@ void DrawReports(State& st)
     ImGui::PopTextWrapPos();
 }
 
+// The hub's Info tab starts with what Dolphin's Info tab shows: the game's facts in two
+// columns (title, ID, region, console, where it is installed and from which image)
+void DrawGameFacts(State& st)
+{
+    const GameListEntry* e = nullptr;
+    for (const GameListEntry& x : st.list)
+        if (!x.data.empty() && x.data == st.data) e = &x;
+    if (!e || !ImGui::BeginTable("facts", 2, ImGuiTableFlags_SizingFixedFit)) return;
+    auto row = [](const char* name, const std::string& value) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextDisabled("%s", name);
+        ImGui::TableNextColumn();
+        ImGui::TextWrapped("%s", value.c_str());
+    };
+    row("Name", e->title);
+    row("Game ID", e->id);
+    row("Region", e->region.empty() ? "?" : e->region);
+    row("Console", e->console);
+    row("Status", e->status);
+    row("Installed in", e->data.string());
+    fs::path image = Install_SourceImage(e->data);
+    row("Installed from", image.empty() ? "(not recorded)" : image.string());
+    ImGui::EndTable();
+    if (ImGui::SmallButton("Open the install folder")) Shell_OpenFolder(e->data);
+    ImGui::Spacing();
+}
+
 void DrawHome(State& st, bool& play, const std::string& isoPath)
 {
     ImGui::Spacing();
+    if (kGameCount > 1) DrawGameFacts(st);
     // a crash report waiting for the player's answer (DrawReports, further down)
     if (st.reportsRead && !st.reports.empty() && st.reports.front().kind != "report")
         ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1), "The last session had a problem: see Reports below.");
@@ -676,7 +706,7 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
         }
         if (!clearError.empty()) ImGui::TextColored(red, "They couldn't all be removed: %s", clearError.c_str());
     }
-    ImGui::TextDisabled("%s", st.data.string().c_str());
+    if (kGameCount <= 1) ImGui::TextDisabled("%s", st.data.string().c_str());   // (the hub: in the facts above)
     const GameInfo* cur = Game_Current();
     bool external = st.status == DataStatus::Ok && UiExternal();
     if (external)
