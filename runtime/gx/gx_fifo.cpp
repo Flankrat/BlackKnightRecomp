@@ -188,6 +188,7 @@ static std::atomic<bool> s_breakHit{ false };
 static std::atomic<int64_t> s_gpStopAt{ -1 };
 static int64_t s_releasedAt = -1;   // where the GP last stopped, once let go (CPU thread)
 static bool s_cpRptrSet = false;    // the game wrote the GP's read pointer since the last arm
+static bool s_cpRptrWritten = false;   // ... since the GP was last handed a FIFO (FeedGPFifo)
 static void GX_KickGPU();   // the GP may read on: process what it holds (GPU thread section)
 static bool FeedGPFifo();   // the GP's FIFO is one the CPU filled in RAM: hand its commands over (true if any)
 static std::recursive_mutex s_breakMutex;
@@ -393,7 +394,7 @@ void CP_Write16(uint32_t off, uint16_t v)
     case 0x34: lo(s_cpWptr); break;
     case 0x36: hi(s_cpWptr); break;
     case 0x38: lo(s_cpRptr); break;
-    case 0x3A: hi(s_cpRptr); s_cpRptrSet = true; break;   // (GXSetGPFifo: CP_ArmBreakpoint)
+    case 0x3A: hi(s_cpRptr); s_cpRptrSet = s_cpRptrWritten = true; break;   // (GXSetGPFifo: CP_ArmBreakpoint, FeedGPFifo)
     // the SDK writes the low half, then the high half: re-arm once the address is whole
     case 0x3C: lo(s_cpBreak); break;
     case 0x3E: hi(s_cpBreak); if (s_cpRegs[1] & 2) CP_ArmBreakpoint(); break;
@@ -952,8 +953,18 @@ static bool FeedGPFifo()
     // again with other pointers, is fed only what the CPU wrote since. Call of Duty 2 sets
     // its FIFO again with pointers whose RAM holds commands the GP already had: fed again,
     // they hung it at boot.)
-    bool inRam = !written && r != w && !FifoStreamPosOf(base);
-    if (!written && !inRam) return false;   // nothing the GP hasn't had already
+    const FifoStreamPos* had = FifoStreamPosOf(base);
+    bool inRam = !written && r != w && !had;
+    // The same commands again: the game wrote the GP's read pointer back to where they start
+    // (GXSetGPFifo with the FIFO's saved pointers), and the hardware GP reads RAM, so it runs
+    // them again. Pokemon XD keeps a FIFO of 0x60 bytes it hands to the GP once a frame
+    // (004e1b60-004e1bc0: the frame's end, its copy to the XFB among it); given only the first
+    // time, it never showed a frame after its boot screens. (A FIFO the CPU wrote straight to
+    // the GP, linked, isn't one: the GP had everything in it as it was written. Call of Duty
+    // 2's FIFO set again with old pointers and no read pointer written isn't either.)
+    bool again = !written && !inRam && had && base != s_attachedBase && s_cpRptrWritten && r != w && had->wptr == w;
+    s_cpRptrWritten = false;
+    if (!written && !inRam && !again) return false;   // nothing the GP hasn't had already
     static int logs = 0;
     if (logs < 4) { logs++; LOG_INFO("GX: the GP reads the FIFO at {:08x} the {} filled: {:08x}-{:08x} (end {:08x})", base, written ? "CPU" : "game", r, w, end); }
     auto feed = [](uint32_t from, uint32_t to) {
