@@ -274,7 +274,15 @@ static void CP_ArmBreakpoint()
         // position was long passed (or before the stream's start, clamped to 0): the GP
         // stopped at once and for good, before the game's draw-done. (A frame-end breakpoint
         // just behind the write pointer, which games do use, stays where it is.)
-        if (size && (at < 0 || behind > size / 2)) at += size;
+        // But not when that address is at or after where the GP was last stopped and let go:
+        // the hardware GP is at or past that point and reads up to the write pointer, so it
+        // gets there in this lap. Rogue Squadron II keeps the GP a frame behind the CPU (it
+        // stops it at each frame's end and lets it go when the next frame is done), with
+        // frames of 36 KB in a 64 KB FIFO: each frame-end breakpoint is more than half the
+        // ring behind the write pointer, and taken for a lap ahead, the GP's stops were a
+        // frame late until the game's frame queue waited for a frame end that never came.
+        bool sinceLetGo = !gp && s_releasedMax >= 0 && at >= 0 && at + 32 >= s_releasedMax;
+        if (size && (at < 0 || (behind > size / 2 && !sinceLetGo))) at += size;
         // Armed again at the address the GP was just let go from: the hardware GP has read
         // on past it by then (it runs on the moment the breakpoint goes off), so it doesn't
         // stop there again. Ours stood still until its thread got to run, and a breakpoint
@@ -365,7 +373,22 @@ uint16_t CP_Read16(uint32_t off)
         // breakpoint (Dolphin would clear it while commands wait after it): Call of Duty 2
         // waits for read idle with the GP stopped at a breakpoint it armed ahead of it, and
         // went no further.
-        return 0x0002 | 0x0004 | 0x0008 | (s_breakHit.load() ? 0x0010 : 0);
+        // Not idle for reads, though, while the GP is held at a breakpoint with commands
+        // written after it: the hardware GP has those still to read (Dolphin's read idle is
+        // read pointer == write pointer: CommandProcessor.cpp, SetCpStatusRegister).
+        // Rogue Squadron II waits for read idle before it gives the GP
+        // another FIFO, which on the hardware means its frame queue has drained: each frame
+        // end's breakpoint hit, the last one turned off. Taken as idle at once, it switched
+        // with a frame still queued in the old FIFO, whose breakpoint then never came.
+        // (Only when the GP reads the FIFO the CPU writes: the stop is a position in the
+        // CPU's stream then. A FIFO handed over from RAM, Pokemon XD's, has its own.)
+        {
+            int64_t stop = s_gpStopAt.load();
+            bool same = (s_cpFifoBase & 0x1FFFFFE0) == (PI_GetFifoBase() & 0x1FFFFFE0) && !RecordingToRAM();
+            bool held = same && s_breakHit.load() && stop >= 0 && (s_cpRegs[1] & 2) &&
+                        s_streamW.load() - (int64_t)s_gatherCount > stop + 32;
+            return 0x0002 | (held ? 0 : 0x0004) | 0x0008 | (s_breakHit.load() ? 0x0010 : 0);
+        }
     case 0x02: return s_cpRegs[1];
     case 0x20: return (uint16_t)s_cpFifoBase;
     case 0x22: return (uint16_t)(s_cpFifoBase >> 16);
