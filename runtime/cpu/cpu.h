@@ -15,6 +15,7 @@ inline uint64_t g_tbBootValue = 0;
 // The game pages memory with the MMU (Dolphin's MMU = True, main.cpp): the interpreter
 // translates its accesses like the game's recompiled code does (ppc_mmu_ea)
 inline bool g_mmuGame = false;
+inline bool g_mmuDolphin = false;   // Dolphin's settings say MMU (main.cpp); g_mmuGame can also come from SDR1
 
 void Cpu_Init();
 void Cpu_SetFunction(uint32_t guest, PPCFunc f);

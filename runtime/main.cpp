@@ -247,7 +247,7 @@ int main(int argc, char** argv)
     if (uint32_t df = DolphinFlags_For(gameId))
     {
         LOG_INFO("Dolphin's settings for {}: needs {}", gameId, DolphinFlags_Describe(df));
-        g_mmuGame = (df & DF_MMU) != 0;   // its code translates addresses (cpu/cpu.cpp ppc_mmu_translate)
+        g_mmuGame = g_mmuDolphin = (df & DF_MMU) != 0;   // its code translates addresses (cpu/cpu.cpp ppc_mmu_translate)
         extern bool g_gpuThread;
         if ((df & DF_SINGLE_CORE) && g_gpuThread)
         {

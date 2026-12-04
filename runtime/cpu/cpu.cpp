@@ -11,6 +11,8 @@
 #include "../platform/platform.h"
 
 #include "../install/releases.h"
+#include "../game_addrs.h"
+#include "../ios/disc.h"
 
 #include <atomic>
 #include <bit>
@@ -634,6 +636,69 @@ static void SaveModuleDump(uint8_t* base, uint32_t addr)
              "(see module_dump/{}/pending.txt)", addr, file.string(), Region_Current().gameId);
 }
 
+// A .rel module's size as a file, from its header before it is linked (offsets still relative):
+// the end of its furthest section with data, of its import table and of each import's
+// relocation list (R_DOLPHIN_END, type 203, closes one). 0 if the header doesn't look right.
+static uint32_t RelFileSize(uint32_t m)
+{
+    uint32_t n = Read32(m + 0x0C), info = Read32(m + 0x10), ver = Read32(m + 0x1C);
+    uint32_t imp = Read32(m + 0x28), impSize = Read32(m + 0x2C);
+    if (n == 0 || n > 64 || ver < 1 || ver > 3 || info >= 0x01000000 || imp >= 0x01000000 || impSize > 0x10000)
+        return 0;
+    uint32_t end = info + 8 * n;
+    for (uint32_t i = 0; i < n; i++)
+    {
+        uint32_t off = Read32(m + info + 8 * i) & ~1u, size = Read32(m + info + 8 * i + 4);
+        if (off) end = std::max(end, off + size);   // (a .bss has no offset: nothing in the file)
+    }
+    end = std::max(end, imp + impSize);
+    for (uint32_t k = 0; k + 8 <= impSize; k += 8)
+    {
+        uint32_t rel = Read32(m + imp + k + 4);
+        if (rel >= 0x01000000) return 0;
+        uint32_t p = rel;
+        for (int guard = 0; guard < 0x100000 && Read8(m + p + 2) != 203; guard++) p += 8;
+        end = std::max(end, p + 8);
+    }
+    return end < 0x01000000 ? end : 0;
+}
+
+// The SDK's Link() (OSLink.c; OSLink and OSLinkFixed call it) is given a module's file as
+// it was loaded. A module the build recompiles comes from a .rel file on the disc
+// (tools/rel_modules.py); one a game decrypts or unpacks itself never is one, so it runs in
+// the interpreter. F-Zero GX's whole game (module 1, 1.4 MB of code) is encrypted in
+// enemy_line/line__.bin, and running it interpreted crashed on bad pointers. So: a module
+// with no recompiled version is saved here, before it's linked (OSLinkFixed throws its
+// relocations away), as a .rel in the installed game's data (modules_from_memory/), where the
+// next build finds it like any other .rel file and recompiles it for any load address.
+PPC_OVERRIDE(Link)
+{
+    uint32_t m = ctx.r[3] | 0x80000000;
+    uint32_t id = Read32(m);
+    static std::unordered_set<uint32_t> saved;
+    if (s_mods.empty() && !s_relById.count(id) && !saved.count(id) && !Disc_DataDir().empty())
+    {
+        saved.insert(id);
+        if (uint32_t size = RelFileSize(m))
+        {
+            namespace fs = std::filesystem;
+            fs::path dir = fs::path(Disc_DataDir()) / "modules_from_memory";
+            fs::path file = dir / std::format("module{}.rel", id);
+            std::error_code ec;
+            fs::create_directories(dir, ec);
+            if (!fs::exists(file, ec))
+                if (FILE* f = fopen(file.string().c_str(), "wb"))
+                {
+                    fwrite(PhysPtr(m & 0x1FFFFFFF), 1, size, f);
+                    fclose(f);
+                    LOG_WARN("module id {} ({} bytes) isn't from a .rel file the build recompiled: saved it to {}; "
+                             "build the game's code again to recompile it", id, size, file.string());
+                }
+        }
+    }
+    PPC_ORIGINAL(Link);
+}
+
 bool Threads_TakeISI(PPCContext& ctx, uint8_t* base, uint32_t addr);   // kernel/threads.cpp
 void Threads_VectorReturn(uint32_t target);                           // kernel/threads.cpp
 
@@ -653,7 +718,7 @@ extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
         bool inRam = (addr >= 0x80000000) && (phys < MEM1_SIZE || (phys >= 0x10000000 && phys < 0x10000000 + MEM2_SIZE));
         // the fake virtual memory at 0x7E000000 is RAM too (kernel/memory.h), and games run
         // code from it: Teen Titans loads code there and calls it (interpreted)
-        if (!g_mmuGame && addr >= FAKE_VMEM_ADDR && addr - FAKE_VMEM_ADDR < FAKE_VMEM_SIZE) inRam = true;
+        if (!g_mmuDolphin && addr >= FAKE_VMEM_ADDR && addr - FAKE_VMEM_ADDR < FAKE_VMEM_SIZE) inRam = true;
         if (!inRam || (addr & 3))
         {
             // the hardware would take an ISI: a game with its own ISI vector handles it
@@ -929,7 +994,34 @@ extern "C" void ppc_mtspr(PPCContext& ctx, uint8_t* base, uint32_t spr, uint32_t
     case 1017: s_spr.l2cr = v; break;
     case 1019: ctx.ictc = v; break;
     case 1020: case 1021: case 1022: ctx.thrm[spr - 1020] = v; break;
-    case 25: s_spr.sdr1 = v; TlbFlush(); break;
+    case 25:
+        // A game that sets up a page table of its own (F-Zero GX maps data at 0x23800000) has
+        // its accesses translated through it, whatever Dolphin's settings say: Dolphin looks
+        // every access up in the page table anyway (Source/Core/Core/PowerPC/MMU.cpp
+        // TranslateAddress). Its recompiled code must do the translating, so the next build
+        // is told (recomp_needs_mmu.txt in the installed game's data: tools/recomp.py
+        // sets_page_table); the interpreter does it from now on.
+        if (v && !g_mmuGame)
+        {
+            g_mmuGame = true;
+            LOG_INFO("MMU: the game sets up a page table (SDR1 = {:08x}): its accesses are translated through it", v);
+            if (!Disc_DataDir().empty())
+            {
+                std::filesystem::path p = std::filesystem::path(Disc_DataDir()) / "recomp_needs_mmu.txt";
+                std::error_code ec;
+                if (!std::filesystem::exists(p, ec))
+                    if (FILE* f = fopen(p.string().c_str(), "w"))
+                    {
+                        fprintf(f, "This game sets up a page table of its own (SDR1 = %08x): the build makes its code\n"
+                                   "translate memory accesses through it (tools/recomp.py sets_page_table).\n", v);
+                        fclose(f);
+                        LOG_WARN("MMU: the game's code wasn't built to translate its accesses: build the game's code again");
+                    }
+            }
+        }
+        s_spr.sdr1 = v;
+        TlbFlush();
+        break;
     default:
         // BAT registers: kept for reads, and for the paging games' translation (ppc_mmu_translate)
         if ((spr >= 528 && spr <= 543) || (spr >= 560 && spr <= 575))
@@ -1016,6 +1108,12 @@ extern "C" uint32_t ppc_mmu_translate(PPCContext& ctx, uint8_t* base, uint32_t e
     // physical. TimeSplitters' DSI vector saves the registers at physical 005A8FE0.
     if (!(ctx.msr & 0x10))
         return ea < 0x14000000 && (ea < MEM1_SIZE || ea >= 0x10000000) ? 0x80000000u | ea : ea;
+    // A game that pages without Dolphin's MMU setting (it set up a page table: SDR1, see
+    // above) still has Dolphin's fake VMEM at 0x7E000000, which Dolphin gives games run
+    // without MMU before any translation (Source/Core/Core/PowerPC/MMU.cpp): NFS Most Wanted
+    // keeps data there and ran as before only with it.
+    if (!g_mmuDolphin && ea - FAKE_VMEM_ADDR < FAKE_VMEM_SIZE)
+        return ea;
     for (int attempt = 0; attempt < 4; attempt++)
     {
         uint32_t vpage = ea >> 12;

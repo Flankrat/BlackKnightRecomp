@@ -82,6 +82,20 @@ def needs_mmu(game_id):
     return dolphin_needs(game_id, 'DF_MMU')
 
 
+def sets_page_table(region):
+    """The game set up a page table of its own when it last ran (the program writes
+    recomp_needs_mmu.txt into the installed game's data when it sees SDR1 set: cpu/cpu.cpp),
+    so its accesses need translating (as needs_mmu) even when Dolphin's settings don't say MMU.
+    Dolphin looks every access up in the page table anyway (Source/Core/Core/PowerPC/MMU.cpp:
+    TranslateAddress tries the BATs, then TranslatePageAddress, in either mode). F-Zero GX maps
+    its encrypted module's data at 0x23800000 this way; untranslated, those reads crashed.
+    (Not found from main.dol: nearly every game has an mtspr SDR1, the SDK's own.)"""
+    try:
+        return os.path.exists(os.path.join(region.data_dir(), 'recomp_needs_mmu.txt'))
+    except Exception:
+        return False
+
+
 def h(v):
     return f'0x{v & 0xFFFFFFFF:X}'
 
@@ -1187,8 +1201,8 @@ class Release:
         self.region = region
         self.index = REGIONS.index(region)   # its g_ppcRelease value
         self.fprf = needs_fprf(region.game_id)
-        self.mmu = needs_mmu(region.game_id)
         self.dol = Dol(region.dol())
+        self.mmu = needs_mmu(region.game_id) or sets_page_table(region)
         self.funcs = json.load(open(region.out('functions.json')))
         self.main_funcs = [(f['start'], f['end']) for f in self.funcs]
         ovr_path = region.out('overrides.txt')
