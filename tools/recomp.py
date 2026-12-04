@@ -154,6 +154,9 @@ class FuncGen:
         self.cave_words = {c + 4 * k: w for v in self.ins.values() for c, ws, *_ in v for k, w in enumerate(ws)}
         self.cave_labels = set()
         self.cave_returns = set()   # return points of calls inside a code (bl to its own routine)
+        # return points of the function's calls to routines of its own (gen: a bl into itself,
+        # or LR set to an address in it before a branch), where its blr goes back to
+        self.local_rets = set()
         # game options' writes into this function: {address: [(new word, option), ...]}
         # (Release.switched), compiled both ways
         self.sw = {a: v for a, v in getattr(rc, 'switched', {}).items() if self.start <= a < self.end}
@@ -215,14 +218,33 @@ class FuncGen:
         form's base register still gets the virtual address."""
         return f'ppc_mmu_ea(ctx, base, {ea_expr}, {1 if write else 0})' if self.mmu else ea_expr
 
+    def mem(self, fn, ea_expr, write, val=None):
+        """A float or 64-bit access (fn: ldf32, ld64, stf32, st64, st32): a paging game's
+        through the runtime's ppc_mmu_ helpers, which split one over a page end (ld above)."""
+        args = f'{ea_expr}' + (f', {val}' if val is not None else '')
+        if self.mmu:
+            return f'ppc_mmu_{fn}(ctx, base, {args})'
+        return f'{fn}(base, {args})'
+
+    def psq(self, kind):
+        """psq_l / psq_st: a paging game's split a pair over a page end (ppc_mmu_psq_*)."""
+        return f'ppc_mmu_psq_{kind}' if self.mmu else f'ppc_psq_{kind}'
+
+    def xa_psq(self, ea_expr, write):
+        # (ppc_mmu_psq_* translate the address themselves)
+        return ea_expr if self.mmu else self.xa(ea_expr, write)
+
     def ld(self, size, ea_expr, base_reg, signed=False):
         safe = base_reg in MMIO_SAFE_BASES
         fn = {1: 'ld8', 2: 'ld16', 4: 'ld32'}[size]
         if safe:
-            fn = fn + 'n'
+            e = f'{fn}n(base, {ea_expr})'    # (r1/r2/r13: stack and small data, in MEM1)
+        elif self.mmu and size > 1:
+            # a paging game's: one over a page end in translated memory is split
+            # (runtime/cpu/ppc_context.h ppc_mmu_split)
+            e = f'ppc_mmu_{fn}(ctx, base, {ea_expr})'
         else:
-            ea_expr = self.xa(ea_expr, False)   # (r1/r2/r13: stack and small data, in MEM1)
-        e = f'{fn}(base, {ea_expr})'
+            e = f'{fn}(base, {self.xa(ea_expr, False)})'
         if signed and size == 2:
             e = f'(uint32_t)(int32_t)(int16_t){e}'
         return e
@@ -232,6 +254,8 @@ class FuncGen:
         fn = {1: 'st8', 2: 'st16', 4: 'st32'}[size]
         if safe:
             fn = fn + 'n'
+        elif self.mmu and size > 1:
+            return f'ppc_mmu_{fn}(ctx, base, {ea_expr}, {val});'   # (see ld)
         else:
             ea_expr = self.xa(ea_expr, True)
         return f'{fn}(base, {ea_expr}, {val});'
@@ -342,8 +366,15 @@ class FuncGen:
     def tailcall(self, target):
         if self.rc.is_func(target):
             self.calls.add(target)
-            return f'{{ {self.rc.fname(target)}(ctx, base); return; }}'
-        return f'{{ PPC_CALL_INDIRECT({self.pc(target)}); return; }}'
+            call = f'{self.rc.fname(target)}(ctx, base);'
+        else:
+            call = f'PPC_CALL_INDIRECT({self.pc(target)});'
+        if self.local_rets:
+            # LR may have been set to a return point in this function (find_local_routines:
+            # "mtlr; b" into a routine that is a function of its own): its blr comes back there
+            back = ''.join(f'if (lr_ == {self.pc(r)}) goto {self.lname(r)}; ' for r in sorted(self.local_rets))
+            return f'{{ const uint32_t lr_ = ctx.lr; {call} {back}return; }}'
+        return f'{{ {call} return; }}'
 
     def pc(self, x):
         """Address x as the game sees it. In a module recompiled for any load address
@@ -439,6 +470,47 @@ class FuncGen:
             return f'{{ {chk}goto {self.lname(t)}; }}'
         return self.tailcall(t)
 
+    def local_call(self, a, t):
+        """True for a bl / bcl at a into a routine of this function itself (t inside it, not
+        a function start of its own)."""
+        return (t != a + 4 and self.inside(t) and not self.rc.is_func(t) and not self.in_cave(a)
+                and a not in self.ins)
+
+    def find_local_routines(self):
+        """Hand-written code calls routines inside its own function: Rogue Squadron III's
+        vertex code (8003BE88) has "bcl" to a routine that waits for the locked cache's DMA,
+        and also jumps there with "lis/addi r31, <its own address>; mtlr r31; bc", so the
+        routine's blr comes back to that address. Such a blr isn't this function's return: its
+        return points (local_rets) get labels, and every blr here goes back to the one in LR
+        (insn: bclr) before it returns. Called with lr set to them, a routine that is a
+        recompiled label runs in place: as a separate call it would run in the interpreter,
+        and the blr after a plain branch into it returned from the whole function."""
+        consts = {}   # register -> constant set by lis/addis rX,0 and addi/ori
+        for a in range(self.start, self.end, 4):
+            w = self.dol.read32(a)
+            ins = decode(w)
+            if ins.op in ('b', 'bc') and ins.lk:
+                t = ((ins.li if ins.aa else a + ins.li) if ins.op == 'b'
+                     else (ins.bd if ins.aa else a + ins.bd)) & 0xFFFFFFFF
+                if self.local_call(a, t):
+                    self.local_rets.add(a + 4)
+                    self.labels.update((t, a + 4))
+            op, d, A = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+            if op == 15 and A == 0:   # lis
+                consts[d] = (w & 0xFFFF) << 16
+            elif op == 14 and A == d and d in consts:   # addi rD,rD,lo
+                consts[d] = (consts[d] + ((w & 0xFFFF) ^ 0x8000) - 0x8000) & 0xFFFFFFFF
+            elif op == 24 and (w >> 16) & 31 == d and d in consts:   # ori rA,rA,lo (rS = rA)
+                consts[d] |= w & 0xFFFF
+            elif (w & 0xFC1FFFFF) == 0x7C0803A6:   # mtlr rS
+                c = consts.get(d)
+                if c is not None and self.inside(c) and c != self.start and not self.in_cave(c):
+                    self.local_rets.add(c)
+                    self.labels.add(c)
+            elif op not in (16, 18) and d in consts and op not in (36, 38, 44, 37):
+                # anything else writing rD (not a store or branch, which read it) forgets it
+                del consts[d]
+
     # ---------------------------------------------------------------- main
     def gen(self):
         # first pass: labels
@@ -449,6 +521,7 @@ class FuncGen:
                 return t & 0xFFFFFFFF
             return None
 
+        self.find_local_routines()
         for a in range(self.start, self.end, 4):
             # the instruction, and the ones game options put there
             for w in [self.dol.read32(a)] + [w for w, _ in self.sw.get(a, ())]:
@@ -659,6 +732,10 @@ class FuncGen:
                     # a routine of the code itself: its blr comes back here (bclr below)
                     e(f'ctx.lr = {self.pc(nxt)}; goto gk_{t:X};')
                     return True
+                if self.local_call(a, t):
+                    # a routine of this function itself (find_local_routines)
+                    e(f'ctx.lr = {self.pc(nxt)}; goto {self.lname(t)};')
+                    return True
                 if self.rc.is_func(t):
                     self.call(t, nxt)
                 else:
@@ -672,6 +749,9 @@ class FuncGen:
                 t = self.translate(t)
             pre, c = self.cond(i.bo, i.bi)
             if i.lk:
+                if self.local_call(a, t):
+                    e(f'{pre}if ({c}) {{ ctx.lr = {self.pc(nxt)}; goto {self.lname(t)}; }}')
+                    return False
                 if self.rc.is_func(t):
                     self.calls.add(t)
                     e(f'{pre}if ({c}) {{ ctx.lr = {self.pc(nxt)}; {self.rc.fname(t)}(ctx, base); }}')
@@ -692,6 +772,9 @@ class FuncGen:
             # back there (the calls set lr to their next instruction), anything else returns
             back = ''.join(f'if (ctx.lr == {h(r)}) goto gk_{r:X}; ' for r in sorted(self.cave_returns)
                            if self.in_cave(a) and self.same_cave(a, r))
+            # back into this function, to a call of a routine of its own (find_local_routines)
+            if not self.in_cave(a):
+                back += ''.join(f'if (ctx.lr == {self.pc(r)}) goto {self.lname(r)}; ' for r in sorted(self.local_rets))
             if c == 'true':
                 e(pre + (f'{{ {back}return; }}' if back else 'return;'))
                 return True
@@ -939,9 +1022,9 @@ class FuncGen:
             ea = f'{self.ra0(A)} + {h(i.ps_d)}' if not (op.endswith('u')) else f'{R(A)} + {h(i.ps_d)}'
             e(f'ea = {ea};')
             if op.startswith('psq_l'):
-                e(f'ppc_psq_load(ctx, base, {self.xa("ea", False)}, {i.ps_w}, {i.ps_i}, {d});')
+                e(f'{self.psq("load")}(ctx, base, {self.xa_psq("ea", False)}, {i.ps_w}, {i.ps_i}, {d});')
             else:
-                e(f'ppc_psq_store(ctx, base, {self.xa("ea", True)}, {i.ps_w}, {i.ps_i}, {d});')
+                e(f'{self.psq("store")}(ctx, base, {self.xa_psq("ea", True)}, {i.ps_w}, {i.ps_i}, {d});')
             if op.endswith('u'):
                 e(f'{R(A)} = ea;')
             return False
@@ -950,9 +1033,9 @@ class FuncGen:
             ea = f'{R(A)} + {R(B)}' if (A or upd) else R(B)
             e(f'ea = {ea};')
             if op.startswith('psq_l'):
-                e(f'ppc_psq_load(ctx, base, {self.xa("ea", False)}, {i.psx_w}, {i.psx_i}, {d});')
+                e(f'{self.psq("load")}(ctx, base, {self.xa_psq("ea", False)}, {i.psx_w}, {i.psx_i}, {d});')
             else:
-                e(f'ppc_psq_store(ctx, base, {self.xa("ea", True)}, {i.psx_w}, {i.psx_i}, {d});')
+                e(f'{self.psq("store")}(ctx, base, {self.xa_psq("ea", True)}, {i.psx_w}, {i.psx_i}, {d});')
             if upd:
                 e(f'{R(A)} = ea;')
             return False
@@ -1101,15 +1184,15 @@ class FuncGen:
         elif op == 'sthbrx':
             e(self.st(2, 'ea', f'ppc_bswap16((uint16_t){R(d)})', breg))
         elif op == 'lfs':
-            e(f'{{ double v_ = (double)ldf32(base, {self.xa("ea", False)}); ctx.f[{d}].f64 = v_; ctx.f[{d}].ps1 = v_; }}')
+            e(f'{{ double v_ = (double){self.mem("ldf32", "ea", False)}; ctx.f[{d}].f64 = v_; ctx.f[{d}].ps1 = v_; }}')
         elif op == 'lfd':
-            e(f'ctx.f[{d}].u64 = ld64(base, {self.xa("ea", False)});')
+            e(f'ctx.f[{d}].u64 = {self.mem("ld64", "ea", False)};')
         elif op == 'stfs':
-            e(f'stf32(base, {self.xa("ea", True)}, (float)ctx.f[{d}].f64);')
+            e(f'{self.mem("stf32", "ea", True, "(float)ctx.f[" + str(d) + "].f64")};')
         elif op == 'stfd':
-            e(f'st64(base, {self.xa("ea", True)}, ctx.f[{d}].u64);')
+            e(f'{self.mem("st64", "ea", True, "ctx.f[" + str(d) + "].u64")};')
         elif op == 'stfiwx':
-            e(f'st32(base, {self.xa("ea", True)}, (uint32_t)ctx.f[{d}].u64);')
+            e(f'{self.mem("st32", "ea", True, "(uint32_t)ctx.f[" + str(d) + "].u64")};')
         else:
             raise ValueError(op)
         if upd:

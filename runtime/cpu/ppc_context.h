@@ -598,6 +598,72 @@ PPC_FORCEINLINE void ppc_dcbz(uint8_t* base, uint32_t ea)
     if (ppc_is_mmio(ea)) return;
     memset(base + ea, 0, 32);
 }
+
+// The paging games' accesses of more than a byte (tools/recomp.py needs_mmu): one that runs
+// over the end of a 4 KiB page of translated memory has its bytes past the page somewhere
+// else in physical memory (the next page of the game's virtual memory is wherever its page
+// table puts it), so those bytes are looked up through the page table too, one by one. The
+// CPU allows unaligned loads and stores, and games use them on packed data: Rogue Squadron
+// III's level data has nodes at 2-byte offsets whose child pointers run over a page end,
+// and translated once, their second half came from the wrong page.
+PPC_FORCEINLINE bool ppc_mmu_split(uint32_t ea, uint32_t n)
+{
+    uint32_t top = ea >> 28;
+    return (ea & 0xFFF) > 0x1000 - n && !(top == 0x8 || top == 0x9 || top == 0xC || top == 0xD);
+}
+static inline uint64_t ppc_mmu_ld_split(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t n)
+{
+    uint64_t v = 0;
+    for (uint32_t k = 0; k < n; k++) v = v << 8 | base[ppc_mmu_ea(ctx, base, ea + k, 0)];
+    return v;
+}
+static inline void ppc_mmu_st_split(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t n, uint64_t v)
+{
+    for (uint32_t k = 0; k < n; k++) base[ppc_mmu_ea(ctx, base, ea + k, 1)] = (uint8_t)(v >> (8 * (n - 1 - k)));
+}
+PPC_FORCEINLINE uint32_t ppc_mmu_ld16(PPCContext& ctx, uint8_t* base, uint32_t ea)
+{
+    if (ppc_mmu_split(ea, 2)) [[unlikely]] return (uint32_t)ppc_mmu_ld_split(ctx, base, ea, 2);
+    return ld16(base, ppc_mmu_ea(ctx, base, ea, 0));
+}
+PPC_FORCEINLINE uint32_t ppc_mmu_ld32(PPCContext& ctx, uint8_t* base, uint32_t ea)
+{
+    if (ppc_mmu_split(ea, 4)) [[unlikely]] return (uint32_t)ppc_mmu_ld_split(ctx, base, ea, 4);
+    return ld32(base, ppc_mmu_ea(ctx, base, ea, 0));
+}
+PPC_FORCEINLINE uint64_t ppc_mmu_ld64(PPCContext& ctx, uint8_t* base, uint32_t ea)
+{
+    if (ppc_mmu_split(ea, 8)) [[unlikely]] return ppc_mmu_ld_split(ctx, base, ea, 8);
+    return ld64(base, ppc_mmu_ea(ctx, base, ea, 0));
+}
+PPC_FORCEINLINE float ppc_mmu_ldf32(PPCContext& ctx, uint8_t* base, uint32_t ea)
+{
+    uint32_t u = ppc_mmu_ld32(ctx, base, ea);
+    float f;
+    memcpy(&f, &u, 4);
+    return f;
+}
+PPC_FORCEINLINE void ppc_mmu_st16(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t v)
+{
+    if (ppc_mmu_split(ea, 2)) [[unlikely]] { ppc_mmu_st_split(ctx, base, ea, 2, v); return; }
+    st16(base, ppc_mmu_ea(ctx, base, ea, 1), v);
+}
+PPC_FORCEINLINE void ppc_mmu_st32(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t v)
+{
+    if (ppc_mmu_split(ea, 4)) [[unlikely]] { ppc_mmu_st_split(ctx, base, ea, 4, v); return; }
+    st32(base, ppc_mmu_ea(ctx, base, ea, 1), v);
+}
+PPC_FORCEINLINE void ppc_mmu_st64(PPCContext& ctx, uint8_t* base, uint32_t ea, uint64_t v)
+{
+    if (ppc_mmu_split(ea, 8)) [[unlikely]] { ppc_mmu_st_split(ctx, base, ea, 8, v); return; }
+    st64(base, ppc_mmu_ea(ctx, base, ea, 1), v);
+}
+PPC_FORCEINLINE void ppc_mmu_stf32(PPCContext& ctx, uint8_t* base, uint32_t ea, float f)
+{
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    ppc_mmu_st32(ctx, base, ea, u);
+}
 PPC_FORCEINLINE void ppc_dcbi(uint8_t* base, uint32_t ea) { (void)base; (void)ea; }
 
 // ------------------------------------------------------------------ integer helpers
@@ -838,4 +904,28 @@ PPC_FORCEINLINE void ppc_psq_store(PPCContext& ctx, uint8_t* base, uint32_t ea, 
         if (!w) stf32(base, ea + 4, p1);
         break;
     }
+}
+
+// psq_l / psq_st for the paging games: a pair whose second value is on the next page of
+// translated memory is loaded or stored a value at a time, each through the page table
+// (ppc_mmu_split above)
+PPC_FORCEINLINE uint32_t ppc_psq_size(uint32_t type) { return type == 4 || type == 6 ? 1 : type == 5 || type == 7 ? 2 : 4; }
+static inline void ppc_mmu_psq_load(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t w, uint32_t i, uint32_t d)
+{
+    uint32_t n = ppc_psq_size((ctx.gqr[i] >> 16) & 7);
+    if (w || !ppc_mmu_split(ea, 2 * n)) [[likely]] { ppc_psq_load(ctx, base, ppc_mmu_ea(ctx, base, ea, 0), w, i, d); return; }
+    ppc_psq_load(ctx, base, ppc_mmu_ea(ctx, base, ea + n, 0), 1, i, d);
+    double p1 = ctx.f[d].f64;
+    ppc_psq_load(ctx, base, ppc_mmu_ea(ctx, base, ea, 0), 1, i, d);
+    ctx.f[d].ps1 = p1;
+}
+static inline void ppc_mmu_psq_store(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t w, uint32_t i, uint32_t s)
+{
+    uint32_t n = ppc_psq_size(ctx.gqr[i] & 7);
+    if (w || !ppc_mmu_split(ea, 2 * n)) [[likely]] { ppc_psq_store(ctx, base, ppc_mmu_ea(ctx, base, ea, 1), w, i, s); return; }
+    ppc_psq_store(ctx, base, ppc_mmu_ea(ctx, base, ea, 1), 1, i, s);
+    double p0 = ctx.f[s].f64;
+    ctx.f[s].f64 = ctx.f[s].ps1;
+    ppc_psq_store(ctx, base, ppc_mmu_ea(ctx, base, ea + n, 1), 1, i, s);
+    ctx.f[s].f64 = p0;
 }

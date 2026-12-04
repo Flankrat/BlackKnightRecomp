@@ -21,19 +21,21 @@ static inline uint32_t Xl(PPCContext& ctx, uint8_t* base, uint32_t ea, uint32_t 
 {
     return g_mmuGame ? ppc_mmu_ea(ctx, base, ea, write) : ea;
 }
+// (accesses of more than a byte go through ppc_context.h's ppc_mmu_ helpers, which also
+// split one that runs over a page end of translated memory, like the recompiled code's)
 #define ld8(b, ea) ld8(b, Xl(ctx, b, ea, 0))
-#define ld16(b, ea) ld16(b, Xl(ctx, b, ea, 0))
-#define ld32(b, ea) ld32(b, Xl(ctx, b, ea, 0))
-#define ld64(b, ea) ld64(b, Xl(ctx, b, ea, 0))
-#define ldf32(b, ea) ldf32(b, Xl(ctx, b, ea, 0))
+#define ld16(b, ea) (g_mmuGame ? ppc_mmu_ld16(ctx, b, ea) : ld16(b, ea))
+#define ld32(b, ea) (g_mmuGame ? ppc_mmu_ld32(ctx, b, ea) : ld32(b, ea))
+#define ld64(b, ea) (g_mmuGame ? ppc_mmu_ld64(ctx, b, ea) : ld64(b, ea))
+#define ldf32(b, ea) (g_mmuGame ? ppc_mmu_ldf32(ctx, b, ea) : ldf32(b, ea))
 #define st8(b, ea, v) st8(b, Xl(ctx, b, ea, 1), v)
-#define st16(b, ea, v) st16(b, Xl(ctx, b, ea, 1), v)
-#define st32(b, ea, v) st32(b, Xl(ctx, b, ea, 1), v)
-#define st64(b, ea, v) st64(b, Xl(ctx, b, ea, 1), v)
-#define stf32(b, ea, v) stf32(b, Xl(ctx, b, ea, 1), v)
+#define st16(b, ea, v) (g_mmuGame ? ppc_mmu_st16(ctx, b, ea, v) : st16(b, ea, v))
+#define st32(b, ea, v) (g_mmuGame ? ppc_mmu_st32(ctx, b, ea, v) : st32(b, ea, v))
+#define st64(b, ea, v) (g_mmuGame ? ppc_mmu_st64(ctx, b, ea, v) : st64(b, ea, v))
+#define stf32(b, ea, v) (g_mmuGame ? ppc_mmu_stf32(ctx, b, ea, v) : stf32(b, ea, v))
 #define ppc_dcbz(b, ea) ppc_dcbz(b, Xl(ctx, b, ea, 1))
-#define ppc_psq_load(c, b, ea, w, i, d) ppc_psq_load(c, b, Xl(c, b, ea, 0), w, i, d)
-#define ppc_psq_store(c, b, ea, w, i, d) ppc_psq_store(c, b, Xl(c, b, ea, 1), w, i, d)
+#define ppc_psq_load(c, b, ea, w, i, d) (g_mmuGame ? ppc_mmu_psq_load(c, b, ea, w, i, d) : ppc_psq_load(c, b, ea, w, i, d))
+#define ppc_psq_store(c, b, ea, w, i, d) (g_mmuGame ? ppc_mmu_psq_store(c, b, ea, w, i, d) : ppc_psq_store(c, b, ea, w, i, d))
 
 static inline int32_t SExt16(uint32_t v) { return (int16_t)(v & 0xFFFF); }
 static inline uint32_t Mask(uint32_t mb, uint32_t me)
