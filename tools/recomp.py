@@ -74,6 +74,59 @@ def needs_fprf(game_id):
     return dolphin_needs(game_id, 'DF_FPRF')
 
 
+def find_unwinders(dol, funcs):
+    """Functions that can return past their caller: ones without a frame of their own (no
+    stwu r1, nor addi r1,r1,-N) that pop one (addi r1,r1,+N then blr), or branch (not call)
+    to such a one. On the hardware their blr goes to the LR the popped frame saved: the
+    return address of the function that pushed that frame, not the instruction after their
+    own call.
+
+    Star Fox Adventures' hand-written renderer (80006C6C) pushes a 252-byte frame and calls
+    a routine of its own (80006E34, which keeps its LR in r29). That routine can give up
+    with "b 80007D74", which ends in the shared epilogue 80007F1C: registers restored,
+    "addi r1,r1,252", blr. That leaves 80006C6C's frame and returns straight to its caller.
+    Recompiled, the host call to the routine came back into 80006C6C, whose own "b
+    80007F1C" then popped the frame a second time: r1 was 252 bytes off, and the game
+    crashed soon after, reading its registers back from the wrong place.
+
+    After a call to one of these, FuncGen.call returns too when LR isn't the call's own
+    return address (that is, the callee returned above it), so execution goes on where the
+    hardware would go. Returns the set of function starts."""
+    starts = {f['start'] for f in funcs}
+    info = {}
+    for f in funcs:
+        push = pop = False
+        tails = set()
+        for a in range(f['start'], f['end'], 4):
+            w = dol.read32(a)
+            if w is None:
+                break
+            op, d, A = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+            if op == 37 and d == 1 and A == 1:                                  # stwu r1,-N(r1)
+                push = True
+            elif op == 31 and d == 1 and A == 1 and ((w >> 1) & 0x3FF) == 183:  # stwux r1,r1,rB
+                push = True
+            elif op == 14 and d == 1 and A == 1 and 0 < (w & 0xFFFF) < 0x8000:  # addi r1,r1,+N
+                pop = True
+            elif op == 14 and d == 1 and A == 1 and w & 0x8000:                 # addi r1,r1,-N
+                push = True   # (a frame made by hand: the debugger's context save)
+            elif op in (16, 18) and not w & 1:                                  # b / bc (no link)
+                disp = ((w & 0x03FFFFFC) ^ 0x02000000) - 0x02000000 if op == 18 else ((w & 0xFFFC) ^ 0x8000) - 0x8000
+                t = (disp if w & 2 else a + disp) & 0xFFFFFFFF
+                if t in starts and not (f['start'] <= t < f['end']):
+                    tails.add(t)
+        info[f['start']] = (push, pop, tails)
+    unwinders = {s for s, (push, pop, _) in info.items() if pop and not push}
+    grew = True
+    while grew:
+        grew = False
+        for s, (push, _, tails) in info.items():
+            if s not in unwinders and not push and tails & unwinders:
+                unwinders.add(s)
+                grew = True
+    return unwinders
+
+
 def needs_mmu(game_id):
     """The game pages memory with the MMU (Pokemon XD, Spider-Man 2, Clone Wars, TimeSplitters
     Future Perfect, Call of Duty 2): its data accesses go through ppc_mmu_ea, which looks
@@ -283,6 +336,9 @@ class FuncGen:
                       f'{self.rc.fname(target)}(ctx, base); ctx.r[0] = r0_; ctx.f[0].u64 = f0_; }}')
             return
         self.emit(f'ctx.lr = {self.pc(ret_addr)}; {self.rc.fname(target)}(ctx, base);')
+        if target in getattr(self.rc, 'unwinders', ()):
+            # it can return past this call (find_unwinders): then this returns too
+            self.emit(f'if (ctx.lr != {self.pc(ret_addr)}) [[unlikely]] return;')
         if getattr(self.rc, 'overrides', {}).get(target) == 'OSLoadContext':
             # On the hardware OSLoadContext never returns: the thread whose context it loads
             # goes on where its OSSaveContext returned, now with 1. The runtime's returns when
@@ -1445,6 +1501,9 @@ class Release:
         self.patches = {at[n]: v for n, v in PATCHES.items() if n in at}
         self.stack_jumps = {at[n] for n in STACK_JUMPS if n in at}
         self.inserts = self.load_inserts()
+        # functions that can return past their caller (find_unwinders), but not the ones the
+        # runtime overrides (their LR afterwards is the runtime's business: OSLoadContext)
+        self.unwinders = find_unwinders(self.dol, self.funcs) - set(self.overrides)
         # Optional: the linked HOME menu module (see tools/rso.py), appended as an extra
         # text section; the runtime only uses it after checking the code in memory.
         self.rso, self.rso_funcs = None, []
