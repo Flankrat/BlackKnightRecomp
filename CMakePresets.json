@@ -25,14 +25,6 @@
             "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
         },
         {
-            "name": "windows-msvc",
-            "displayName": "Windows (MSVC)",
-            "description": "cl + link; run from a Visual Studio x64 Developer prompt",
-            "inherits": "base",
-            "cacheVariables": { "CMAKE_C_COMPILER": "cl", "CMAKE_CXX_COMPILER": "cl" },
-            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
-        },
-        {
             "name": "linux-clang",
             "displayName": "Linux (clang)",
             "description": "clang; SDL3, dxvk-native and vkd3d-shader are downloaded (docs/linux.md)",
@@ -43,7 +35,6 @@
     ],
     "buildPresets": [
         { "name": "windows-clang", "configurePreset": "windows-clang" },
-        { "name": "windows-msvc", "configurePreset": "windows-msvc" },
         { "name": "linux-clang", "configurePreset": "linux-clang" }
     ]
 }

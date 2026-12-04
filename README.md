@@ -394,7 +394,8 @@ sets that up from any PowerShell window.
    Visual Studio's clang; only changed files are compiled again). Instead of steps 3 and 4,
    the launcher's **Build the game's code** button does the same for the selected game.
    Configure with `-DRECOMP_GAMES=<game>` for one game's standalone program (named from its
-   recipe, e.g. `ZeroGravityRecomp.exe`). Other presets: `windows-msvc`, `linux-clang`.
+   recipe, e.g. `ZeroGravityRecomp.exe`). The other preset is `linux-clang`. RecompArch
+   builds with clang only (clang-cl on Windows); Microsoft's `cl` is not supported.
 
 ### Adding a GameCube or Wii game
 

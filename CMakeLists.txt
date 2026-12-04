@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.21)
 
-# Build with the presets in CMakePresets.json: clang-cl + Ninja on Windows (MSVC also
-# works), clang + Ninja on Linux. The runtime keeps its platform code in runtime/platform:
-# Win32, Direct3D 11, XInput (SDL3 for other controllers) and XAudio2 on Windows; SDL3,
-# dxvk-native (Direct3D 11 on Vulkan) and vkd3d-shader on Linux (docs/linux.md).
+# Build with the presets in CMakePresets.json: clang-cl + Ninja on Windows, clang + Ninja on
+# Linux (clang only: Microsoft's cl is not supported). The runtime keeps its platform code in
+# runtime/platform: Win32, Direct3D 11, XInput (SDL3 for other controllers) and XAudio2 on
+# Windows; SDL3, dxvk-native (Direct3D 11 on Vulkan) and vkd3d-shader on Linux (docs/linux.md).
 project(RecompArch LANGUAGES CXX)
 if(WIN32)
     enable_language(RC)   # the program's icon (data/icons/recomparch.rc)
@@ -203,20 +203,21 @@ configure_file(${CMAKE_SOURCE_DIR}/cmake/app_info.h.in ${CMAKE_BINARY_DIR}/game/
 include_directories(BEFORE ${CMAKE_BINARY_DIR}/game)
 message(STATUS "Games built in: ${GAME_NAMES} (program: ${APP_NAME})")
 
-# MSVC_FRONTEND: cl or clang-cl (MSVC-style flags); CLANG: clang-cl or clang
-set(MSVC_FRONTEND ${MSVC})
-if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    set(CLANG ON)
+# The program builds with clang only: clang-cl on Windows, clang on Linux. Microsoft's cl is
+# not supported (the game's code library is clang's too, and the runtime has clang-only code,
+# e.g. the host setjmp of a game's own task switch in runtime/cpu/ppc_context.h).
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "RecompArch builds with clang (clang-cl on Windows), not ${CMAKE_CXX_COMPILER_ID}: "
+                        "use a preset of CMakePresets.json (windows-clang, linux-clang)")
 endif()
+# MSVC_FRONTEND: clang-cl (MSVC-style flags) rather than clang
+set(MSVC_FRONTEND ${MSVC})
+set(CLANG ON)
 
-# Visual Studio 2026 is recommended; 2022 (MSVC 19.30) is the oldest supported. clang-cl
+# Visual Studio 2026 is recommended; 2022 (MSVC 19.30) is the oldest supported: clang-cl
 # reports the version of the Visual Studio libraries it found.
 if(MSVC_FRONTEND)
-    if(CLANG)
-        set(VS_LIB_VERSION ${CMAKE_CXX_SIMULATE_VERSION})
-    else()
-        set(VS_LIB_VERSION ${CMAKE_CXX_COMPILER_VERSION})
-    endif()
+    set(VS_LIB_VERSION ${CMAKE_CXX_SIMULATE_VERSION})
     if(VS_LIB_VERSION VERSION_LESS 19.30)
         message(FATAL_ERROR "Visual Studio 2022 or newer is required (found MSVC ${VS_LIB_VERSION}); "
                             "install Visual Studio 2026 (Build Tools are enough) with the C++ workload")
@@ -733,12 +734,8 @@ endif()
 if(MSVC_FRONTEND)
     target_compile_options(RecompArch PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/EHsc> $<$<COMPILE_LANGUAGE:CXX>:/std:c++latest>
                            $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:RelWithDebInfo>>:/Ob2>)
-    if(CLANG)
-        target_compile_options(RecompArch PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wno-unused-function>
-                               $<$<COMPILE_LANGUAGE:CXX>:-Wno-unused-variable>)
-    else()
-        target_compile_options(RecompArch PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/wd4611>)
-    endif()
+    target_compile_options(RecompArch PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wno-unused-function>
+                           $<$<COMPILE_LANGUAGE:CXX>:-Wno-unused-variable>)
     target_link_options(RecompArch PRIVATE /STACK:268435456 /SUBSYSTEM:CONSOLE)
 endif()
 if(LINUX)

@@ -1,7 +1,7 @@
-# Build check on every push and pull request: Windows (MSVC) and Linux (clang). The program
-# holds no game code, so it builds as it is; a stand-in game code library (no game data on
-# the runners) checks tools/build_game_dll.py and the freestanding library build. Also runs
-# the C++ tests, and on Windows a start-up smoke test.
+# Build check on every push and pull request: Windows (clang-cl, as releases are built) and
+# Linux (clang). The program holds no game code, so it builds as it is; a stand-in game code
+# library (no game data on the runners) checks tools/build_game_dll.py and the freestanding
+# library build. Also runs the C++ tests, and on Windows a start-up smoke test.
 name: CI
 
 on:
@@ -20,7 +20,7 @@ jobs:
       matrix:
         include:
           - os: windows-2025
-            preset: windows-msvc
+            preset: windows-clang
           - os: ubuntu-22.04
             preset: linux-clang
     runs-on: ${{ matrix.os }}
@@ -41,7 +41,9 @@ jobs:
             libdrm-dev libgbm-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev \
             libibus-1.0-dev libusb-1.0-0-dev
 
-      - name: MSVC developer environment (Windows)
+      # Visual Studio's headers, libraries and Windows SDK for clang-cl (the runner's LLVM
+      # gives clang-cl, lld-link and llvm-mt)
+      - name: Visual Studio developer environment (Windows)
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
 

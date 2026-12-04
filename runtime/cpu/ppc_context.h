@@ -35,8 +35,8 @@
 #include <stdlib.h>
 #endif
 
-// The program (the runtime) builds with MSVC, clang-cl, clang and GCC, on Windows and
-// Linux; the game's library with clang only (above).
+// The program (the runtime) builds with clang-cl on Windows (MSVC-style: _MSC_VER is defined)
+// and clang on Linux; the game's library with clang only (above).
 #ifdef PPC_GAME_DLL
 // (macros above)
 #elif defined(_MSC_VER)
@@ -62,8 +62,8 @@ inline uint32_t ppc_rotl32(uint32_t v, int n) { n &= 31; return n ? (v << n) | (
 // Win64, so these are written out: they keep the registers a callee must preserve (Win64:
 // rbx, rbp, rdi, rsi, r12-r15, xmm6-xmm15; System V: rbx, rbp, r12-r15), the stack pointer
 // and the return address, and the jump puts them back and returns there again with `val`.
-// No unwinding: the recompiled frames it leaves have nothing to clean up. clang and GCC on
-// x86-64 only (MSVC's cl has no naked x64 functions; the CMake presets use clang-cl).
+// No unwinding: the recompiled frames it leaves have nothing to clean up. x86-64 (clang;
+// the program and the game's library build with clang only).
 #if (defined(__clang__) || defined(__GNUC__)) && (defined(__x86_64__) || defined(_M_X64))
 #define PPC_HOST_SETJMP 1
 struct PPCHostJmpBuf { uint64_t gpr[10]; uint8_t xmm[160]; uint32_t mxcsr, fpcw; };   // 256 bytes

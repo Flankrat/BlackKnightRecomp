@@ -359,11 +359,10 @@ struct PendingLongjmp
 };
 }
 // back to the recompiled caller's ppc_host_setjmp (cpu/ppc_context.h)
-#ifdef PPC_HOST_SETJMP
-#define GAME_LONGJMP(buf) ppc_host_longjmp((PPCHostJmpBuf*)(buf), 1)
-#else   // (MSVC's cl: the CMake presets build with clang-cl)
-#define GAME_LONGJMP(buf) FATAL("a game's own longjmp needs a program built with clang (clang-cl)")
+#ifndef PPC_HOST_SETJMP
+#error "ppc_host_setjmp (cpu/ppc_context.h) is for clang on x86-64"
 #endif
+#define GAME_LONGJMP(buf) ppc_host_longjmp((PPCHostJmpBuf*)(buf), 1)
 static std::unordered_map<uint32_t, GameJmpBuf> s_gameJmpBufs;      // by guest buffer (8-aligned)
 static std::unordered_map<void*, int> s_fiberJmpBufs;              // buffers each fiber holds
 static std::unordered_map<void*, PendingLongjmp> s_pendingLongjmps; // for a fiber switched to

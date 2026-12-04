@@ -615,7 +615,7 @@ from Xenia): its codegen turns a title's `default.xex` into C++ and its runtime 
 360 kernel, XAM, the Xenos GPU (D3D12/Vulkan), XMA audio and input. `cores/x360` is its own
 CMake project, because ReXGlue needs Clang 20 or newer (on Windows: Visual Studio's "C++
 Clang Compiler for Windows", built from a Developer PowerShell) while the GameCube/Wii build
-uses MSVC.
+uses the `windows-clang` preset's clang-cl.
 
 1. Get the SDK: the release zip from the ReXGlue releases page (win-amd64), unpacked; or its
    source (`REXSDK_DIR`). Version 0.12.0 is the one this was set up with.
