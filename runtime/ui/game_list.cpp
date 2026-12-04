@@ -29,6 +29,42 @@ const char* ConsoleName(const GameInfo* g)
     return g->console;
 }
 
+// Discs without a recipe (experimental games, local_games.h) that we have built and run in
+// our test runs: the list calls them Functional rather than Experimental (README.md, Games)
+bool TestedFunctional(const std::string& id)
+{
+    return GameList_TestedFunctional(id);
+}
+}   // namespace
+
+bool GameList_TestedFunctional(const std::string& id)
+{
+    static const char* const kIds[] = {
+        "GSWE64", "GLRE64",   // Star Wars Rogue Squadron II: Rogue Leader, III: Rebel Strike
+        "GXXE01",             // Pokemon XD: Gale of Darkness
+        "GFZE01",             // F-Zero GX
+        "GF7E01",             // Star Fox Assault
+        "G9SE8P",             // Sonic Heroes
+        "GS8E7D",             // Spyro: Enter the Dragonfly
+        "GK2E52",             // Spider-Man 2
+        "GOWE69",             // Need for Speed: Most Wanted
+        "G3FE69",             // TimeSplitters: Future Perfect
+        "GSXE64",             // Star Wars: The Clone Wars
+        "GMXE70",             // Enter the Matrix
+        "GD6EB2",             // Digimon Rumble Arena 2
+        "GZEE70",             // Dragon Ball Z: Sagas
+        "GBME7F",             // Batman: Dark Tomorrow
+        "GQCE52",             // Call of Duty 2: Big Red One
+        "GSAE01",             // Star Fox Adventures
+    };
+    for (const char* k : kIds)
+        if (id == k) return true;
+    return false;
+}
+
+namespace
+{
+
 // A colour per console for its badge, so a long list is easy to scan
 ImVec4 ConsoleColor(const std::string& console)
 {
@@ -73,6 +109,17 @@ const char* RegionOf(const std::string& id)
     }
 }
 
+// Text order ignoring case ("spyro06" among the S's, not after Z)
+int CompareNoCase(const std::string& a, const std::string& b)
+{
+    for (size_t i = 0; i < a.size() && i < b.size(); i++)
+    {
+        int x = std::tolower((unsigned char)a[i]), y = std::tolower((unsigned char)b[i]);
+        if (x != y) return x < y ? -1 : 1;
+    }
+    return a.size() == b.size() ? 0 : a.size() < b.size() ? -1 : 1;
+}
+
 // The right-click menu of a game (both views)
 void ContextMenu(int index, GameListAction& act)
 {
@@ -106,8 +153,9 @@ std::vector<GameListEntry> GameList_Build(const std::vector<fs::path>& installs,
         else if (Game_IsExternal(g))
         {
             // another core's game: plays once its program is built
+            // (the Xbox and Xbox 360 games are still being brought up: README.md, Games)
             e.ready = External_ProgramBuilt(*g);
-            e.status = e.ready ? "Ready" : "Program not built";
+            e.status = e.ready ? "In progress" : "Program not built";
         }
         else
         {
@@ -115,7 +163,10 @@ std::vector<GameListEntry> GameList_Build(const std::vector<fs::path>& installs,
             // (whether it was built for this program version shows once it is chosen:
             // launcher.cpp Check loads it and updates the entry)
             e.ready = fs::exists(GameDll_Path(*g), ec);
-            e.status = !e.ready ? "Not built yet" : e.experimental ? "Experimental" : "Ready";
+            // built: Functional (every recipe game, and the experimental ones we tested), else
+            // Experimental (a disc nobody has tried yet)
+            if (e.experimental && TestedFunctional(e.id)) e.experimental = false;
+            e.status = !e.ready ? "Not built yet" : e.experimental ? "Experimental" : "Functional";
         }
         // its picture: the disc banner / channel icon / title image tools/game_icon.py made
         // when its code or program was built (next to the library, as the window icon uses)
@@ -145,8 +196,9 @@ std::vector<GameListEntry> GameList_Build(const std::vector<fs::path>& installs,
         e.region = e.release ? e.release->name : RegionOf(e.id);
         e.console = g ? ConsoleName(g)
                       : e.id.size() == 6 ? (e.id[0] == 'R' || e.id[0] == 'S' ? "Wii" : "GameCube") : "";
-        // a disc no recipe knows installs as an experimental game (local_games.h)
-        e.experimental = !g;
+        // a disc no recipe knows installs as an experimental game (local_games.h), unless we
+        // have tested it
+        e.experimental = !g && !TestedFunctional(e.id);
         e.status = "Not installed";
         e.icon = GameArt_Url(e.id);   // (the scan made it from the image: library.cpp)
         out.push_back(std::move(e));
@@ -183,7 +235,7 @@ GameListAction GameList_Draw(const std::vector<GameListEntry>& entries, int curr
         ImGui::TableSetupColumn("Console", ImGuiTableColumnFlags_WidthFixed, fixed("Xbox 360 "));
         ImGui::TableSetupColumn("Region", ImGuiTableColumnFlags_WidthFixed, fixed("Project+ "));
         ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed, fixed("RSBEPP "));
-        ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, fixed("Rebuild needed "));
+        ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, fixed("Program not built "));
         ImGui::TableHeadersRow();
         // sort by the clicked column (ties: by title)
         if (ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs(); specs && specs->SpecsCount)
@@ -200,8 +252,8 @@ GameListAction GameList_Draw(const std::vector<GameListEntry>& entries, int curr
                 }
             };
             std::stable_sort(shown.begin(), shown.end(), [&](int a, int b) {
-                int c = key(entries[a]).compare(key(entries[b]));
-                if (!c) c = entries[a].title.compare(entries[b].title);
+                int c = CompareNoCase(key(entries[a]), key(entries[b]));
+                if (!c) c = CompareNoCase(entries[a].title, entries[b].title);
                 return s.SortDirection == ImGuiSortDirection_Descending ? c > 0 : c < 0;
             });
         }
@@ -262,7 +314,7 @@ GameListAction GameList_Draw(const std::vector<GameListEntry>& entries, int curr
 
     // grid, like Dolphin's: the picture with the title under it, tiles sorted by title. As many
     // tiles per row as fit at their smallest width, then widened so the row fills the space.
-    std::stable_sort(shown.begin(), shown.end(), [&](int a, int b) { return entries[a].title < entries[b].title; });
+    std::stable_sort(shown.begin(), shown.end(), [&](int a, int b) { return CompareNoCase(entries[a].title, entries[b].title) < 0; });
     ImGui::BeginChild("grid", ImVec2(width, height), ImGuiChildFlags_NavFlattened);
     const float fs = ImGui::GetFontSize();
     const float spacing = ImGui::GetStyle().ItemSpacing.x;

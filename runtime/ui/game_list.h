@@ -21,13 +21,17 @@ struct GameListEntry
     std::string title;              // the game's title (the folder name when unknown)
     std::string region;             // the release's name, e.g. "USA"
     std::string console;            // "GameCube", "Wii", "Xbox 360", "Xbox"
-    std::string status;             // "Ready", "Not built yet", "Experimental", ...
-    bool experimental = false;      // a disc without a recipe (local_games.h)
+    std::string status;             // "Functional", "Experimental", "Not built yet", "Not installed", ...
+    bool experimental = false;      // a disc without a recipe (local_games.h) that we haven't tested
     bool ready = false;             // its code (or program) is built: Play should work
     std::string icon;               // "file:<path>" of its picture (made from the disc when its code was built), or ""
 };
 
 enum class GameListView { List, Grid };
+
+// A disc without a recipe (an experimental game) that we have built and run in our test runs:
+// listed as Functional (README.md, Games)
+bool GameList_TestedFunctional(const std::string& gameId);
 
 // Reads what the list shows about each install (cheap: no file checks, see Install_QuickCheck
 // for those), then adds the images in the game folders whose game isn't installed. Call again

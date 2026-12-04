@@ -36,12 +36,12 @@ program; see [Playing](#playing)).
 
 | Game | Console | Releases | Status |
 |---|---|---|---|
-| Sonic and the Black Knight | Wii | USA `RENE8P`, Europe `RENP8P`, Japan `RENJ8P` | **Playable** from boot to the end, with a normal controller instead of motion controls |
-| Sonic Riders: Zero Gravity | Wii | USA `RS9E8P` | **Playable**: story races with a controller; Wii Remote and GameCube controller input |
-| Super Paper Mario | Wii | USA `R8PE01` | Runs fully recompiled at 60 fps through the opening cutscenes; play-testing in progress |
-| Paper Mario: The Thousand-Year Door | GameCube | USA `G8ME01` | **Plays** from a new file into Rogueport: cutscenes, the stage curtains, the boat flipping around and battles work; play-testing in progress |
-| Super Smash Bros. Melee | GameCube | USA `GALE01` (1.02) | **Plays**: menus, character and stage select, VS. matches. 31 game options from [Slippi](https://slippi.gg) and [Melee Unlocked](https://github.com/Hero88go/melee-unlocked) (UCF, widescreen, unlock all, tournament rules, PAL stock icons, ...), switched while playing; play-testing in progress |
-| Super Smash Bros. Brawl | Wii | USA `RSBE01`; [Project+](#project-brawl) `RSBEPP` (built on the USA disc) | **Plays**: menus, character and stage select, VS. matches, in both; play-testing in progress |
+| Sonic and the Black Knight | Wii | USA `RENE8P`, Europe `RENP8P`, Japan `RENJ8P` | **Functional**: plays from boot to the end, with a normal controller instead of motion controls |
+| Sonic Riders: Zero Gravity | Wii | USA `RS9E8P` | **Functional**: story races with a controller; Wii Remote and GameCube controller input |
+| Super Paper Mario | Wii | USA `R8PE01` | **Functional**: runs fully recompiled at 60 fps through the opening cutscenes; play-testing in progress |
+| Paper Mario: The Thousand-Year Door | GameCube | USA `G8ME01` | **Functional**: plays from a new file into Rogueport: cutscenes, the stage curtains, the boat flipping around and battles work; play-testing in progress |
+| Super Smash Bros. Melee | GameCube | USA `GALE01` (1.02) | **Functional**: menus, character and stage select, VS. matches. 31 game options from [Slippi](https://slippi.gg) and [Melee Unlocked](https://github.com/Hero88go/melee-unlocked) (UCF, widescreen, unlock all, tournament rules, PAL stock icons, ...), switched while playing; play-testing in progress |
+| Super Smash Bros. Brawl | Wii | USA `RSBE01`; [Project+](#project-brawl) `RSBEPP` (built on the USA disc) | **Functional**: menus, character and stage select, VS. matches, in both; play-testing in progress |
 | Sonic Free Riders | Xbox 360 | USA/Europe (title `5345084D`) | Builds and runs the opening movie and attract mode. **Not playable yet**: the game is Kinect-only; gamepad controls are being added |
 | Sonic Riders | Xbox | USA (title `53450087`) | Recompiled (7,244 functions) and builds; the game code runs, but it stalls before opening its window. Bring-up in progress |
 
@@ -59,8 +59,9 @@ recipe, so the game may not build, may not start, or may crash. If it does, the 
 offers to send the [crash report](#crash-reports), with the recipe in it, so the game can be
 added properly. Your other games built in the hub help it find what it needs.
 
-Games we have tried this way that start and get to their menus or further in our test runs
-(nobody has played them through yet, and how far each gets varies):
+Games we have tried this way are **functional**: each builds, starts and runs in our test
+runs, and the hub lists it as *Functional* rather than *Experimental*. Nobody has played
+them through yet, and how far each was tested varies:
 
 * Star Wars Rogue Squadron II: Rogue Leader and III: Rebel Strike (Factor 5's games, which
   run part of their code from virtual memory: see [How it works](#how-it-works-gamecube-and-wii))
@@ -68,9 +69,9 @@ Games we have tried this way that start and get to their menus or further in our
   Dragonfly, Spider-Man 2, Need for Speed: Most Wanted, TimeSplitters: Future Perfect,
   Star Wars: The Clone Wars, Enter the Matrix, Digimon Rumble Arena 2, Dragon Ball Z:
   Sagas, Batman: Dark Tomorrow
-* Call of Duty 2: Big Red One runs, but at about 1 frame a second for now
-* Star Fox Adventures plays its opening movie and goes on into the game (its music,
-  streamed from the disc, isn't played yet)
+* Call of Duty 2: Big Red One (in game at its full 30 frames a second)
+* Star Fox Adventures (the opening movie, then into the game, with its music streamed from
+  the disc)
 
 ## Playing
 

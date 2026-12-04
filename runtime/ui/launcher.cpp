@@ -349,6 +349,15 @@ void DrawBuild(State& st)
         ImGui::TextWrapped("The game still plays, but building its code again gives you this version's fixes "
                            "(a few minutes, from your installed disc; nothing is downloaded).");
     }
+    else if (rel && rel->gameInfo->experimental && GameList_TestedFunctional(rel->gameId))
+    {
+        // a disc without a recipe here that we have tested (functional): the build makes one first
+        ImGui::TextColored(ImVec4(0.45f, 0.80f, 0.40f, 1), "Functional: this game works in our tests.");
+        ImGui::TextWrapped("Building works out the game's code from your installed disc, on this PC (several "
+                           "minutes; nothing is downloaded). If anything goes wrong while you play, the crash "
+                           "report it makes helps us fix it.");
+        ImGui::TextDisabled("(%s)", st.releaseError.c_str());
+    }
     else if (rel && rel->gameInfo->experimental)
     {
         // a disc without a recipe here (install/local_games.h): the build makes one first
