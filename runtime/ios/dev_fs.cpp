@@ -263,11 +263,29 @@ public:
         }
         case 0x0C:   // GetUsage
         {
-            if (r.io.size() >= 2)
+            // A directory's real usage: 16 KiB clusters its files take, and its inodes (the
+            // directory itself and everything under it). It was a fixed 4 and 4: the SDK's
+            // NANDCheck adds the space a game asks for to its home directory's usage and
+            // compares that with the quota, so a game asking for the whole quota (Brawl's
+            // save, 128 blocks) was told there wasn't enough space. (Vectors and values as
+            // Dolphin's IOS FS GetUsage/GetDirectoryStats: Source/Core/Core/IOS/FS/
+            // FileSystemProxy.cpp, path in, used clusters and used inodes out.)
+            if (r.in.empty() || r.io.size() < 2) return { FS_EINVAL };
+            std::string path = ReadGuestString(r.in[0].addr);
+            if (!ValidPath(path)) return { FS_EINVAL };
+            fs::path hp = HostPath(path);
+            std::error_code ec;
+            // a system directory our NAND doesn't have yet (/ticket, /title/00010005, ...: a
+            // real console has them all) counts as empty, so NANDCheck's sum over them works
+            uint32_t clusters = 0, inodes = fs::is_directory(hp, ec) ? 1 : 0;
+            for (auto it = fs::recursive_directory_iterator(hp, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
             {
-                Write32(0x80000000 | r.io[0].addr, 4);   // clusters
-                Write32(0x80000000 | r.io[1].addr, 4);   // inodes
+                inodes++;
+                if (it->is_regular_file(ec))
+                    clusters += (uint32_t)((it->file_size(ec) + 0x3FFF) / 0x4000);
             }
+            Write32(0x80000000 | r.io[0].addr, clusters);
+            Write32(0x80000000 | r.io[1].addr, inodes);
             return { IPC_SUCCESS };
         }
         default:
