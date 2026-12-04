@@ -24,7 +24,7 @@ import region_map
 from dol import Dol, Section
 from game_addrs import load_inc
 from regions import REGIONS, ROOT, WORK, by_id
-from game_config import CONFIG, GAME, load_hooks
+from game_config import CONFIG, GAME, load_hooks, load_stack_jumps
 from ppc import decode
 
 # C++ namespace of this game's recompiled code (fn_XXXXXXXX), so its names can't clash
@@ -234,6 +234,19 @@ class FuncGen:
 
     def call(self, target, ret_addr):
         self.calls.add(target)
+        if getattr(self.rc, 'overrides', {}).get(target) == 'GameSetjmp':
+            # A game's own setjmp, which its task switch uses (runtime/kernel/threads.cpp):
+            # it returns again, with longjmp's value, when a longjmp names its buffer. Natively
+            # that takes a host setjmp here, in this function's frame (alive until it returns):
+            # ppc_host_setjmp (runtime/cpu/ppc_context.h; the runtime jumps back with
+            # ppc_host_longjmp). The runtime's override gets its buffer through f0 (r0 = "SJMP"
+            # says it is one); both are volatile across a call, and put back after it.
+            j = f'sj_{ret_addr:X}'
+            self.emit(f'PPCHostJmpBuf {j};   // the game\'s setjmp returns here again from a longjmp')
+            self.emit(f'ctx.lr = {self.pc(ret_addr)}; if (ppc_host_setjmp(&{j}) == 0) {{ uint32_t r0_ = ctx.r[0]; '
+                      f'uint64_t f0_ = ctx.f[0].u64; ctx.r[0] = 0x534A4D50u; ctx.f[0].u64 = (uint64_t)(uintptr_t)&{j}; '
+                      f'{self.rc.fname(target)}(ctx, base); ctx.r[0] = r0_; ctx.f[0].u64 = f0_; }}')
+            return
         self.emit(f'ctx.lr = {self.pc(ret_addr)}; {self.rc.fname(target)}(ctx, base);')
 
     def tailcall(self, target):
@@ -487,6 +500,14 @@ class FuncGen:
         if a in self.rc.patches:
             self.emit(self.rc.patches[a])
             return False
+        if a in getattr(self.rc, 'stack_jumps', ()):
+            # a game's own task switch (hooks.json "stack_jumps"): r1 and LR were just loaded
+            # with a new task's stack and entry. A native return can't get there: the runtime
+            # starts the task on a host fiber of its own (runtime/kernel/threads.cpp)
+            if i.op != 'bclr' or i.lk or (i.bo & 0x14) != 0x14:
+                raise ValueError(f'{a:08x}: a stack jump must be a plain blr, not {i.op}')
+            self.emit('{ ovr_GameStackJump(ctx, base); return; }   // starts a task on its own stack')
+            return True
         kind = getattr(self.rc, 'dyn', {}).get(a)
         if kind:
             return self.dyn_insn(a, i, kind)
@@ -1135,6 +1156,8 @@ class FuncGen:
 # instruction runs, for TAS-script telemetry (docs/tas.md), and change no guest state;
 # patches replace an instruction with C++ (runtime-configurable tweaks).
 PROBES, PATCHES = load_hooks()
+# "blr"s that start a task on a new stack (hooks.json "stack_jumps"; FuncGen.insn)
+STACK_JUMPS = load_stack_jumps()
 
 X_LDST = {
     'lwzx': ('lwz', False), 'lwzux': ('lwz', True), 'lbzx': ('lbz', False), 'lbzux': ('lbz', True),
@@ -1212,6 +1235,7 @@ class Release:
         self.overrides = {at[n]: n for n in overrides}
         self.probes = {at[n]: v for n, v in PROBES.items()}
         self.patches = {at[n]: v for n, v in PATCHES.items()}
+        self.stack_jumps = {at[n] for n in STACK_JUMPS}
         self.inserts = self.load_inserts()
         # Optional: the linked HOME menu module (see tools/rso.py), appended as an extra
         # text section; the runtime only uses it after checking the code in memory.
@@ -1828,7 +1852,8 @@ class Generator:
                '#include "ppc_context.h"\n\n']
         # the runtime's overrides (PPC_HOST_OVERRIDE: a call through the pointer
         # ppc_regions.cpp keeps, which the program fills in when it loads the library)
-        override_names = sorted({n for r in self.rels for n in r.overrides.values()})
+        override_names = sorted({n for r in self.rels for n in r.overrides.values()} |
+                                ({'GameStackJump'} if any(r.stack_jumps for r in self.rels) else set()))
         for n in override_names:
             hdr.append(f'PPC_HOST_OVERRIDE(ovr_{n});\n')
         # code mods' hooks (their own files, compiled in below; runtime/cpu/recomp_hooks.h)

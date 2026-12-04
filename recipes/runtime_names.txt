@@ -7,3 +7,6 @@
 
 GameFiberSwitch   a game's own coroutine switch: (to, from) pushes r14-r31/f14-f31/CR/LR on the stack, stores the stack pointer at from+4, then pops the same from to+4's stack and returns there (runtime/kernel/threads.cpp). Dragon Ball Z: Sagas (GZEE70) 80185E44
 GameFiberJump     its second half: (to) pops to+4's frame and returns there; the current stack is left for good. Dragon Ball Z: Sagas (GZEE70) 80185EEC
+GameSetjmp        a game's own setjmp(buf) that its task switch uses (buffer 8-aligned: r1, r2, r13-r31, LR, CR, f14-f31); tools/recomp.py puts a host setjmp at its calls. Hot Wheels World Race (GHRE78) 802325F8
+GameLongjmp       its longjmp(buf, val). Hot Wheels World Race (GHRE78) 802326B4
+GameStackJump     not a game function: tools/recomp.py calls it at a hooks.json "stack_jumps" blr (a new task's stack and entry just loaded)

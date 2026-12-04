@@ -54,6 +54,86 @@
 inline uint32_t ppc_rotl32(uint32_t v, int n) { n &= 31; return n ? (v << n) | (v >> (32 - n)) : v; }
 #endif
 
+// ------------------------------------------------------------------ host setjmp
+// A game's own setjmp/longjmp (its task switch: runtime/kernel/threads.cpp GameSetjmp): the
+// recompiled caller of the game's setjmp takes a host setjmp in its own frame, and the runtime
+// jumps back to it. The game's library has no C library (no <setjmp.h>), and clang's
+// __builtin_setjmp keeps a frame address that isn't the frame pointer the function uses on
+// Win64, so these are written out: they keep the registers a callee must preserve (Win64:
+// rbx, rbp, rdi, rsi, r12-r15, xmm6-xmm15; System V: rbx, rbp, r12-r15), the stack pointer
+// and the return address, and the jump puts them back and returns there again with `val`.
+// No unwinding: the recompiled frames it leaves have nothing to clean up. clang and GCC on
+// x86-64 only (MSVC's cl has no naked x64 functions; the CMake presets use clang-cl).
+#if (defined(__clang__) || defined(__GNUC__)) && (defined(__x86_64__) || defined(_M_X64))
+#define PPC_HOST_SETJMP 1
+struct PPCHostJmpBuf { uint64_t gpr[10]; uint8_t xmm[160]; uint32_t mxcsr, fpcw; };   // 256 bytes
+#ifdef _WIN32
+#define PPC_SJ_BUF "%rcx"
+#define PPC_SJ_VAL "%edx"
+#else
+#define PPC_SJ_BUF "%rdi"
+#define PPC_SJ_VAL "%esi"
+#endif
+__attribute__((naked, returns_twice, noinline, used)) static int ppc_host_setjmp(PPCHostJmpBuf*)
+{
+    __asm__ volatile(
+        "movq %rbx, 0(" PPC_SJ_BUF ")\n\t"
+        "movq %rbp, 8(" PPC_SJ_BUF ")\n\t"
+        "movq %rdi, 16(" PPC_SJ_BUF ")\n\t"
+        "movq %rsi, 24(" PPC_SJ_BUF ")\n\t"
+        "movq %r12, 32(" PPC_SJ_BUF ")\n\t"
+        "movq %r13, 40(" PPC_SJ_BUF ")\n\t"
+        "movq %r14, 48(" PPC_SJ_BUF ")\n\t"
+        "movq %r15, 56(" PPC_SJ_BUF ")\n\t"
+        "leaq 8(%rsp), %rdx\n\t"            // the caller's stack pointer after the return
+        "movq %rdx, 64(" PPC_SJ_BUF ")\n\t"
+        "movq (%rsp), %rdx\n\t"             // the return address
+        "movq %rdx, 72(" PPC_SJ_BUF ")\n\t"
+        "movdqu %xmm6, 80(" PPC_SJ_BUF ")\n\t"
+        "movdqu %xmm7, 96(" PPC_SJ_BUF ")\n\t"
+        "movdqu %xmm8, 112(" PPC_SJ_BUF ")\n\t"
+        "movdqu %xmm9, 128(" PPC_SJ_BUF ")\n\t"
+        "movdqu %xmm10, 144(" PPC_SJ_BUF ")\n\t"
+        "movdqu %xmm11, 160(" PPC_SJ_BUF ")\n\t"
+        "movdqu %xmm12, 176(" PPC_SJ_BUF ")\n\t"
+        "movdqu %xmm13, 192(" PPC_SJ_BUF ")\n\t"
+        "movdqu %xmm14, 208(" PPC_SJ_BUF ")\n\t"
+        "movdqu %xmm15, 224(" PPC_SJ_BUF ")\n\t"
+        "stmxcsr 240(" PPC_SJ_BUF ")\n\t"
+        "fnstcw 244(" PPC_SJ_BUF ")\n\t"
+        "xorl %eax, %eax\n\t"
+        "ret\n\t");
+}
+__attribute__((naked, noreturn, noinline, used)) static void ppc_host_longjmp(PPCHostJmpBuf*, int)
+{
+    __asm__ volatile(
+        "movl " PPC_SJ_VAL ", %eax\n\t"
+        "movq 0(" PPC_SJ_BUF "), %rbx\n\t"
+        "movq 8(" PPC_SJ_BUF "), %rbp\n\t"
+        "movq 32(" PPC_SJ_BUF "), %r12\n\t"
+        "movq 40(" PPC_SJ_BUF "), %r13\n\t"
+        "movq 48(" PPC_SJ_BUF "), %r14\n\t"
+        "movq 56(" PPC_SJ_BUF "), %r15\n\t"
+        "movdqu 80(" PPC_SJ_BUF "), %xmm6\n\t"
+        "movdqu 96(" PPC_SJ_BUF "), %xmm7\n\t"
+        "movdqu 112(" PPC_SJ_BUF "), %xmm8\n\t"
+        "movdqu 128(" PPC_SJ_BUF "), %xmm9\n\t"
+        "movdqu 144(" PPC_SJ_BUF "), %xmm10\n\t"
+        "movdqu 160(" PPC_SJ_BUF "), %xmm11\n\t"
+        "movdqu 176(" PPC_SJ_BUF "), %xmm12\n\t"
+        "movdqu 192(" PPC_SJ_BUF "), %xmm13\n\t"
+        "movdqu 208(" PPC_SJ_BUF "), %xmm14\n\t"
+        "movdqu 224(" PPC_SJ_BUF "), %xmm15\n\t"
+        "ldmxcsr 240(" PPC_SJ_BUF ")\n\t"
+        "fldcw 244(" PPC_SJ_BUF ")\n\t"
+        "movq 64(" PPC_SJ_BUF "), %rsp\n\t"
+        "movq 72(" PPC_SJ_BUF "), %rdx\n\t"
+        "movq 16(" PPC_SJ_BUF "), %rdi\n\t"   // (last: on System V the buffer is in rdi/rsi)
+        "movq 24(" PPC_SJ_BUF "), %rsi\n\t"
+        "jmpq *%rdx\n\t");
+}
+#endif
+
 union PPCFPR
 {
     struct

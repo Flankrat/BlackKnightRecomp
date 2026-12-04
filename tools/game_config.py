@@ -56,6 +56,18 @@ def load_hooks():
     return probes, data.get('patches', {})
 
 
+def load_stack_jumps():
+    """hooks.json "stack_jumps": game address names of "blr" instructions that start a task on
+    a new stack (the stack pointer and LR were just loaded with the task's): tools/recomp.py
+    calls the runtime's GameStackJump there instead of returning (runtime/kernel/threads.cpp).
+    Empty if the game has none."""
+    path = game_file('hooks.json')
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding='utf-8') as fp:
+        return list(json.load(fp).get('stack_jumps', []))
+
+
 if __name__ == '__main__':
     print(f'game: {GAME} ({CONFIG["title"]}, {CONFIG.get("console", "?")}, {CONFIG.get("core", "?")})')
     print(f'folder: {display_path(GAME_DIR)}')

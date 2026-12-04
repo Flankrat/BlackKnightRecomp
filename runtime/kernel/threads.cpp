@@ -333,6 +333,163 @@ PPC_OVERRIDE(GameFiberJump)
     FATAL("game task resumed after it jumped away");
 }
 
+// ------------------------------------------------------------- a game's own setjmp tasks
+// Other games switch tasks with setjmp/longjmp of their own (Hot Wheels World Race): a task
+// yields with setjmp(its buffer) then longjmp(the scheduler's), the scheduler resumes one with
+// longjmp(the task's), and starts a new one by loading its stack pointer and entry and
+// returning ("stack_jumps" in hooks.json). Recompiled, a longjmp can't reach code on another
+// stack: here each stack is a host fiber. tools/recomp.py puts a host setjmp at each call of
+// the game's setjmp (in the caller's frame, which lives while that call can be returned to
+// again) and hands it to GameSetjmp through f0. A longjmp to a buffer set on this fiber is a
+// host longjmp; to one set on another fiber it switches to that fiber, which then does the
+// host longjmp. A fiber that left and holds no buffer any more can't be resumed: it is deleted.
+namespace
+{
+struct GameJmpBuf
+{
+    void* fiber;             // the host fiber that called setjmp
+    GuestThread* thread;
+    void** host;             // the caller's PPCHostJmpBuf (null: called otherwise)
+    PPCContext regs;         // the registers then (longjmp puts back the callee-saved ones)
+};
+struct PendingLongjmp
+{
+    void** host;
+    PPCContext regs;
+};
+}
+// back to the recompiled caller's ppc_host_setjmp (cpu/ppc_context.h)
+#ifdef PPC_HOST_SETJMP
+#define GAME_LONGJMP(buf) ppc_host_longjmp((PPCHostJmpBuf*)(buf), 1)
+#else   // (MSVC's cl: the CMake presets build with clang-cl)
+#define GAME_LONGJMP(buf) FATAL("a game's own longjmp needs a program built with clang (clang-cl)")
+#endif
+static std::unordered_map<uint32_t, GameJmpBuf> s_gameJmpBufs;      // by guest buffer (8-aligned)
+static std::unordered_map<void*, int> s_fiberJmpBufs;              // buffers each fiber holds
+static std::unordered_map<void*, PendingLongjmp> s_pendingLongjmps; // for a fiber switched to
+static std::vector<void*> s_leftFibers;                            // left with no buffer: dead
+
+static void FreeLeftFibers(void* running)
+{
+    std::sort(s_leftFibers.begin(), s_leftFibers.end());   // (each once)
+    s_leftFibers.erase(std::unique(s_leftFibers.begin(), s_leftFibers.end()), s_leftFibers.end());
+    for (void* f : s_leftFibers)
+        if (f != running && f != s_mainHostFiber && !s_fiberJmpBufs.count(f)) Fiber_Delete(f);
+    // kept: only the running one, while it holds no buffer (one that holds a buffer again can
+    // be resumed by a longjmp; it is listed again when it loses the last)
+    std::erase_if(s_leftFibers, [&](void* f) { return f != running || s_fiberJmpBufs.count(f); });
+}
+
+// Leaves this fiber for `target`. Returns only if this fiber is resumed: by a longjmp to a
+// buffer it set, which this then does (doesn't return).
+static void LeaveGameFiber(PPCContext& ctx, void* target)
+{
+    GuestThread* self = g_curThread;
+    void* me = self->fiber;
+    if (!s_fiberJmpBufs.count(me)) s_leftFibers.push_back(me);   // nothing can resume it
+    self->fiber = target;   // a thread switch back to this guest thread resumes the task
+    Fiber_Switch(target);
+    // resumed: a longjmp to one of our buffers
+    FreeLeftFibers(me);
+    auto it = s_pendingLongjmps.find(me);
+    if (it == s_pendingLongjmps.end()) FATAL("game task fiber resumed without a longjmp to it");
+    PendingLongjmp p = it->second;
+    s_pendingLongjmps.erase(it);
+    ctx = p.regs;
+    GAME_LONGJMP(p.host);
+}
+
+// setjmp(buf): the game's own does the stores; this notes which fiber can return to it
+PPC_OVERRIDE(GameSetjmp)
+{
+    uint32_t buf = (ctx.r[3] + 7) & ~7u;
+    // the recompiled call site's host jmp_buf, when it is one (tools/recomp.py FuncGen.call)
+    void** host = ctx.r[0] == 0x534A4D50u ? (void**)(uintptr_t)ctx.f[0].u64 : nullptr;
+    GameJmpBuf rec{ g_curThread->fiber, g_curThread, host, ctx };
+    PPC_ORIGINAL(GameSetjmp);
+    static int logLeft = getenv("BKR_GAME_JMP_LOG") ? 200 : 0;
+    if (logLeft > 0 && logLeft--)
+        LOG_INFO("game setjmp {:08x} (lr {:08x}) on fiber {}: host {} [{} {} {}]", buf, ctx.lr, rec.fiber, (void*)host,
+                 host ? host[0] : nullptr, host ? host[1] : nullptr, host ? host[2] : nullptr);
+    auto it = s_gameJmpBufs.find(buf);
+    if (it == s_gameJmpBufs.end())
+        s_gameJmpBufs.emplace(buf, rec);
+    else
+    {
+        GameJmpBuf old = it->second;
+        it->second = rec;
+        if (old.fiber == rec.fiber) return;   // (the same holder: its count stays)
+        if (--s_fiberJmpBufs[old.fiber] <= 0)
+        {
+            // the old holder can't be resumed any more (a task restarted on a new stack);
+            // one of this thread's has left (this one runs), so it is deleted
+            s_fiberJmpBufs.erase(old.fiber);
+            if (old.thread == g_curThread)
+            {
+                s_leftFibers.push_back(old.fiber);
+                FreeLeftFibers(rec.fiber);
+            }
+        }
+    }
+    s_fiberJmpBufs[rec.fiber]++;
+}
+
+// longjmp(buf, val): setjmp(buf) returns again with val (1 for 0)
+PPC_OVERRIDE(GameLongjmp)
+{
+    uint32_t buf = (ctx.r[3] + 7) & ~7u;
+    uint32_t val = ctx.r[4] ? ctx.r[4] : 1;
+    auto it = s_gameJmpBufs.find(buf);
+    if (it == s_gameJmpBufs.end() || !it->second.host)
+        FATAL("game longjmp to {:08x}: no setjmp of the recompiled code set it", buf);
+    const GameJmpBuf& rec = it->second;
+    if (rec.thread != g_curThread) FATAL("game longjmp to {:08x}: set by another thread", buf);
+    PPCContext regs = rec.regs;
+    regs.r[3] = val;
+    static int logLeft = getenv("BKR_GAME_JMP_LOG") ? 200 : 0;
+    if (logLeft > 0 && logLeft--)
+        LOG_INFO("game longjmp {:08x} (lr {:08x}): to fiber {} from {}, host {} [{} {} {}], resumes at lr {:08x} sp {:08x}", buf, ctx.lr,
+                 rec.fiber, g_curThread->fiber, (void*)rec.host, rec.host[0], rec.host[1], rec.host[2], regs.lr, regs.r[1]);
+    if (rec.fiber == g_curThread->fiber)
+    {
+        ctx = regs;
+        GAME_LONGJMP(rec.host);
+    }
+    s_pendingLongjmps[rec.fiber] = PendingLongjmp{ rec.host, regs };
+    LeaveGameFiber(ctx, rec.fiber);
+}
+
+// A new task's fiber: runs its entry (the LR GameStackJump was reached with) on its stack
+static void StackJumpFiberProc(void* param)
+{
+    PPCContext* start = (PPCContext*)param;
+    GuestThread* self = g_curThread;
+    PPCContext& c = self->ctx;
+    c = *start;
+    delete start;
+    FreeLeftFibers(self->fiber);
+    uint32_t entry = c.lr;
+    c.lr = 0;   // a task never returns: it longjmps away
+    ppc_call_indirect(c, g_base, entry);
+    FATAL("game task (entry {:08x}) returned", entry);
+}
+
+// A "blr" (hooks.json "stack_jumps") with r1 and LR just loaded with a new task's stack and
+// entry: the task starts on a new fiber; this one is left (a longjmp may resume it).
+PPC_OVERRIDE(GameStackJump)
+{
+    static bool logged = false;
+    if (!logged)
+    {
+        logged = true;
+        LOG_INFO("game task start on a stack of its own (entry {:08x}, sp {:08x}): its tasks run on host fibers", ctx.lr,
+                 ctx.r[1]);
+    }
+    void* f = Fiber_Create(FIBER_STACK, StackJumpFiberProc, new PPCContext(ctx));
+    if (!f) FATAL("cannot create a fiber for a game task (entry {:08x})", ctx.lr);
+    LeaveGameFiber(ctx, f);
+}
+
 // ------------------------------------------------------------- exceptions
 uint32_t g_excCount[16];
 

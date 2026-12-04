@@ -47,7 +47,7 @@ There is no default single game. Details:
 | `game_addrs.txt` | Game addresses by name, written down for the reference (first) release | `tools/game_addrs.py` |
 | `game_addrs.inc` | Generated: every address in every release | runtime (`game_addrs.h`, `region.cpp`, `tas.cpp`), recompiler |
 | `sdk_names.txt` | SDK function names matched against Dolphin's signature database | `tools/build_generated.py` -> `tools/sigdb.py` |
-| `hooks.json` | Recompiler probes (TAS telemetry) and instruction patches (e.g. the 60 FPS option) | `tools/recomp.py` |
+| `hooks.json` | Recompiler probes (TAS telemetry), instruction patches (e.g. the 60 FPS option) and `stack_jumps` (names of `blr`s that start a game's own task on a new stack: the runtime's `GameStackJump`, `runtime/kernel/threads.cpp`) | `tools/recomp.py` |
 | `releases.inc` | The releases' console settings and file manifests (`Releases[]`, in the game's namespace) | `game_registry.cpp` |
 | `files_<id>.inc` | Generated: path, size and SHA-1 of every installed file of one release | `releases.inc` (`tools/gen_file_manifest.py` writes them) |
 | `mod_regions.inc` | Region names a mod may give instead of a game ID | `game_registry.cpp` -> `runtime/mods/mods.cpp` |
