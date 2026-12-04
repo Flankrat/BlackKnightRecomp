@@ -147,6 +147,13 @@ void UiWindow_SetFullscreen(bool on)
 
 bool UiWindow_Fullscreen() { return s_launcherFullscreen; }
 
+void UiWindow_SetOnTop(bool on)
+{
+    // (its dialogs, windows it owns, stay above it, so they come along into the top band)
+    if (s_launcher)
+        SetWindowPos(s_launcher, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 void UiWindow_Destroy()
 {
     DestroyWindow(s_launcher);

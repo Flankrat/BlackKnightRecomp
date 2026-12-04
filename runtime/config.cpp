@@ -63,6 +63,18 @@ static const char* const kLanguages[] = { "japanese", "english", "german", "fren
 
 static const char* Bool(bool b) { return b ? "true" : "false"; }
 
+// config.ini names of Config::mouseCursor and Config::aspectRatio
+static const char* const kMouseCursors[] = { "movement", "always", "never" };
+static const char* const kAspectRatios[] = { "auto", "16:9", "4:3", "stretch" };
+static int ParseName(const std::string& val, const char* const* names, int count, int fallback)
+{
+    std::string v = val;
+    for (char& ch : v) ch = (char)tolower((unsigned char)ch);
+    for (int i = 0; i < count; i++)
+        if (v == names[i]) return i;
+    return fallback;
+}
+
 // The whole file, with comments, for the given settings (written on first run and
 // whenever the launcher or the in-game settings change something).
 std::string Config_Text(const Config& c)
@@ -81,6 +93,12 @@ std::string Config_Text(const Config& c)
     s += std::format("fullscreen = {}\nvsync = {}\nwidescreen = {}\n", Bool(c.fullscreen), Bool(c.vsync), Bool(c.widescreen));
     s += "; the hub plays the game inside its own window (false: the game opens a window of its own)\n";
     s += std::format("render_to_main_window = {}\n", Bool(c.renderToMain));
+    s += "; keep the game's window (or the hub's, with the game in it) above other windows\n";
+    s += std::format("keep_window_on_top = {}\n", Bool(c.keepOnTop));
+    s += "; mouse cursor over the game: movement (shown while it moves), always, never\n";
+    s += std::format("mouse_cursor = {}\n", kMouseCursors[std::clamp(c.mouseCursor, 0, 2)]);
+    s += "; GameCube / Wii picture shape: auto (the game's widescreen setting), 16:9, 4:3, stretch\n";
+    s += std::format("aspect_ratio = {}\n", kAspectRatios[std::clamp(c.aspectRatio, 0, 3)]);
     s += "; force anisotropic texture filtering: 1 (off), 2, 4, 8, 16\n";
     s += std::format("anisotropy = {}\n", c.anisotropy);
     s += "; process graphics on a second CPU core (like Dolphin's dual core)\n";
@@ -308,6 +326,9 @@ static void ParseFile(const std::string& path, Config& c)
             else if (key == "fullscreen") c.fullscreen = ParseBool(val);
             else if (key == "render_to_main_window") c.renderToMain = ParseBool(val);
             else if (key == "vsync") c.vsync = ParseBool(val);
+            else if (key == "keep_window_on_top") c.keepOnTop = ParseBool(val);
+            else if (key == "mouse_cursor") c.mouseCursor = ParseName(val, kMouseCursors, 3, 0);
+            else if (key == "aspect_ratio") c.aspectRatio = ParseName(val, kAspectRatios, 4, 0);
             else if (key == "widescreen") c.widescreen = ParseBool(val);
             else if (key == "texture_pack") c.texturePack = ParseBool(val);
             else if (key == "gpu_thread") c.gpuThread = ParseBool(val);

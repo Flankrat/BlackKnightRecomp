@@ -9,6 +9,7 @@ struct VideoConfig
     int internalScale = 3;     // EFB resolution multiplier
     bool vsync = false;        // the game paces itself from VI interrupts
     bool widescreen = true;    // present 16:9
+    int aspectRatio = 0;       // Config::aspectRatio: 0 auto (widescreen), 1 16:9, 2 4:3, 3 stretch
     bool fullscreen = false;
 };
 

@@ -19,6 +19,9 @@ bool Window_TakeResized();
 // Settings changed while the game runs; safe from any thread.
 void Window_SetFullscreen(bool on);
 void Window_SetSize(int width, int height);
+// Display > Keep window on top and Mouse cursor (g_config.keepOnTop / mouseCursor) taken over
+// by the window (inside the hub's window: the hub is asked to keep its window on top)
+void Window_ApplyDisplay();
 // The window has the keyboard focus (keyboard/mouse input and rumble are only used then).
 bool Window_Focused();
 // Mouse cursor in some fixed coordinate space (it changes only when the mouse moves).

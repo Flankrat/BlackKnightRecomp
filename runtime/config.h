@@ -20,6 +20,16 @@ struct Config
     // "Render to Main Window"; off: the game opens a window of its own (ui/hub_game.h). Windows.
     bool renderToMain = true;
     bool vsync = false;
+    // the game's window (or the hub's, with the game in it) stays above other windows
+    // (Dolphin's "Keep Window on Top")
+    bool keepOnTop = false;
+    // the mouse cursor over the game: 0 shown when the mouse moves, hidden after 3 s still,
+    // 1 always shown, 2 never shown (Dolphin's "Show Mouse Cursor"; the Wii Remote pointer is
+    // the game's own drawing)
+    int mouseCursor = 0;
+    // GameCube / Wii picture shape: 0 auto (the game's: Widescreen on = 16:9, off = 4:3),
+    // 1 force 16:9, 2 force 4:3, 3 stretch to the window (Dolphin's Aspect Ratio)
+    int aspectRatio = 0;
     bool widescreen = true;
     int anisotropy = 1;          // forced anisotropic filtering (1 = as the game sets it)
     bool asyncShaders = true;    // compile new shaders in the background (no hitches)

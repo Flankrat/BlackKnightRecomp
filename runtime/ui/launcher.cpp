@@ -1496,6 +1496,9 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         io.ConfigViewportsNoAutoMerge = HubGame_Embedded() || forceOwnWindows;
         if (int fs = HubGame_TakeFullscreenRequest(); fs >= 0) UiWindow_SetFullscreen(fs == 1);
         if (!HubGame_Embedded() && UiWindow_Fullscreen()) UiWindow_SetFullscreen(false);   // (its game ended)
+        // the game inside has Keep window on top: this window is, while it plays
+        static bool onTop = false;
+        if (HubGame_OnTop() != onTop) UiWindow_SetOnTop(onTop = HubGame_OnTop());
         ImGui_ImplDX11_NewFrame();
         UiBackend_NewFrame();
         if (shot) ShotKeys();

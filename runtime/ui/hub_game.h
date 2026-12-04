@@ -34,6 +34,9 @@ void* HubGame_Window();
 // The game asked for fullscreen on (1) or off (0) since the last call (-1: no), when inside
 // the hub's window (its F11 / Alt+Enter / the setting: the hub's window goes fullscreen)
 int HubGame_TakeFullscreenRequest();
+// Inside the hub's window, the game's Display > Keep window on top is on: the hub keeps its
+// window above the others while it plays (the game's own window does that itself otherwise)
+bool HubGame_OnTop();
 
 // The hub saved settings / a controller mapping: a playing game takes them over
 void HubGame_SettingsChanged();

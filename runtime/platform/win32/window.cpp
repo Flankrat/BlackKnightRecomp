@@ -21,6 +21,45 @@ static std::atomic<bool> s_resized{ false };
 static bool s_fullscreen = false;   // window thread only
 constexpr UINT WM_APP_FULLSCREEN = WM_APP + 1;   // wParam: 1 fullscreen, 0 windowed
 constexpr UINT WM_APP_WINDOWSIZE = WM_APP + 2;   // wParam: width, lParam: height
+constexpr UINT WM_APP_DISPLAY = WM_APP + 3;      // Window_ApplyDisplay
+constexpr UINT_PTR kCursorTimer = 1;
+
+// Display > Mouse cursor (Config::mouseCursor), as Dolphin's "Show Mouse Cursor" (On Movement /
+// Always / Never; its render widget hides it after 3 s still). Window thread only.
+static ULONGLONG s_lastMove = 0;     // when the mouse last moved over the window
+static POINT s_lastPos{ -1, -1 };
+static bool s_cursorShown = false;   // the arrow is showing over the window
+
+static bool CursorWanted()
+{
+    int mode = g_config.mouseCursor;
+    return mode == 1 || (mode == 0 && GetTickCount64() - s_lastMove < 3000);
+}
+
+static void ShowCursorNow(bool show)
+{
+    SetCursor(show ? LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)) : nullptr);   // (32512: the arrow)
+    s_cursorShown = show;
+}
+
+// the mouse is over the window's client area (not over a window in front of it)
+static bool CursorOverClient(HWND hwnd)
+{
+    POINT pt;
+    if (!GetCursorPos(&pt) || WindowFromPoint(pt) != hwnd) return false;
+    ScreenToClient(hwnd, &pt);
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    return PtInRect(&rc, pt) != FALSE;
+}
+
+// Keep window on top: our own window, or (inside the hub) the hub's
+static void ApplyOnTop(HWND hwnd)
+{
+    bool on = g_config.keepOnTop;
+    if (s_parent) Platform_ParentSend(on ? "@@hub ontop 1" : "@@hub ontop 0");
+    else SetWindowPos(hwnd, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
 
 // borderless fullscreen on the window's monitor, or back to the saved window rect
 static void SetFullscreen(HWND hwnd, bool on)
@@ -93,13 +132,30 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         break;
     case WM_SETCURSOR:
-        // the game draws its own Wii Remote pointer: no mouse cursor over its window
+        // over the picture: the arrow or none (Display > Mouse cursor; the game draws its own
+        // Wii Remote pointer). Windows asks this on every mouse move over the window.
         if (LOWORD(lp) == HTCLIENT)
         {
-            SetCursor(nullptr);
+            POINT pt;
+            if (HIWORD(lp) == WM_MOUSEMOVE && GetCursorPos(&pt) && (pt.x != s_lastPos.x || pt.y != s_lastPos.y))
+            {
+                // (Windows also sends a "move" when nothing moved, e.g. a window changing below
+                // the mouse: only a real move shows the cursor)
+                s_lastPos = pt;
+                s_lastMove = GetTickCount64();
+            }
+            ShowCursorNow(CursorWanted());
             return TRUE;
         }
         break;
+    case WM_TIMER:
+        // the mouse stood still for 3 s: hide the arrow (no message comes by itself for that)
+        if (wp == kCursorTimer && s_cursorShown && !CursorWanted() && CursorOverClient(hwnd)) ShowCursorNow(false);
+        return 0;
+    case WM_APP_DISPLAY:
+        ApplyOnTop(hwnd);
+        if (CursorOverClient(hwnd)) ShowCursorNow(CursorWanted());
+        return 0;
     case WM_APP_FULLSCREEN:
         SetFullscreen(hwnd, wp != 0);
         return 0;
@@ -178,6 +234,11 @@ static void WindowThread(WindowParams* p)
                                r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
         if (s_hwnd && p->fullscreen) SetFullscreen(s_hwnd, true);
     }
+    if (s_hwnd)
+    {
+        SetTimer(s_hwnd, kCursorTimer, 250, nullptr);   // (hides the cursor once the mouse stands still)
+        ApplyOnTop(s_hwnd);
+    }
     p->ready = s_hwnd ? 1 : -1;
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0)
@@ -219,6 +280,8 @@ void Window_SetFullscreen(bool on) { if (s_hwnd) PostMessageW(s_hwnd, WM_APP_FUL
 void Window_SetSize(int w, int h) { if (s_hwnd) PostMessageW(s_hwnd, WM_APP_WINDOWSIZE, (WPARAM)w, (LPARAM)h); }
 
 void Window_SetParent(void* parent) { s_parent = (HWND)parent; }
+
+void Window_ApplyDisplay() { if (s_hwnd) PostMessageW(s_hwnd, WM_APP_DISPLAY, 0, 0); }
 
 bool Window_Focused()
 {

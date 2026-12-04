@@ -184,11 +184,18 @@ void Video_Present(ID3D11ShaderResourceView* srv, float u0, float v0, float u1, 
     g_ctx->ClearRenderTargetView(target, black);
     if (srv)
     {
-        // letterbox to target aspect
-        float aspect = g_videoConfig.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
+        // letterbox to the picture's shape (Display > GameCube / Wii > Aspect ratio, as
+        // Dolphin's AspectMode, VideoCommon/VideoConfig.h: Auto follows the game's widescreen
+        // setting, Force 16:9 / 4:3, or Stretch fills the window)
+        int mode = g_videoConfig.aspectRatio;
+        bool wide = mode == 1 || (mode == 0 && g_videoConfig.widescreen);
+        float aspect = wide ? 16.0f / 9.0f : 4.0f / 3.0f;
         float dw = w, dh = h;
-        if (w / h > aspect) dw = h * aspect;
-        else dh = w / aspect;
+        if (mode != 3)
+        {
+            if (w / h > aspect) dw = h * aspect;
+            else dh = w / aspect;
+        }
         float x0 = (w - dw) / 2, y0 = (h - dh) / 2;
         float cb[8] = { u0, v0, u1, v1,
                         x0 / w * 2 - 1, 1 - y0 / h * 2, (x0 + dw) / w * 2 - 1, 1 - (y0 + dh) / h * 2 };

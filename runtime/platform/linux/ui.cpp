@@ -78,6 +78,11 @@ void UiWindow_SetFullscreen(bool on)
 
 bool UiWindow_Fullscreen() { return s_launcher && (SDL_GetWindowFlags(s_launcher) & SDL_WINDOW_FULLSCREEN); }
 
+void UiWindow_SetOnTop(bool on)
+{
+    if (s_launcher) SDL_SetWindowAlwaysOnTop(s_launcher, on);
+}
+
 void UiWindow_Destroy()
 {
     if (s_launcher) SDL_DestroyWindow(s_launcher);

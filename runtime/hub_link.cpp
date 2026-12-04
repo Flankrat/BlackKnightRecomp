@@ -48,7 +48,14 @@ void ReloadConfig()
         c.windowHeight = n.windowHeight;
         Video_SetWindowSize(c.windowWidth, c.windowHeight);
     }
-    if (n.vsync != o.vsync || n.anisotropy != o.anisotropy || n.asyncShaders != o.asyncShaders) frame = true;
+    if (n.vsync != o.vsync || n.anisotropy != o.anisotropy || n.asyncShaders != o.asyncShaders || n.aspectRatio != o.aspectRatio)
+        frame = true;
+    if (n.keepOnTop != o.keepOnTop || n.mouseCursor != o.mouseCursor)
+    {
+        c.keepOnTop = n.keepOnTop;
+        c.mouseCursor = n.mouseCursor;
+        Window_ApplyDisplay();
+    }
     c.rumble = n.rumble;
     c.remoteSpeaker = n.remoteSpeaker;
     c.pauseOnFocusLoss = n.pauseOnFocusLoss;
@@ -158,7 +165,9 @@ void HubLink_OnFrame()
     g_config.vsync = n.vsync;
     g_config.anisotropy = n.anisotropy;
     g_config.asyncShaders = n.asyncShaders;
+    g_config.aspectRatio = n.aspectRatio;
     g_videoConfig.vsync = n.vsync;
+    g_videoConfig.aspectRatio = n.aspectRatio;   // (Video_Present reads it on this thread)
     g_asyncShaders = n.asyncShaders;
     Renderer_ResetSamplers();
 }

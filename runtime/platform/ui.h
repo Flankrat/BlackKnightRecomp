@@ -27,6 +27,8 @@ void UiWindow_PlaceChild(void* child, int x, int y, int w, int h);
 // The launcher's window borderless fullscreen on its monitor, or back as it was
 void UiWindow_SetFullscreen(bool on);
 bool UiWindow_Fullscreen();
+// The launcher's window above all others (a game inside it has Keep window on top), or not
+void UiWindow_SetOnTop(bool on);
 
 // ---------------------------------------------------------------- the desktop
 // Opens a web page in the default browser, or a folder in the file manager.

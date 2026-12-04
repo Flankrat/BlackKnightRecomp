@@ -181,6 +181,15 @@ void DisplayGeneral(SettingsHost host)
         c.windowHeight = sizes[sizeIdx][1];
         Changed(host, false);
     }
+    Check(host, "Keep window on top", c.keepOnTop, false,
+          "The game's window stays above other windows (with the game in the main window, the main window does).");
+    // as Dolphin's "Show Mouse Cursor"
+    const int cursors[] = { 0, 1, 2 };
+    const char* cursorNames[] = { "On movement", "Always", "Never" };
+    if (Combo(host, "Mouse cursor", c.mouseCursor, cursors, cursorNames, 3, false,
+              "The mouse cursor over the game. On movement: shown while the mouse moves, hidden after 3 seconds still. "
+              "(The Wii Remote pointer is the game's own.)"))
+        Changed(host, false);
     ImGui::SeparatorText("Presentation");
     Check(host, "VSync", c.vsync, false, "Wait for the monitor's refresh. The game paces itself, so this is only needed against tearing.");
 }
@@ -192,6 +201,12 @@ void DisplayGcWii(SettingsHost host)
     ImGui::SeparatorText("Picture");
     Check(host, "Widescreen (16:9)", c.widescreen, true,
           UiWii() && !UiGameCube() ? "16:9 like the Wii's widescreen setting. Off: 4:3." : "16:9 widescreen. Off: 4:3 like the original.");
+    // the shape the picture is shown in, apart from what the game draws (Dolphin's Aspect Ratio)
+    const int aspects[] = { 0, 1, 2, 3 };
+    const char* aspectNames[] = { "Auto", "Force 16:9", "Force 4:3", "Stretch to window" };
+    if (Combo(host, "Aspect ratio", c.aspectRatio, aspects, aspectNames, 4, false,
+              "The picture's shape on screen. Auto: 16:9 with Widescreen on, else 4:3. Stretch fills the window."))
+        Changed(host, false);
     // only games with a frame-rate patch (game_addrs.txt FrameRateTarget) can change it;
     // shown while the game isn't known yet, and in the global settings (every game's)
     if (g_uiAllConsoles || !g_gameAddrs || GameAddr(GA::FrameRateTarget))

@@ -17,6 +17,7 @@ static std::atomic<int> s_pixelW{ 0 }, s_pixelH{ 0 };
 static std::atomic<int> s_mouseX{ -1 }, s_mouseY{ -1 };
 static std::atomic<bool> s_mouseInside{ false };
 static int s_windowW = 1, s_windowH = 1;   // in window coordinates (mouse), main thread
+static uint64_t s_lastMove = 0;            // SDL_GetTicks of the last mouse move, main thread
 
 static void UpdateSize()
 {
@@ -48,7 +49,7 @@ static void CreateOnMain(void* userdata)
         return;
     }
     Sdl_SetAppIcon(s_window);
-    SDL_HideCursor();   // the game draws its own Wii Remote pointer
+    if (g_config.keepOnTop) SDL_SetWindowAlwaysOnTop(s_window, true);
     UpdateSize();
     s_focused = (SDL_GetWindowFlags(s_window) & SDL_WINDOW_INPUT_FOCUS) != 0;
     p->ok = true;
@@ -84,6 +85,14 @@ static void SetFullscreenOnMain(void* on)
 void Window_SetParent(void*) {}
 
 void Window_SetFullscreen(bool on) { SDL_RunOnMainThread(SetFullscreenOnMain, on ? (void*)1 : nullptr, false); }
+
+// Display > Keep window on top (the mouse cursor setting is read by the event loop)
+static void ApplyDisplayOnMain(void*)
+{
+    if (s_window) SDL_SetWindowAlwaysOnTop(s_window, g_config.keepOnTop);
+}
+
+void Window_ApplyDisplay() { SDL_RunOnMainThread(ApplyDisplayOnMain, nullptr, false); }
 
 static int s_requestW, s_requestH;
 static void SetSizeOnMain(void*)
@@ -147,6 +156,7 @@ static void HandleEvent(const SDL_Event& e)
         s_mouseX = (int)e.motion.x;
         s_mouseY = (int)e.motion.y;
         s_mouseInside = true;
+        s_lastMove = SDL_GetTicks();
         break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
         s_mouseInside = false;
@@ -176,7 +186,7 @@ static void HandleEvent(const SDL_Event& e)
 
 void Window_RunEventLoop()
 {
-    bool cursorHidden = false;
+    int cursorShown = -1;   // what was last applied (-1: nothing yet)
     for (;;)
     {
         SDL_Event e;
@@ -185,11 +195,18 @@ void Window_RunEventLoop()
             HandleEvent(e);
             while (SDL_PollEvent(&e)) HandleEvent(e);
         }
-        // the game draws its own pointer: no mouse cursor over its window
-        if (s_window && !cursorHidden)
+        // Display > Mouse cursor (as Dolphin's: shown while the mouse moves and 3 s after,
+        // always, or never; the game draws its own Wii Remote pointer)
+        if (s_window)
         {
-            cursorHidden = true;
-            SDL_HideCursor();
+            int mode = g_config.mouseCursor;
+            int show = mode == 1 || (mode == 0 && SDL_GetTicks() - s_lastMove < 3000);
+            if (show != cursorShown)
+            {
+                cursorShown = show;
+                if (show) SDL_ShowCursor();
+                else SDL_HideCursor();
+            }
         }
     }
 }
