@@ -10,8 +10,10 @@
 #include "../input/hotkeys.h"
 #include "hub_game.h"
 #include "../input/wiimote_real.h"
+#include "../input/gc_adapter.h"
 #include "../config.h"
 #include "../platform/bluetooth.h"
+#include "../platform/platform.h"
 
 #include <imgui.h>
 
@@ -341,29 +343,89 @@ void MappingWindow()
     if (!open) CloseMapping();
 }
 
-// One section of the Controllers window: four ports of a kind, each with its Configure button
-void PortSection(const char* heading, const ControllerKind& k, const char* name, const char* port)
+// The GameCube ports, as Dolphin's: each one's device (a controller made from this player's PC
+// controller, the real one in that port of a GameCube Controller Adapter for Wii U, or none;
+// config.ini controllerN, shared with the Wii Remotes below and the settings' Input tab)
+void GameCubeSection()
 {
-    ImGui::SeparatorText(heading);
-    ImGui::PushID(k.id);
+    const ControllerKind& k = GcPad_Kind();
+    ImGui::SeparatorText("GameCube Controllers");
+    ImGui::PushID("gc");
+    // the adapter: whether one is plugged in (looked up every few seconds: it walks the
+    // system's device list); while a game plays it has it open and says which ports are in use
+    static uint64_t nextLook = 0;
+    static bool plugged = false;
+    if (Platform_TickMs() >= nextLook)
+    {
+        nextLook = Platform_TickMs() + 3000;
+        plugged = GcAdapter_Plugged();
+    }
+    int adapterPorts = HubGame_Running() ? HubGame_AdapterPorts() : -1;
     for (int i = 0; i < 4; i++)
     {
         ImGui::PushID(i);
-        const Mapping& m = Mapping_Port(k, i);
-        ImGui::Text("%s %d", port, i + 1);
+        int& type = g_config.controllerType[i];
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("Port %d", i + 1);
         ImGui::SameLine(ImGui::GetFontSize() * 6);
-        ImGui::TextDisabled("%s (%s)", name, m.custom ? "own mapping" : "built-in mapping");
+        struct Choice { int value; const char* name; };
+        std::vector<Choice> choices = { { 0, "Auto (by game)" }, { 1, "Standard Controller" },
+                                        { 5, "GameCube Adapter for Wii U" }, { 4, "None" } };
+        // a player set to a Wii Remote keeps that choice listed
+        if (type == 2) choices.push_back({ 2, "Wii Remote (emulated)" });
+        if (type == 3) choices.push_back({ 3, "Real Wii Remote" });
+        const char* current = "?";
+        for (const Choice& c : choices)
+            if (c.value == type) current = c.name;
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
+        if (ImGui::BeginCombo("##device", current))
+        {
+            for (const Choice& c : choices)
+                if (ImGui::Selectable(c.name, c.value == type) && c.value != type)
+                {
+                    type = c.value;
+                    Config_Save();
+                    HubGame_SettingsChanged();   // (a playing game takes it over)
+                }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Auto: the game decides (a GameCube controller in GameCube games and Wii games played with "
+                              "one, else a Wii Remote); a controller on the GameCube adapter's port %d is used first.\n"
+                              "Standard Controller: made from this player's PC controller (Configure).\n"
+                              "GameCube Adapter for Wii U: the real controller in port %d of the adapter, as it is.\n"
+                              "None: the game sees no controller in this port.",
+                              i + 1, i + 1);
+        ImGui::SameLine();
+        if (type == 5)
+        {
+            if (adapterPorts >= 0)
+                ImGui::TextDisabled((adapterPorts >> i) & 1 ? "(controller plugged in)" : "(no controller in this port)");
+            else
+                ImGui::TextDisabled(plugged ? "(adapter found)" : "(no adapter found)");
+        }
+        else if (type == 4)
+            ImGui::TextDisabled("(no controller)");
+        else if (type == 2 || type == 3)
+            ImGui::TextDisabled("(a Wii Remote: below)");
+        else
+            ImGui::TextDisabled("(%s)", Mapping_Port(k, i).custom ? "own mapping" : "built-in mapping");
         ImGui::SameLine(ImGui::GetFontSize() * 29);
+        ImGui::BeginDisabled(type >= 2);
         if (ImGui::Button("Configure"))
         {
             CloseMapping();
             s_mapKind = &k;
             s_mapPort = i;
         }
+        ImGui::EndDisabled();
         ImGui::PopID();
     }
+    if (plugged)
+        ImGui::TextDisabled("Adapter: switch it to Wii U mode; plug in both USB plugs for rumble.");
     ImGui::PopID();
 }
+
 // The Wii Remotes, as Dolphin's: each one's source (emulated from a PC controller, a real
 // remote, or none; config.ini controllerN, shared with the settings' Input tab), and the
 // real remotes' Bluetooth buttons: Pair Up, Refresh, Continuous Scanning
@@ -384,6 +446,7 @@ void WiiSection()
         struct Choice { int value; const char* name; };
         std::vector<Choice> choices = { { 0, "Auto (by game)" }, { 2, "Emulated Wii Remote" }, { 3, "Real Wii Remote" }, { 4, "None" } };
         if (type == 1) choices.insert(choices.begin() + 1, { 1, "GameCube controller" });
+        if (type == 5) choices.insert(choices.begin() + 1, { 5, "GameCube Adapter" });
         const char* current = "?";
         for (const Choice& c : choices)
             if (c.value == type) current = c.name;
@@ -426,7 +489,7 @@ void WiiSection()
                                 kExt[(int)WiiExt_Choice(i)]);
         }
         ImGui::SameLine(ImGui::GetFontSize() * 29);
-        ImGui::BeginDisabled(type == 3 || type == 4 || type == 1);
+        ImGui::BeginDisabled(type == 3 || type == 4 || type == 1 || type == 5);
         if (ImGui::Button("Configure"))
         {
             CloseMapping();
@@ -519,7 +582,7 @@ void ControllersUI_Draw(bool* open)
         if (ImGui::Begin("Controllers", open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse |
                                                   ImGuiWindowFlags_AlwaysAutoResize))
         {
-            PortSection("GameCube Controllers", GcPad_Kind(), "Standard Controller", "Port");
+            GameCubeSection();
             ImGui::Spacing();
             WiiSection();
         }

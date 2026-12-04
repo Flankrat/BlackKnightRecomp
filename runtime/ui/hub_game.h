@@ -37,6 +37,9 @@ int HubGame_TakeFullscreenRequest();
 // Inside the hub's window, the game's Display > Keep window on top is on: the hub keeps its
 // window above the others while it plays (the game's own window does that itself otherwise)
 bool HubGame_OnTop();
+// The playing game's GameCube Controller Adapter for Wii U: a bit per port with a controller
+// plugged in (port 1 = bit 0), or -1 when it has no adapter open (or no game plays)
+int HubGame_AdapterPorts();
 
 // The hub saved settings / a controller mapping: a playing game takes them over
 void HubGame_SettingsChanged();

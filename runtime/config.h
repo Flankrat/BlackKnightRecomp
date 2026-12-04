@@ -59,7 +59,10 @@ struct Config
     // what each PC controller (player 1-4) is to the game: 0 auto (a GameCube controller
     // in games that read one, else a Wii Remote + Nunchuk), 1 GameCube controller,
     // 2 Wii Remote + Nunchuk emulated from this controller, 3 a real Wii Remote
-    // (input/wiimote_real.cpp), 4 none (the game sees no controller for this player).
+    // (input/wiimote_real.cpp), 4 none (the game sees no controller for this player),
+    // 5 the real GameCube controller in this port of a GameCube Controller Adapter for Wii U
+    // (input/gc_adapter.h; Auto also uses one plugged into the adapter in games played with a
+    // GameCube controller).
     // One device each, so a controller never counts as two players.
     int controllerType[4] = { 0, 0, 0, 0 };
     // a mapping profile (Options > Controllers, profiles/<kind>/<name>.ini) each player's
@@ -90,7 +93,7 @@ struct Config
 
 extern Config g_config;
 
-extern const char* const kControllerTypes[5];   // config.ini names of Config::controllerType
+extern const char* const kControllerTypes[6];   // config.ini names of Config::controllerType
 extern const char* const kBindActions[12];
 extern const char* const kKeyActions[21];   // config.ini names of Config::keys
 

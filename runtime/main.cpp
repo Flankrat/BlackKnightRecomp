@@ -296,5 +296,7 @@ int main(int argc, char** argv)
     s_profDur = profDur;
     { extern void Hotkeys_Start(const std::string&); Hotkeys_Start(gameId); }   // input/hotkeys.h
     if (hubChild) { extern void HubLink_Start(); HubLink_Start(); }
+    // the GameCube Controller Adapter for Wii U, if one is (or gets) plugged in (input/gc_adapter.h)
+    { extern void GcAdapter_Start(); GcAdapter_Start(); }
     Platform_RunGame(RunGame);
 }

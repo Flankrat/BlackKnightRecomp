@@ -4,6 +4,7 @@
 #include "log.h"
 #include "gx/video.h"
 #include "input/gamepad.h"
+#include "input/gc_adapter.h"
 #include "input/hotkeys.h"
 #include "input/mapping.h"
 #include "input/gc_mapping.h"
@@ -143,6 +144,10 @@ void Thread()
             for (int c = 0; c < 4; c++)
                 if (Gamepad_Type(c) == PadType::RealWiiRemote)
                     Platform_ParentSend(std::format("@@hub wiimote {} {} {}", c, WiimoteReal_Battery(c), (int)WiimoteReal_Extension(c)));
+            // the GameCube adapter: open or not, and its ports with a controller
+            int ports = 0;
+            for (int p = 0; p < 4; p++) ports |= GcAdapter_PortConnected(p) ? 1 << p : 0;
+            Platform_ParentSend(std::format("@@hub gcadapter {} {}", GcAdapter_Open() ? 1 : 0, ports));
         }
         std::this_thread::sleep_for(milliseconds(30));
     }

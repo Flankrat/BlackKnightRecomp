@@ -34,6 +34,10 @@ bool Gamepad_IsConnected(int index);
 // (the controller stays usable for the settings).
 enum class PadType { GameCube, WiiRemote, RealWiiRemote, None };
 PadType Gamepad_Type(int index);
+// This GameCube port reads a real controller on the GameCube Controller Adapter for Wii U
+// (input/gc_adapter.h): set to it (config controllerN = gc_adapter), or Auto on a game played
+// with a GameCube controller while the adapter has one in that port. Never under a TAS.
+bool Gamepad_FromAdapter(int index);
 bool Gamepad_RumbleAllowed();   // a person is playing: no input script, window focused
 void Gamepad_StopRumble();      // all motors off
 void Gamepad_ReloadBindings();  // config.ini bindings changed (settings UI)

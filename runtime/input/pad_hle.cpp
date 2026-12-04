@@ -4,6 +4,7 @@
 // state from pad_status.cpp. A game whose game_addrs.txt doesn't list them talks to the
 // serial interface instead, which has the same controllers (runtime/hw/si.cpp).
 #include "pad_status.h"
+#include "gc_adapter.h"
 #include "gc_mapping.h"
 #include "../config.h"
 #include "../game.h"
@@ -12,6 +13,9 @@
 #include "../kernel/memory.h"
 #include "../log.h"
 #include "../platform/input.h"
+
+#include <algorithm>
+#include <cstring>
 
 namespace
 {
@@ -25,6 +29,7 @@ PadType Gamepad_Type(int index)
     if (t == 2) return PadType::WiiRemote;
     if (t == 3) return PadType::RealWiiRemote;
     if (t == 4) return PadType::None;
+    if (t == 5) return PadType::GameCube;   // a real one, on the adapter (Gamepad_FromAdapter)
     // auto: a GameCube game's controller (through the PAD stand-ins below, or the serial
     // interface, hw/si.cpp); on a Wii game a Wii Remote, which every Wii game takes, unless
     // its recipe says players use a GameCube controller (GameInfo::gameCubeController, Brawl).
@@ -32,6 +37,39 @@ PadType Gamepad_Type(int index)
     // and showed "Communications with the Wii Remote have been interrupted" when Auto went by it.
     const GameInfo* game = Game_Current();
     return (g_isGameCube || (game && game->gameCubeController)) ? PadType::GameCube : PadType::WiiRemote;
+}
+
+bool Gamepad_FromAdapter(int index)
+{
+    if (Gamepad_Scripted()) return false;   // (a TAS plays with its own input)
+    int t = g_config.controllerType[index & 3];
+    if (t == 5) return true;
+    return t == 0 && Gamepad_Type(index) == PadType::GameCube && GcAdapter_PortConnected(index & 3);
+}
+
+// One port's PADStatus from the adapter's controller, as the PAD library makes it: sticks and
+// triggers measured from where they rested when it was plugged in (its origin), as signed
+// values for the sticks (the SDK's PADClamp is the game's own business)
+static bool FillFromAdapter(int chan, uint8_t raw[PADST_SIZE])
+{
+    GcAdapterPad now, origin;
+    memset(raw, 0, PADST_SIZE);
+    if (!GcAdapter_Read(chan, now, origin))
+    {
+        raw[PADST_ERR] = (uint8_t)GCPAD_ERR_NO_CONTROLLER;
+        return false;
+    }
+    auto rel = [](uint8_t v, uint8_t o) { return (uint8_t)(int8_t)std::clamp((int)v - (int)o, -128, 127); };
+    raw[PADST_BUTTON] = (uint8_t)(now.buttons >> 8);
+    raw[PADST_BUTTON + 1] = (uint8_t)now.buttons;
+    raw[PADST_STICK_X] = rel(now.x, origin.x);
+    raw[PADST_STICK_Y] = rel(now.y, origin.y);
+    raw[PADST_SUBSTICK_X] = rel(now.cx, origin.cx);
+    raw[PADST_SUBSTICK_Y] = rel(now.cy, origin.cy);
+    raw[PADST_TRIGGER_L] = (uint8_t)std::max(0, (int)now.l - (int)origin.l);
+    raw[PADST_TRIGGER_R] = (uint8_t)std::max(0, (int)now.r - (int)origin.r);
+    raw[PADST_ERR] = (uint8_t)GCPAD_ERR_NONE;
+    return true;
 }
 
 // BOOL PADInit(void): nothing to set up
@@ -50,6 +88,16 @@ PPC_OVERRIDE(PADRead)
     uint32_t answered = 0;
     for (int chan = 0; chan < 4; chan++)
     {
+        // a real controller on the GameCube adapter: as it is, no mapping
+        if (Gamepad_FromAdapter(chan))
+        {
+            uint8_t raw[PADST_SIZE];
+            bool on = FillFromAdapter(chan, raw);
+            if (st)
+                for (uint32_t i = 0; i < PADST_SIZE; i++) Write8(st + chan * PADST_SIZE + i, raw[i]);
+            if (on) answered |= 0x80000000u >> chan;
+            continue;
+        }
         GamepadState pad;
         // only controllers set to (or defaulting to) GameCube are plugged into a port
         bool connected = GcMapping_PortConnected(chan) && Gamepad_Type(chan) == PadType::GameCube;
@@ -78,6 +126,7 @@ PPC_OVERRIDE(PADControlMotor)
     if (s_motor[chan] != on)
     {
         s_motor[chan] = on;
-        Pad_SetRumble(chan, on ? 30000 : 0, on ? 20000 : 0);
+        if (Gamepad_FromAdapter(chan)) GcAdapter_SetRumble(chan, on);   // the real controller's motor
+        else Pad_SetRumble(chan, on ? 30000 : 0, on ? 20000 : 0);
     }
 }

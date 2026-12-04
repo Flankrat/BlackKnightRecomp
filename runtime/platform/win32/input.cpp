@@ -64,6 +64,9 @@ bool Init()
     // real Wii Remotes are driven by the engine itself (input/wiimote_real.cpp); SDL's own
     // Wii driver would open them too and change their report mode
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_WII, "0");
+    // so is the GameCube Controller Adapter for Wii U (input/gc_adapter.cpp): SDL's driver would
+    // make its controllers PC controllers too, players twice over
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_GAMECUBE, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_WGI, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_GAMEINPUT, "0");

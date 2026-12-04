@@ -18,6 +18,7 @@ void* s_parent = nullptr;     // the window it renders in (nullptr: its own)
 void* s_window = nullptr;     // its window, inside s_parent
 int s_fullscreenRequest = -1;
 bool s_onTop = false;         // the game's Keep window on top (inside the hub: the hub's window)
+int s_adapterPorts = -1;      // the GameCube adapter's ports with a controller (-1: no adapter open)
 std::string s_status, s_scan, s_lastEnd;
 
 // One line the game wrote: its status lines, and the log's frame rate line
@@ -33,6 +34,11 @@ void Handle(const std::string& line)
         else if (rest.rfind("window ", 0) == 0) s_window = (void*)(uintptr_t)strtoull(rest.c_str() + 7, nullptr, 10);
         else if (rest == "fullscreen 1" || rest == "fullscreen 0") s_fullscreenRequest = rest.back() == '1';
         else if (rest == "ontop 1" || rest == "ontop 0") s_onTop = rest.back() == '1';
+        else if (rest.rfind("gcadapter ", 0) == 0)
+        {
+            int open = 0, mask = 0;
+            if (sscanf(rest.c_str() + 10, "%d %d", &open, &mask) == 2) s_adapterPorts = open ? mask : -1;
+        }
         else if (rest.rfind("wiimote ", 0) == 0)
         {
             int c = 0, battery = -1, ext = 0;
@@ -60,6 +66,7 @@ bool HubGame_Start(const std::filesystem::path& data, void* parentWindow, std::s
     s_window = nullptr;
     s_fullscreenRequest = -1;
     s_onTop = false;
+    s_adapterPorts = -1;
     s_child = Platform_StartChildPiped(Platform_ExePath(), args, Platform_ExeDir(), error);
     if (!s_child) return false;
     s_data = data;
@@ -133,6 +140,7 @@ const std::string& HubGame_LastEnd() { return s_lastEnd; }
 
 bool HubGame_Embedded() { return s_child && s_parent; }
 bool HubGame_OnTop() { return HubGame_Embedded() && s_onTop; }
+int HubGame_AdapterPorts() { return s_child ? s_adapterPorts : -1; }
 void* HubGame_Window() { return s_child ? s_window : nullptr; }
 
 int HubGame_TakeFullscreenRequest()

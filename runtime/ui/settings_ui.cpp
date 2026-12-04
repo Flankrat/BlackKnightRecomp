@@ -404,14 +404,18 @@ void InputTab(SettingsHost host)
     bool readsPad = g_gameAddrs ? GameAddr(GA::PADRead) != 0 : true;
     bool gcPad = UiGameCube() || (UiWii() && readsPad);
     bool wiiRemote = UiWii();
-    int types[5], n = 0;
-    const char* typeNames[5];
+    int types[6], n = 0;
+    const char* typeNames[6];
     auto offer = [&](int id, const char* name) { types[n] = id; typeNames[n++] = name; };
     // Auto: as Gamepad_Type (input/pad_hle.cpp): a Wii game's is a Wii Remote unless its
     // recipe says players use a GameCube controller
     bool autoGc = UiGameCube() || (UiWii() && UiGame() && UiGame()->gameCubeController);
     offer(0, autoGc ? "Auto (GameCube controller)" : "Auto (Wii Remote + Nunchuk)");
-    if (gcPad) offer(1, "GameCube controller");
+    if (gcPad)
+    {
+        offer(1, "GameCube controller");
+        offer(5, "GameCube Adapter for Wii U");
+    }
     if (wiiRemote)
     {
         offer(2, "Wii Remote + Nunchuk (emulated)");
@@ -419,7 +423,9 @@ void InputTab(SettingsHost host)
     }
     offer(4, "None");
     std::string help = "What this controller is to the game.";
-    if (gcPad) help += " GameCube: the game's GameCube controller controls.";
+    if (gcPad)
+        help += " GameCube: the game's GameCube controller controls. GameCube Adapter for Wii U: the real GameCube "
+                "controller in this port of the adapter, as it is (Auto uses it too when one is plugged in).";
     if (wiiRemote)
         help += " Wii Remote (emulated): a Wii Remote with Nunchuk made from this controller, motion from the sticks. "
                 "Real Wii Remote: an actual remote, connected in Options > Controllers, paired in the system's Bluetooth "

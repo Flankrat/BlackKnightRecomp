@@ -17,10 +17,16 @@
 namespace
 {
 // SDL's own joystick driver for Wii Remotes would open the same devices and change
-// their report mode; the engine drives real remotes itself (input/wiimote_real.cpp).
+// their report mode; the engine drives real remotes itself (input/wiimote_real.cpp). The same
+// for the GameCube Controller Adapter for Wii U (input/gc_adapter.cpp): SDL's driver would
+// make its controllers PC controllers too, players twice over.
 struct DisableSdlWiiDriver
 {
-    DisableSdlWiiDriver() { SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_WII, "0"); }
+    DisableSdlWiiDriver()
+    {
+        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_WII, "0");
+        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_GAMECUBE, "0");
+    }
 } s_disableSdlWiiDriver;
 
 bool InitOnce()

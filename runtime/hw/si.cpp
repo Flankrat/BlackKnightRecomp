@@ -12,6 +12,7 @@
 #include "hw.h"
 #include "../config.h"
 #include "../input/pad_status.h"
+#include "../input/gc_adapter.h"
 #include "../input/gc_mapping.h"
 #include "../log.h"
 #include "../platform/input.h"
@@ -42,6 +43,8 @@ enum { SR_UNRUN = 0, SR_OVRUN = 1, SR_COLL = 2, SR_NOREP = 3, SR_WRST = 4, SR_RD
 
 bool Connected(int ch)
 {
+    // a real controller on the GameCube adapter is in the port while it's plugged into the adapter
+    if (Gamepad_FromAdapter(ch)) return GcAdapter_PortConnected(ch);
     return GcMapping_PortConnected(ch) && Gamepad_Type(ch) == PadType::GameCube;
 }
 
@@ -50,6 +53,11 @@ bool Connected(int ch)
 struct Raw { uint16_t buttons; uint8_t x, y, cx, cy, l, r, a, b; };
 Raw ReadPad(int ch)
 {
+    // the adapter's controller as it is: its raw values (the game's PAD library measures them
+    // from the origin it asked for, below), no analog A/B
+    GcAdapterPad now, origin;
+    if (Gamepad_FromAdapter(ch) && GcAdapter_Read(ch, now, origin))
+        return Raw{ now.buttons, now.x, now.y, now.cx, now.cy, now.l, now.r, 0, 0 };
     GamepadState pad;
     Gamepad_Poll(ch, pad);
     uint8_t st[PADST_SIZE];
@@ -112,7 +120,15 @@ int RunBuffer(int ch, int len)
     }
     case 0x41: case 0x42:   // origin / recalibrate: the resting position (centred sticks)
     {
-        const uint8_t origin[10] = { 0, 0, 0x80, 0x80, 0x80, 0x80, 0, 0, 0, 0 };
+        uint8_t origin[10] = { 0, 0, 0x80, 0x80, 0x80, 0x80, 0, 0, 0, 0 };
+        // a real controller on the adapter: where its sticks and triggers rested when it was
+        // plugged in (as the real controller answers; the game measures from it)
+        GcAdapterPad now, o;
+        if (Gamepad_FromAdapter(ch) && GcAdapter_Read(ch, now, o))
+        {
+            origin[2] = o.x; origin[3] = o.y; origin[4] = o.cx; origin[5] = o.cy;
+            origin[6] = o.l; origin[7] = o.r;
+        }
         memcpy(s_buf, origin, sizeof(origin));
         return 10;
     }
@@ -135,7 +151,8 @@ void SendCommands()
         if (on != s_ch[ch].rumble)
         {
             s_ch[ch].rumble = on;
-            Pad_SetRumble(ch, on ? 30000 : 0, on ? 20000 : 0);
+            if (Gamepad_FromAdapter(ch)) GcAdapter_SetRumble(ch, on);   // the real controller's motor
+            else Pad_SetRumble(ch, on ? 30000 : 0, on ? 20000 : 0);
         }
         bool polled = (s_poll >> (7 - ch)) & 1;   // EN0 is bit 7
         if (!polled) s_ch[ch].mode = (uint8_t)((out >> 8) & 0xFF);
