@@ -145,10 +145,77 @@ class Region:
         return self.game_id
 
 
-# The first release in recipe.json is the reference release (runtime addresses are written down for it)
-REGIONS = [Region(r['game_id'], r['name'], r['ns'], r.get('module'), r.get('modules'), r.get('base'), r.get('launcher'),
-                  r.get('main_entries'))
-           for r in CONFIG['releases']]
+class Executable(Region):
+    """Another program on a release's disc, run in main.dol's place (Zelda: Collector's
+    Edition's games, each a DOL inside a .tgc file that the menu's exec loader starts;
+    runtime/cpu/cpu.cpp). Recompiled like a release of its own, named
+    "<release game ID>~<name>" (the runtime finds the file by that name in the install:
+    files/**/<name>.tgc or .dol), with its own column of game addresses
+    (tools/game_addrs.py finds its SDK functions with tools/sdk_find.py). Recipe release
+    entry "executables": ["zlj_f", ...] or [{"name": ..., "file": "files/zlj_f.tgc"}]."""
+
+    def __init__(self, parent, name, file=None):
+        super().__init__(f'{parent.game_id}~{name}', f'{parent.name} {name}',
+                         f'{parent.ns}_{"".join(c if c.isalnum() else "_" for c in name.lower())}')
+        self.parent = parent
+        self.exec_name = name
+        self.exec_file = file   # path in the install; found by name when None
+
+    def data_dir(self):
+        return self.parent.data_dir()
+
+    def source_file(self):
+        """The executable in the install: the recipe's file, else files/**/<name>.tgc|.dol."""
+        root = self.data_dir()
+        if not root:
+            return None
+        if self.exec_file:
+            return os.path.join(root, *self.exec_file.split('/'))
+        for d, _, names in os.walk(os.path.join(root, 'files')):
+            for n in names:
+                if os.path.splitext(n)[0] == self.exec_name and n.lower().endswith(('.tgc', '.dol')):
+                    return os.path.join(d, n)
+        return None
+
+    def base_dol(self):
+        """The executable's DOL, extracted (from a .tgc: tools/tgc.py) to out/<id>/exec/main.dol."""
+        import tgc
+        src = self.source_file()
+        if not src:
+            raise FileNotFoundError(f'{self.game_id}: no {self.exec_name}.tgc or .dol in the install')
+        out = self.out('exec', 'main.dol')
+        data = tgc.dol_of(src)
+        if not os.path.exists(out) or open(out, 'rb').read() != data:
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, 'wb') as fp:
+                fp.write(data)
+        return out
+
+    def sel(self):
+        return None
+
+    def rso(self):
+        return None
+
+    def module(self):
+        return None
+
+    def dump(self, name):
+        return None
+
+
+def _executables(parent, entries):
+    return [Executable(parent, e) if isinstance(e, str) else Executable(parent, e['name'], e.get('file'))
+            for e in entries or []]
+
+
+# The first release in recipe.json is the reference release (runtime addresses are written down for it).
+# A release's other programs (recipe "executables") follow it.
+REGIONS = []
+for _r in CONFIG['releases']:
+    _region = Region(_r['game_id'], _r['name'], _r['ns'], _r.get('module'), _r.get('modules'), _r.get('base'),
+                     _r.get('launcher'), _r.get('main_entries'))
+    REGIONS += [_region] + _executables(_region, _r.get('executables'))
 REFERENCE = REGIONS[0]
 
 

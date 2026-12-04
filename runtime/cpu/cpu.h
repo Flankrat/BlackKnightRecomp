@@ -48,7 +48,8 @@ void Interp_RunVector(PPCContext& ctx, uint8_t* base, uint32_t entry);
 // Drops the interpreter's copy of an instruction cache line (~0u: all of them); interpreter.cpp
 void Interp_ICacheInvalidate(uint32_t ea);
 // Another program (a disc's second executable) is in main.dol's place: main.dol's
-// recompiled code isn't used for it (cpu.cpp)
+// recompiled code isn't used for it (cpu.cpp; it is interpreted, or is a recompiled
+// executable of the release's)
 bool Cpu_MainReplaced();
 
 void Timebase_Init();

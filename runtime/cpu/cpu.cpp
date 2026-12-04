@@ -312,29 +312,121 @@ void Cpu_SetOriginalCode(uint32_t addr, const uint8_t* data, uint32_t size)
 // OS do that after loading code), main.dol's code in memory is compared with the build's,
 // a sample of its words; when most differ, another program is there and code in main.dol's
 // range is interpreted, until main.dol's own code is back.
+// Such programs can be recompiled too (a recipe's "executables", tools/regions.py
+// Executable): then the one found in memory is switched to, its code running recompiled
+// like main.dol's. Only a program none of the builds matches is interpreted.
 static bool s_mainCheck = false;      // check main.dol's code on the next lookup
-static bool s_mainReplaced = false;   // another program is in its place
+static bool s_mainReplaced = false;   // a program no build matches is in its place
 
-static void CheckMainReplaced()
+using CodeText = std::vector<std::pair<uint32_t, std::vector<uint8_t>>>;   // (address, bytes) per text section
+
+// A program that can be in main.dol's place: its code and its text as built. s_origText is
+// the running program's text (swapped in and out with the image's own copy).
+struct ExecImage
+{
+    const PPCRegionCode* code;
+    CodeText text;
+    bool loaded = false;   // its text was read from the disc (main.dol's: at boot)
+};
+static std::vector<ExecImage> s_images;   // [0] main.dol, then the executables
+static size_t s_activeImage = 0;
+
+void Threads_ProgramSwitched();   // kernel/threads.cpp
+
+// The executable's text sections from its file on the disc: files/**/<name>.tgc (a TGC
+// file: magic AE0F38A2, the DOL at the offset in the header's word 0x1C) or <name>.dol.
+// The name is what follows "~" in the code's game ID.
+static void LoadExecText(ExecImage& im)
+{
+    im.loaded = true;
+    namespace fs = std::filesystem;
+    std::string id = im.code->gameId, name = id.substr(id.find('~') + 1);
+    std::error_code ec;
+    fs::path found;
+    for (auto it = fs::recursive_directory_iterator(fs::path(Disc_DataDir()) / "files", ec);
+         it != fs::recursive_directory_iterator() && !ec; it.increment(ec))
+    {
+        std::string stem = it->path().stem().string(), ext = it->path().extension().string();
+        for (char& c : ext) c = (char)tolower((unsigned char)c);
+        if (stem == name && (ext == ".tgc" || ext == ".dol")) { found = it->path(); break; }
+    }
+    if (found.empty()) { LOG_WARN("recompiled program {}: its file isn't on the disc", name); return; }
+    std::vector<uint8_t> f;
+    if (FILE* fp = fopen(found.string().c_str(), "rb"))
+    {
+        fseek(fp, 0, SEEK_END);
+        f.resize((size_t)ftell(fp));
+        fseek(fp, 0, SEEK_SET);
+        f.resize(fread(f.data(), 1, f.size(), fp));
+        fclose(fp);
+    }
+    auto be32 = [&](size_t o) { return o + 4 <= f.size() ? (uint32_t)f[o] << 24 | f[o + 1] << 16 | f[o + 2] << 8 | f[o + 3] : 0u; };
+    size_t dol = be32(0) == 0xAE0F38A2 ? be32(0x1C) : 0;   // a TGC's DOL
+    for (int i = 0; i < 7; i++)   // the text sections
+    {
+        uint32_t off = be32(dol + i * 4), addr = be32(dol + 0x48 + i * 4), size = be32(dol + 0x90 + i * 4);
+        if (size && dol + off + size <= f.size())
+            im.text.push_back({ addr, std::vector<uint8_t>(f.begin() + dol + off, f.begin() + dol + off + size) });
+    }
+    LOG_INFO("recompiled program {}: {} text sections from {}", name, im.text.size(), found.filename().string());
+}
+
+// sampled words of the text that differ from memory, of how many
+static std::pair<uint32_t, uint32_t> TextDiffers(const CodeText& text)
 {
     uint32_t sampled = 0, differ = 0;
-    for (auto& [s, d] : s_origText)
+    for (auto& [s, d] : text)
         for (uint32_t off = 0; off + 4 <= d.size(); off += 64)
         {
             const uint8_t* p = d.data() + off;
-            uint32_t orig = (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
             sampled++;
-            if (ld32n(g_base, s + off) != orig) differ++;
+            if (ld32n(g_base, s + off) != ((uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3])) differ++;
         }
+    return { differ, sampled };
+}
+
+static void UseCodeTable(const PPCRegionCode& code);
+
+static void CheckMainReplaced()
+{
+    auto [differ, sampled] = TextDiffers(s_origText);
     bool replaced = sampled && differ * 2 > sampled;
+    if (replaced && s_images.size() > 1)
+    {
+        // another recompiled program? It is the one whose text is all there (a few words may
+        // differ: code the program patches itself). A program still being loaded matches
+        // none yet: checked again when the loader invalidates the cache for the rest.
+        for (size_t i = 0; i < s_images.size(); i++)
+        {
+            if (i == s_activeImage) continue;
+            ExecImage& im = s_images[i];
+            if (!im.loaded) LoadExecText(im);
+            auto [d, n] = TextDiffers(im.text);
+            if (!n || d * 16 > n) continue;
+            std::swap(s_origText, s_images[s_activeImage].text);   // the old program's text back to its image
+            std::swap(s_origText, im.text);
+            s_activeImage = i;
+            Region_UseCode(*im.code);
+            UseCodeTable(*im.code);
+            s_patchNoted.clear();
+            Threads_ProgramSwitched();
+            LOG_INFO("program in main.dol's place: {} ({} of {} sampled words differ); its recompiled code runs",
+                     im.code->gameId, d, n);
+            if (s_mainReplaced) LOG_INFO("(no longer interpreted)");
+            s_mainReplaced = false;
+            return;
+        }
+    }
     if (replaced && !s_mainReplaced)
         LOG_INFO("another program is in main.dol's place ({} of {} sampled words differ): its code is interpreted", differ, sampled);
     else if (!replaced && s_mainReplaced)
-        LOG_INFO("main.dol's own code is back ({} of {} sampled words differ): its recompiled code runs again", differ, sampled);
+        LOG_INFO("{}'s own code is back ({} of {} sampled words differ): its recompiled code runs again",
+                 s_images.empty() ? "main.dol" : s_images[s_activeImage].code->gameId, differ, sampled);
     s_mainReplaced = replaced;
 }
 
-bool Cpu_MainReplaced() { return s_mainReplaced; }
+// (interpreted, or another recompiled program running)
+bool Cpu_MainReplaced() { return s_mainReplaced || s_activeImage != 0; }
 
 // A patch site this build checks already (PPCRegionCode::patchSites): "<address>" for
 // main.dol, "<module> <stand-in address>" for a module
@@ -364,6 +456,8 @@ extern "C" void ppc_icbi(uint8_t* base, uint32_t ea)
     uint32_t line = ea & ~31u;
     Interp_ICacheInvalidate(line);   // the interpreter's copy of the line (interpreter.cpp)
     if (OriginalAt(line)) s_mainCheck = true;   // main.dol's code may have been replaced
+    // (another recompiled program's code may be loaded where the running one has none)
+    else if (s_images.size() > 1 && line >= CODE_BEGIN && line < CODE_END) s_mainCheck = true;
     // main.dol: a word that is now a branch somewhere the build didn't put one. Only
     // branches: that's what hooks write, and the code engine's own writes (compiled in
     // already) aren't mistaken for one
@@ -537,13 +631,14 @@ static PPCFunc RelLookup(uint32_t addr)
 
 extern "C" void Interp_Run(PPCContext& ctx, uint8_t* base, uint32_t entry);
 
-void Cpu_Init()
+// The program's functions in main.dol's range (and its linked module's, if it has one)
+static void UseCodeTable(const PPCRegionCode& code)
 {
-    const PPCRegionCode& code = Region_Code();
     s_table.assign((CODE_END - CODE_BEGIN) / 4, nullptr);
     size_t n = 0;
     s_rsoBegin = code.rsoTextBegin;
     s_rsoEnd = code.rsoTextEnd;
+    s_rsoState = 0;
     s_rsoTable.assign((s_rsoEnd - s_rsoBegin) / 4, nullptr);
     for (const PPCFuncMapping* m = code.funcs; m->host; m++, n++)
     {
@@ -557,7 +652,19 @@ void Cpu_Init()
         if (m->guest < CODE_BEGIN || m->guest >= CODE_END) continue;
         s_table[(m->guest - CODE_BEGIN) / 4] = m->host;
     }
-    LOG_INFO("registered {} recompiled functions", n);
+    LOG_INFO("registered {} recompiled functions ({})", n, code.gameId);
+}
+
+void Cpu_Init()
+{
+    const PPCRegionCode& code = Region_Code();
+    UseCodeTable(code);
+    // the programs that can be in main.dol's place: main.dol's own (its text is s_origText,
+    // from boot) and the release's other recompiled programs (their text read when needed)
+    s_images.clear();
+    s_activeImage = 0;
+    s_images.push_back({ &code, {}, true });
+    for (const PPCRegionCode* e : Region_Executables()) s_images.push_back({ e, {}, false });
     s_mods.clear();
     for (uint32_t i = 0; code.modules && i < code.moduleCount; i++)
     {
@@ -651,7 +758,9 @@ static void LogLinkedModules()
 static void SaveModuleDump(uint8_t* base, uint32_t addr)
 {
     static bool done = false;
-    if (done) return;
+    // (not while another program is in main.dol's place: its modules aren't the release's,
+    // and the build doesn't recompile an executable's modules yet)
+    if (done || Cpu_MainReplaced()) return;
     done = true;
     namespace fs = std::filesystem;
     fs::path dir = Platform_UserDir() / "module_dump" / Region_Current().gameId;

@@ -244,6 +244,29 @@ static std::unordered_map<uint32_t, ParkedFiber> s_parkedFibers;   // by the con
 static std::vector<void*> s_abandonedFibers;                       // left by GameFiberJump
 static void* s_mainHostFiber = nullptr;                            // the program's thread, as a fiber
 
+// Another program took main.dol's place (cpu.cpp: a recipe's "executables"; Zelda:
+// Collector's Edition's menu loading a game). The old program's threads are gone: the new
+// one runs OSInit again and makes its own, in contexts that may be at the same addresses
+// as the old ones. Left in s_byContext, OSLoadContext on such a context would switch to the
+// old program's fiber. So every thread but the running one is forgotten (its fiber freed
+// the next time a thread switches; the main thread's is static and simply never resumed),
+// and the running one owns no context until the new program saves one into it.
+void Threads_ProgramSwitched()
+{
+    size_t n = 0;
+    for (auto& [oc, t] : s_byContext)
+        if (t != g_curThread && t != &s_mainThread &&
+            std::find(s_graveyard.begin(), s_graveyard.end(), t) == s_graveyard.end())
+        {
+            s_graveyard.push_back(t);
+            n++;
+        }
+    s_byContext.clear();
+    s_parkedFibers.clear();
+    if (g_curThread) g_curThread->osContext = 0;
+    LOG_INFO("new program: {} of the old program's threads retired", n);
+}
+
 // Deletes the host fibers GameFiberJump left behind (not the one running).
 static void FreeAbandonedFibers(void* running)
 {

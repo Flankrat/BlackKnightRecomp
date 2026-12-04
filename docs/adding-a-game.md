@@ -43,7 +43,7 @@ There is no default single game. Details:
 
 | File | What it holds | Used by |
 |---|---|---|
-| `recipe.json` | Title, console (`gc` or `wii`; the recipe lives in `recipes/<console>/`), core (`core_gc_wii`; recipes for cores this checkout doesn't have are skipped by CMake), standalone program name and title (`app_name`, `app_title`), release names ("USA, Europe or Japan"), GameBanana id, motion profile (`sword` or empty), disc symbol file, HOME menu module, releases (game ID, name, generated-code namespace, and a `module` the release links at run time, or several `modules` that take turns at one place: see "Code modules"), optional `input_actions` (the game's names for the 12 Wii Remote button bindings, shown in the settings), optional `gecko` (Gecko code files per game ID, see below), optional `options` (the game options' JSON file, see "Game options") | CMake (the game table, `game_registry.cpp`), `tools/game_config.py`, `tools/regions.py` |
+| `recipe.json` | Title, console (`gc` or `wii`; the recipe lives in `recipes/<console>/`), core (`core_gc_wii`; recipes for cores this checkout doesn't have are skipped by CMake), standalone program name and title (`app_name`, `app_title`), release names ("USA, Europe or Japan"), GameBanana id, motion profile (`sword` or empty), disc symbol file, HOME menu module, releases (game ID, name, generated-code namespace, and a `module` the release links at run time, or several `modules` that take turns at one place: see "Code modules"; and `executables`, the disc's other programs, see "Other programs on the disc"), optional `input_actions` (the game's names for the 12 Wii Remote button bindings, shown in the settings), optional `gecko` (Gecko code files per game ID, see below), optional `options` (the game options' JSON file, see "Game options") | CMake (the game table, `game_registry.cpp`), `tools/game_config.py`, `tools/regions.py` |
 | `game_addrs.txt` | Game addresses by name, written down for the reference (first) release | `tools/game_addrs.py` |
 | `game_addrs.inc` | Generated: every address in every release | runtime (`game_addrs.h`, `region.cpp`, `tas.cpp`), recompiler |
 | `sdk_names.txt` | SDK function names matched against Dolphin's signature database | `tools/build_generated.py` -> `tools/sigdb.py` |
@@ -51,6 +51,26 @@ There is no default single game. Details:
 | `releases.inc` | The releases' console settings and file manifests (`Releases[]`, in the game's namespace) | `game_registry.cpp` |
 | `files_<id>.inc` | Generated: path, size and SHA-1 of every installed file of one release | `releases.inc` (`tools/gen_file_manifest.py` writes them) |
 | `mod_regions.inc` | Region names a mod may give instead of a game ID | `game_registry.cpp` -> `runtime/mods/mods.cpp` |
+
+## Other programs on the disc
+
+Some discs hold more than one program: Zelda: Collector's Edition's menu and the Ocarina of
+Time multi-pack load a game's DOL out of a `.tgc` file over their own code (an exec loader)
+and jump to it. A release entry lists such programs by file name, without the extension:
+
+```json
+{ "game_id": "D43E01", "name": "USA", "ns": "d43e01", "executables": ["zlj_f"] }
+```
+
+(or `{"name": "zlj_f", "file": "files/zlj_f.tgc"}` where the name alone doesn't find it).
+Each is recompiled like a release of its own, named `<game ID>~<name>` (`tools/regions.py`
+`Executable`; `tools/tgc.py` takes the DOL out of a `.tgc`), with its game addresses found
+by `tools/sdk_find.py` (`tools/game_addrs.py`). While playing, when the instruction cache is
+invalidated and most of the running program's code in memory differs from its build, the
+runtime looks for the program whose code is there (`runtime/cpu/cpu.cpp`): it switches to
+that program's functions and game addresses (`Region_UseCode`) and retires the old
+program's threads (`Threads_ProgramSwitched`). A program none of the builds matches is
+interpreted.
 
 ## The install, the staged main.dol and Gecko codes
 

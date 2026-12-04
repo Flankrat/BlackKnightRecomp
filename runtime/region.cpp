@@ -25,6 +25,36 @@ PPCFunc s_originals[(size_t)GA::Count];
 
 const GameRelease* s_release = nullptr;
 const PPCRegionCode* s_code = nullptr;
+const PPCRegionCode* s_mainCode = nullptr;           // the release's main.dol code
+std::vector<const PPCRegionCode*> s_executables;     // its other programs ("<id>~<name>")
+
+// Lines the code's own address list up with the exe's (the union of all games' names):
+// s_addrs/s_originals by GA. False with a message for an unknown name (an experimental
+// game's are left out: this exe has nothing that reads them).
+bool LineUpAddresses(const PPCRegionCode* code, bool experimental, std::string& error)
+{
+    std::fill(std::begin(s_addrs), std::end(s_addrs), 0u);
+    std::fill(std::begin(s_originals), std::end(s_originals), nullptr);
+    for (uint32_t j = 0; j < code->addrCount; j++)
+    {
+        size_t i = 0;
+        while (i < std::size(kAddrNames) && strcmp(kAddrNames[i], code->addrNames[j]) != 0) i++;
+        if (i == std::size(kAddrNames))
+        {
+            if (experimental)
+            {
+                LOG_WARN("game address {} is not used by this program; left out", code->addrNames[j]);
+                continue;
+            }
+            error = std::format("the recompiled code is out of date (unknown game address {}): run tools/build_generated.py",
+                                code->addrNames[j]);
+            return false;
+        }
+        s_addrs[i] = code->addrs[j];
+        s_originals[i] = code->originals[j];
+    }
+    return true;
+}
 }   // namespace
 
 const uint32_t* g_gameAddrs = nullptr;
@@ -44,9 +74,12 @@ bool Region_Select(const std::string& gameId, std::string& error)
     if (!codes) return false;
     const PPCRegionCode* code = nullptr;
     std::string built;
+    s_executables.clear();
     for (const PPCRegionCode* const* c = codes; *c; c++)
     {
         if (gameId == (*c)->gameId) code = *c;
+        // the release's other programs (tools/regions.py Executable)
+        else if (std::string_view((*c)->gameId).starts_with(gameId + "~")) s_executables.push_back(*c);
         built += std::string(built.empty() ? "" : ", ") + (*c)->gameId;
     }
     if (!code)
@@ -61,31 +94,12 @@ bool Region_Select(const std::string& gameId, std::string& error)
         error = "the recompiled code needs more release offsets than PPC_MAX_DELTAS";
         return false;
     }
-    // line the game's own address list up with the exe's (the union of all games' names)
-    std::fill(std::begin(s_addrs), std::end(s_addrs), 0u);
-    std::fill(std::begin(s_originals), std::end(s_originals), nullptr);
-    for (uint32_t j = 0; j < code->addrCount; j++)
-    {
-        size_t i = 0;
-        while (i < std::size(kAddrNames) && strcmp(kAddrNames[i], code->addrNames[j]) != 0) i++;
-        if (i == std::size(kAddrNames))
-        {
-            // an experimental game's recipe (made on this PC) may name an address no built-in
-            // game uses: this exe has nothing that reads it, so it is left out
-            if (rel->gameInfo->experimental)
-            {
-                LOG_WARN("game address {} is not used by this program; left out", code->addrNames[j]);
-                continue;
-            }
-            error = std::format("the recompiled code is out of date (unknown game address {}): run tools/build_generated.py",
-                                code->addrNames[j]);
-            return false;
-        }
-        s_addrs[i] = code->addrs[j];
-        s_originals[i] = code->originals[j];
-    }
+    // line the game's own address list up with the exe's (the union of all games' names; an
+    // experimental game's recipe, made on this PC, may name one no built-in game uses)
+    if (!LineUpAddresses(code, rel->gameInfo->experimental, error)) return false;
     s_release = rel;
-    s_code = code;
+    s_code = s_mainCode = code;
+    if (!s_executables.empty()) LOG_INFO("{} other programs on the disc are recompiled", s_executables.size());
     g_ppcRelease = code->release;
     std::copy_n(code->deltas, code->deltaCount, g_ppcDelta);
     g_gameAddrs = s_addrs;
@@ -93,6 +107,18 @@ bool Region_Select(const std::string& gameId, std::string& error)
     Game_SetCurrent(rel->gameInfo);
     LOG_INFO("game release: {} {} ({})", rel->gameInfo->title, rel->name, rel->gameId);
     return true;
+}
+
+const std::vector<const PPCRegionCode*>& Region_Executables() { return s_executables; }
+const PPCRegionCode& Region_MainCode() { return *s_mainCode; }
+
+void Region_UseCode(const PPCRegionCode& code)
+{
+    std::string error;
+    LineUpAddresses(&code, true, error);   // (names no game uses: left out, as for the release)
+    s_code = &code;
+    g_ppcRelease = code.release;
+    std::copy_n(code.deltas, std::min<uint32_t>(code.deltaCount, PPC_MAX_DELTAS), g_ppcDelta);
 }
 
 const GameRelease& Region_Current() { return *s_release; }

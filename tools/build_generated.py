@@ -49,7 +49,7 @@ if os.environ.get('RECOMP_GAME'):
     import symbol_maps                           # noqa: E402  (.map files: recipe, disc, out/<id>/maps)
     # one game: the per-game modules need RECOMP_GAME to load
     from game_addrs import load_inc                  # noqa: E402
-    from regions import REFERENCE, REGIONS           # noqa: E402
+    from regions import REFERENCE, REGIONS, Executable   # noqa: E402
     from game_config import CONFIG, game_file        # noqa: E402
     from stage import stage, report as stage_report  # noqa: E402
 
@@ -197,10 +197,14 @@ def main():
     analyzed = []
     for r in present:
         os.makedirs(r.out(), exist_ok=True)
+        # another program on a release's disc (recipe "executables", tools/regions.py
+        # Executable): its DOL (out of its .tgc) is staged and analysed like main.dol; the
+        # release's modules, SD card and interpreter notes are the release's own
+        sub = isinstance(r, Executable)
         # a release with SD card files (Project+, sd/): the card image the program reads
         # (tools/sd_image.py; remade only when sd/ changed)
         sd = os.path.join(r.data_dir(), 'sd')
-        if os.path.isdir(sd):
+        if os.path.isdir(sd) and not sub:
             import sd_image
             sd_image.ensure(sd, os.path.join(r.data_dir(), 'sd.raw'), log=lambda s: print(f'{r.game_id}: {s}'))
         # the recompiler works on a staged copy of main.dol (patches applied); the install
@@ -212,7 +216,8 @@ def main():
         # tools/rel_modules.py, which skips the ones already done. With them there is no
         # memory dump to take. First, because the main.dol addresses they call are function
         # starts for the analysis below (relmods/dol_calls.json).
-        run(os.path.join(TOOLS, 'rel_modules.py'), r.game_id)
+        if not sub:
+            run(os.path.join(TOOLS, 'rel_modules.py'), r.game_id)
         relocatable = os.path.exists(r.out('relmods', 'index.json')) and json.load(open(r.out('relmods', 'index.json')))
         # More function starts for the analysis: the main.dol addresses the modules call
         # (relmods/dol_calls.json), and a decompilation's symbols (recipe "symbols",
@@ -229,7 +234,7 @@ def main():
         starts |= set(syms)
         # and main.dol code the program ran in its interpreter (it notes each one in the
         # install's recomp_discovered.txt and tells the player to rebuild)
-        found = discovered_main(r, dol_bytes)
+        found = discovered_main(r, dol_bytes) if not sub else set()
         if found - starts:
             print(f'{r.game_id}: {len(found - starts)} functions the program ran in its interpreter '
                   '(recipe main_entries, recomp_discovered.txt) are recompiled now')
@@ -275,7 +280,7 @@ def main():
             cur = json.load(open(info)) if os.path.exists(info) else {}
             if cur.get('source') != 'recipe' or f'{cur.get("hash", 0):016x}' != spec['code_hash'].lower():
                 run(os.path.join(TOOLS, 'modules.py'), r.game_id)
-        elif not relocatable:
+        elif not relocatable and not sub:
             # the dump: taken by hand into out/<id>/, or saved by the program itself into
             # out/module_dump/<id>/ when it ran such code (Region.dump). The tools also save
             # the release's module entry (out/<id>/module.json), so later builds link the
@@ -295,7 +300,9 @@ def main():
             find_dsy() or game_file('sdk_names.txt'))
     if REFERENCE in present:
         for r in present:
-            if r is not REFERENCE and (r in analyzed or REFERENCE in analyzed):
+            # (another program shares little code with the reference: tools/game_addrs.py finds
+            # its SDK functions by themselves)
+            if r is not REFERENCE and not isinstance(r, Executable) and (r in analyzed or REFERENCE in analyzed):
                 translate_names(r)
     if not missing:
         run(os.path.join(TOOLS, 'game_addrs.py'))

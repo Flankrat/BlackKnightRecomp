@@ -23,7 +23,7 @@ from collections import namedtuple
 import region_map
 from dol import Dol, Section
 from game_addrs import load_inc
-from regions import REGIONS, ROOT, WORK, by_id
+from regions import REGIONS, ROOT, WORK, Executable, by_id
 from game_config import CONFIG, GAME, load_hooks, load_stack_jumps
 from ppc import decode
 
@@ -1247,11 +1247,12 @@ class Release:
         ovr_path = region.out('overrides.txt')
         overrides = open(ovr_path).read().split() if os.path.exists(ovr_path) else []
         self.addrs = [(name, kind, cols[region.game_id]) for name, kind, cols in load_inc()]
-        at = {name: a for name, _, a in self.addrs}
-        self.overrides = {at[n]: n for n in overrides}
-        self.probes = {at[n]: v for n, v in PROBES.items()}
-        self.patches = {at[n]: v for n, v in PATCHES.items()}
-        self.stack_jumps = {at[n] for n in STACK_JUMPS}
+        # (0: a name this release doesn't have; a release's other program has only the SDK's)
+        at = {name: a for name, _, a in self.addrs if a}
+        self.overrides = {at[n]: n for n in overrides if n in at}
+        self.probes = {at[n]: v for n, v in PROBES.items() if n in at}
+        self.patches = {at[n]: v for n, v in PATCHES.items() if n in at}
+        self.stack_jumps = {at[n] for n in STACK_JUMPS if n in at}
         self.inserts = self.load_inserts()
         # Optional: the linked HOME menu module (see tools/rso.py), appended as an extra
         # text section; the runtime only uses it after checking the code in memory.
@@ -1576,6 +1577,11 @@ class Generator:
         ref = self.rels[0]
         pairs = []
         for rel in self.rels[1:]:
+            if isinstance(rel.region, Executable):
+                # another program on the disc (tools/regions.py): not a version of the first
+                # release, nothing paired; its functions are its own (fn_<ns>_<address>)
+                pairs.append({})
+                continue
             m = region_map.RegionMap(ref.dol, ref.main_funcs, rel.dol, rel.main_funcs)
             p = dict(m.func_pairs)
             if ref.rso and rel.rso and (ref.rso['text'], ref.rso['size']) == (rel.rso['text'], rel.rso['size']):

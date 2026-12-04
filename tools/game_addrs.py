@@ -14,8 +14,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import region_map                               # noqa: E402
-from regions import REFERENCE, REGIONS, ROOT   # noqa: E402
-from game_config import GAME, game_file        # noqa: E402
+from regions import REFERENCE, REGIONS, ROOT, Executable   # noqa: E402
+from game_config import CONFIG, GAME, game_file            # noqa: E402
 from recipes import display_path               # noqa: E402
 
 SRC = game_file('game_addrs.txt')   # written-down addresses of the selected game
@@ -85,12 +85,49 @@ def map_region(m, rows):
     return out, errors
 
 
+def exec_column(r, rows):
+    """A release's other program (tools/regions.py Executable): the SDK functions and the
+    exception table found in its DOL by tools/sdk_find.py (by comparing with the games that
+    have a recipe), the rest 0. Saved in out/<id>/sdk_addrs.json with the DOL's SHA-1, so it
+    is looked up once per DOL."""
+    import hashlib
+    import json
+    import sdk_find
+    dol = r.dol()
+    sha = hashlib.sha1(open(dol, 'rb').read()).hexdigest()
+    cache = r.out('sdk_addrs.json')
+    found = None
+    if os.path.exists(cache):
+        saved = json.load(open(cache))
+        if saved.get('dol_sha1') == sha:
+            found = {k: int(v, 16) for k, v in saved['addrs'].items()}
+    if found is None:
+        print(f'{r.game_id}: finding its SDK functions (tools/sdk_find.py)', flush=True)
+        refs = sdk_find.load_references()
+        rows_found = sdk_find.find_all(sdk_find.Game(r.game_id, dol, r.out('functions.json')), refs,
+                                       CONFIG.get('console', 'gc'))
+        # (only what it is sure of, or must have and found: "active" in its result)
+        found = {name: addr for name, _, addr, _, active in rows_found if addr and active}
+        with open(cache, 'w') as fp:
+            json.dump({'dol_sha1': sha, 'addrs': {k: f'{v:08X}' for k, v in found.items()}}, fp, indent=1)
+    print(f'{r.game_id}: {sum(1 for n, *_ in rows if found.get(n))} of {len(rows)} addresses (SDK functions)')
+    return {name: found.get(name, 0) for name, *_ in rows}
+
+
 def main():
     rows = read_list()
     prev = read_previous()
     cols = {REFERENCE.game_id: {name: addr for name, _, addr, _ in rows}}
     errors = []
     for i, r in enumerate(REGIONS[1:], start=1):
+        if isinstance(r, Executable):
+            # another program on the disc: its SDK functions found by themselves; the game's
+            # own addresses (patches, probes, game functions) are the menu's, 0 here
+            if r.data_dir() and os.path.exists(r.out('functions.json')):
+                cols[r.game_id] = exec_column(r, rows)
+            else:
+                cols[r.game_id] = {name: prev.get(name, [0] * len(REGIONS))[i] for name, *_ in rows}
+            continue
         if r.data_dir() and REFERENCE.data_dir() and os.path.exists(r.out('functions.json')):
             print(f'{r.game_id}: mapping {len(rows)} addresses', flush=True)
             cols[r.game_id], err = map_region(region_map.load(r), rows)
