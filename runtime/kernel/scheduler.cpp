@@ -44,7 +44,9 @@ static void Recompute()
     uint64_t dec = Dec_Deadline(&armed);
     if (armed && dec < next) next = dec;
     uint64_t old = s_nextDeadline.exchange(next);
-    if (next < old && s_timerWake)
+    // an earlier deadline, or the due one consumed (the timer thread waits for that after
+    // raising it, and must look at the next one right away: scheduler.cpp TimerThread)
+    if (next != old && s_timerWake && (next < old || old <= Timebase_Now()))
         s_timerWake->Set();
 }
 
@@ -149,8 +151,25 @@ static void TimerThread()
             }
             g_ppcIrqPending = 1;
             s_idleWake->Set();
-            // wait for the guest to consume it (or a new earlier deadline)
+            // wait for the guest to consume it (or a new earlier deadline); Recompute wakes
+            // this wait as soon as the guest has run it, so a next event due a few
+            // microseconds on isn't missed by the timer's late wake-up
             WaitTicks(TB_FREQ / 2000);   // 0.5 ms
+            continue;
+        }
+        // The game thread idle and its next event under a millisecond away: spin to it
+        // instead of a timer wait, which Windows wakes ~0.4-0.8 ms late. A game waiting on
+        // IOS is idle between each request and its reply, which come microseconds apart
+        // (taken 8 us after the game sends it, answered ~70 us later): each paid that delay
+        // twice, ~1.4 ms per request, and Brawl's first-boot save (~28,600 writes of 512
+        // bytes) took 75 s instead of ~4. Only while the game thread is idle: a busy one
+        // takes events at its own poll points anyway, and spinning all the time cost a
+        // core's worth of CPU. (Spinning on the game thread instead slowed the game.)
+        if (next - now < TB_FREQ / 1000)
+        {
+            // (until it's due, or the deadline changes: then the loop looks again)
+            while (s_nextDeadline.load() == next && Timebase_Now() < next)
+                std::this_thread::yield();
             continue;
         }
         WaitTicks(next - now);
