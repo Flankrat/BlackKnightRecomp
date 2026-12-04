@@ -157,14 +157,14 @@ static void TimerThread()
             WaitTicks(TB_FREQ / 2000);   // 0.5 ms
             continue;
         }
-        // The game thread idle and its next event under a millisecond away: spin to it
-        // instead of a timer wait, which Windows wakes ~0.4-0.8 ms late. A game waiting on
-        // IOS is idle between each request and its reply, which come microseconds apart
+        // The next event under a millisecond away: spin to it instead of a timer wait, which
+        // Windows wakes ~0.4-0.8 ms late (as Dolphin's PrecisionTimer::SleepUntil does,
+        // Source/Core/Common/Timer.cpp: a waitable timer for most of a wait, a spin for the
+        // last ~1 ms). A game waiting on IOS has a request and its reply microseconds apart
         // (taken 8 us after the game sends it, answered ~70 us later): each paid that delay
         // twice, ~1.4 ms per request, and Brawl's first-boot save (~28,600 writes of 512
-        // bytes) took 75 s instead of ~4. Only while the game thread is idle: a busy one
-        // takes events at its own poll points anyway, and spinning all the time cost a
-        // core's worth of CPU. (Spinning on the game thread instead slowed the game.)
+        // bytes) took 75 s instead of ~4. (Spinning on the game thread instead slowed the
+        // game; spinning only while it idles left the save at ~22 s.)
         if (next - now < TB_FREQ / 1000)
         {
             // (until it's due, or the deadline changes: then the loop looks again)
