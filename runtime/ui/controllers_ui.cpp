@@ -73,7 +73,7 @@ void StickView(const GcMapping& m, bool cStick)
 {
     float x, y;
     GcMapping_Stick(m, cStick, x, y);
-    float size = ImGui::GetFontSize() * 5;
+    float size = ImGui::GetFontSize() * 4;
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImVec2 c(p.x + size * 0.5f, p.y + size * 0.5f);
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -99,13 +99,18 @@ void MappingWindow()
     int port = s_mapPort;
     GcMapping& m = GcMapping_Port(port);
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowSize(ImVec2(vp->Size.x * 0.8f, vp->Size.y * 0.88f), ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing,
                             ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowBgAlpha(1.0f);
     bool open = true;
     std::string title = std::format("GameCube Controller {}###gcmap", port + 1);
-    if (ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
+    // sized to what it holds (no scroll bar), with rows a little tighter than elsewhere so the
+    // whole controller fits on a small screen too (1280x800, Steam Deck)
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 2.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 3.0f));
+    bool shown = ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse |
+                                                         ImGuiWindowFlags_AlwaysAutoResize);
+    if (shown)
     {
         Devices_Update();
         // waiting for an input: the first one pressed is the new binding (Escape cancels)
@@ -167,34 +172,42 @@ void MappingWindow()
                 }
             ImGui::EndCombo();
         }
-        ImGui::SameLine();
         std::string devs;
         for (const std::string& d : Devices_List()) devs += (devs.empty() ? "" : ", ") + Devices_Describe(d);
         ImGui::TextDisabled("Devices: %s", devs.c_str());
         ImGui::Separator();
-        // the groups in three columns, as Dolphin's window
-        if (ImGui::BeginTable("groups", 3, ImGuiTableFlags_SizingStretchSame))
+        // the groups in two columns (buttons, D-pad and triggers; the two sticks), so the window
+        // fits a small screen without scrolling
+        if (ImGui::BeginTable("groups", 2, ImGuiTableFlags_SizingFixedFit))
         {
             ImGui::TableNextColumn();
             Group(port, m, "Buttons");
             Group(port, m, "D-Pad");
-            ImGui::TableNextColumn();
-            Group(port, m, "Main Stick");
-            StickView(m, false);
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
-            if (ImGui::SliderInt("Dead zone##main", &m.mainDeadZone, 0, 50, "%d%%")) GcMapping_Save(port);
-            Group(port, m, "C-Stick");
-            StickView(m, true);
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
-            if (ImGui::SliderInt("Dead zone##c", &m.cDeadZone, 0, 50, "%d%%")) GcMapping_Save(port);
-            ImGui::TableNextColumn();
             Group(port, m, "Triggers");
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
             if (ImGui::SliderInt("L/R click at", &m.triggerClick, 50, 100, "%d%%")) GcMapping_Save(port);
+            ImGui::TableNextColumn();
+            Group(port, m, "Main Stick");
+            StickView(m, false);
+            ImGui::SameLine();
+            ImGui::BeginGroup();
+            ImGui::TextDisabled("Dead zone");
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
+            if (ImGui::SliderInt("##deadmain", &m.mainDeadZone, 0, 50, "%d%%")) GcMapping_Save(port);
+            ImGui::EndGroup();
+            Group(port, m, "C-Stick");
+            StickView(m, true);
+            ImGui::SameLine();
+            ImGui::BeginGroup();
+            ImGui::TextDisabled("Dead zone");
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
+            if (ImGui::SliderInt("##deadc", &m.cDeadZone, 0, 50, "%d%%")) GcMapping_Save(port);
+            ImGui::EndGroup();
             ImGui::EndTable();
         }
     }
     ImGui::End();
+    ImGui::PopStyleVar(2);
     if (!open)
     {
         s_mapPort = -1;
