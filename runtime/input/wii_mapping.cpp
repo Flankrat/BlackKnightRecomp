@@ -102,6 +102,9 @@ const ControllerKind& Wiimote_Kind()
             { "point_speed", "Speed", 100, 20, 300, "Point", "%d%%" },
             { "tilt_max", "Most tilt", 85, 10, 90, "Tilt", "%d deg" },
             { "nun_dead_zone", "Dead zone", 15, 0, 50, "Nunchuk Stick", "%d%%" },
+            // what is plugged into the remote (classic_mapping.h WiiExtChoice); Auto: a Nunchuk,
+            // or nothing in games played with the remote held sideways
+            { "extension", "Extension", 0, 0, 3, "", "", "Auto (by game)\0Nunchuk\0Classic Controller\0None\0\0" },
         },
         { { "Buttons", "D-Pad", "Shake" }, { "Point", "Tilt" }, { "Swing", "Nunchuk Stick", "Nunchuk" } },
         Defaults,

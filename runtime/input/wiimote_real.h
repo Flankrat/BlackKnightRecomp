@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <string>
 
-enum class RealExt { None, Nunchuk, Other };
+enum class RealExt { None, Nunchuk, Classic, Other };
 
 bool WiimoteReal_IsConnected(int chan);       // ready and assigned to this player
 RealExt WiimoteReal_Extension(int chan);

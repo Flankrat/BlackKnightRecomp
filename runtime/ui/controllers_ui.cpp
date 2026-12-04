@@ -6,6 +6,7 @@
 #include "../input/gc_mapping.h"
 #include "../input/mapping.h"
 #include "../input/wii_mapping.h"
+#include "../input/classic_mapping.h"
 #include "../input/wiimote_real.h"
 #include "../config.h"
 #include "../platform/bluetooth.h"
@@ -119,7 +120,7 @@ void GroupSettings(const ControllerKind& k, int port, Mapping& m, const char* gr
 {
     for (const MapSetting& s : k.settings)
     {
-        if (strcmp(s.group, group)) continue;
+        if (strcmp(s.group, group) || s.choices) continue;
         ImGui::TextDisabled("%s", s.label);
         int v = Mapping_Setting(k, m, s.key);
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
@@ -237,6 +238,8 @@ void MappingWindow()
         {
             Mapping d = Mapping_Default(k, port, m.device);
             d.custom = m.custom;
+            for (const MapSetting& st : k.settings)   // (the Extension choice isn't part of the layout)
+                if (st.choices) d.setting[st.key] = Mapping_Setting(k, m, st.key);
             m = d;
             Mapping_Save(k, port);
         }
@@ -264,6 +267,40 @@ void MappingWindow()
                 }
             ImGui::EndCombo();
         }
+        // the kind's drop-down settings (the Wii Remote's Extension), as Dolphin's Extension box;
+        // a Classic Controller has its own mapping window, opened from here
+        bool hideNunchuk = false;
+        for (const MapSetting& st : k.settings)
+        {
+            if (!st.choices) continue;
+            int v = Mapping_Setting(k, m, st.key);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(st.label);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11);
+            if (ImGui::Combo((std::string("##") + st.key).c_str(), &v, st.choices))
+            {
+                m.setting[st.key] = v;
+                Mapping_Save(k, port);
+            }
+            if (&k == &Wiimote_Kind() && !strcmp(st.key, "extension"))
+            {
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("What is plugged into this remote. Auto: a Nunchuk, or nothing in games played with "
+                                      "the remote held sideways.\nThis applies with the built-in controls too.");
+                WiiExtChoice e = (WiiExtChoice)v;
+                hideNunchuk = e == WiiExtChoice::Classic || e == WiiExtChoice::None;
+                if (e == WiiExtChoice::Classic)
+                {
+                    ImGui::SameLine();
+                    if (ImGui::Button("Configure Classic Controller"))
+                    {
+                        s_mapKind = &Classic_Kind();
+                        s_detect = -1;
+                    }
+                }
+            }
+        }
         ImGui::Separator();
         // the groups in the kind's columns, so the window fits a small screen without scrolling
         if (ImGui::BeginTable("groups", (int)k.columns.size(), ImGuiTableFlags_SizingFixedFit))
@@ -271,7 +308,8 @@ void MappingWindow()
             for (const auto& col : k.columns)
             {
                 ImGui::TableNextColumn();
-                for (const char* g : col) Group(k, port, m, g);
+                for (const char* g : col)
+                    if (!(hideNunchuk && !strncmp(g, "Nunchuk", 7))) Group(k, port, m, g);
             }
             ImGui::EndTable();
         }
@@ -293,7 +331,7 @@ void PortSection(const char* heading, const ControllerKind& k, const char* name,
         ImGui::Text("%s %d", port, i + 1);
         ImGui::SameLine(ImGui::GetFontSize() * 6);
         ImGui::TextDisabled("%s (%s)", name, m.custom ? "own mapping" : "built-in mapping");
-        ImGui::SameLine(ImGui::GetFontSize() * 25);
+        ImGui::SameLine(ImGui::GetFontSize() * 29);
         if (ImGui::Button("Configure"))
         {
             CloseMapping();
@@ -348,16 +386,23 @@ void WiiSection()
         {
             int battery = WiimoteReal_Battery(i);
             if (battery >= 0)
-                ImGui::TextDisabled("Connected, battery %d%%%s", battery,
-                                    WiimoteReal_Extension(i) == RealExt::Nunchuk ? ", Nunchuk" : "");
+            {
+                RealExt e = WiimoteReal_Extension(i);
+                ImGui::TextDisabled("Connected (%d%%)%s", battery,
+                                    e == RealExt::Nunchuk ? " + Nunchuk" : e == RealExt::Classic ? " + Classic" : "");
+            }
             else
                 ImGui::TextDisabled("Not connected");
         }
         else if (type == 4)
             ImGui::TextDisabled("No controller");
         else
-            ImGui::TextDisabled("(%s)", Mapping_Port(k, i).custom ? "own mapping" : "built-in mapping");
-        ImGui::SameLine(ImGui::GetFontSize() * 25);
+        {
+            static const char* kExt[] = { "", " + Nunchuk", " + Classic", ", no extension" };
+            ImGui::TextDisabled("(%s%s)", Mapping_Port(k, i).custom ? "own mapping" : "built-in",
+                                kExt[(int)WiiExt_Choice(i)]);
+        }
+        ImGui::SameLine(ImGui::GetFontSize() * 29);
         ImGui::BeginDisabled(type == 3 || type == 4 || type == 1);
         if (ImGui::Button("Configure"))
         {
@@ -406,10 +451,11 @@ void WiiSection()
 
 void ControllersUI_Draw(bool* open)
 {
-    // test aids: BKR_UI_GCMAP / BKR_UI_WIIMAP=<1-4> open that port's mapping window
+    // test aids: BKR_UI_GCMAP / BKR_UI_WIIMAP / BKR_UI_CLASSICMAP=<1-4> open that port's mapping window
     static bool once = [] {
         if (const char* v = getenv("BKR_UI_GCMAP")) { s_mapKind = &GcPad_Kind(); s_mapPort = std::clamp(atoi(v), 1, 4) - 1; }
         if (const char* v = getenv("BKR_UI_WIIMAP")) { s_mapKind = &Wiimote_Kind(); s_mapPort = std::clamp(atoi(v), 1, 4) - 1; }
+        if (const char* v = getenv("BKR_UI_CLASSICMAP")) { s_mapKind = &Classic_Kind(); s_mapPort = std::clamp(atoi(v), 1, 4) - 1; }
         // BKR_UI_WIISCAN=refresh / pairup presses that button once
         if (const char* v = getenv("BKR_UI_WIISCAN")) WiimoteReal_Scan(!strcmp(v, "pairup"));
         return true;

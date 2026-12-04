@@ -19,8 +19,13 @@ struct Mapping;
 // One control: its name in the window, its key in the file, its group ("Buttons", "D-Pad",
 // "Main Stick", ...). A group whose controls are Up / Down / Left / Right is a stick.
 struct MapControl { const char* name; const char* key; const char* group; };
-// One number setting (a stick's dead zone, ...), shown in its group
-struct MapSetting { const char* key; const char* label; int def, min, max; const char* group; const char* format; };
+// One number setting (a stick's dead zone, ...), shown in its group as a slider; with choices
+// ("A\0B\0C\0\0", the value is the index) a drop-down instead. Group "": the window's top.
+struct MapSetting
+{
+    const char* key; const char* label; int def, min, max; const char* group; const char* format;
+    const char* choices = nullptr;
+};
 
 struct ControllerKind
 {

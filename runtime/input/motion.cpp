@@ -7,6 +7,7 @@
 #include "../game.h"
 #include "gamepad.h"
 #include "wii_mapping.h"
+#include "classic_mapping.h"
 #include "../kernel/memory.h"
 #include "../platform/window.h"
 
@@ -113,7 +114,9 @@ void Motion_Step(int chan, float dt)
     // Sword gestures as acceleration pulses, for games with the "sword" motion profile
     // (recipes/<console>/<game>/recipe.json, Black Knight); other games get only tilt and the pointer
     const GameInfo* game = Game_Current();
-    if (!s.mapped && game && strcmp(game->motionProfile, "sword") == 0)
+    // (a Classic Controller takes the whole PC controller: no gestures, tilt or stick pointer)
+    bool classic = Motion_DeviceType(chan) == 2;
+    if (!s.mapped && !classic && game && strcmp(game->motionProfile, "sword") == 0)
     {
         // X: slash, alternating direction, or follow the right stick if it is held
         bool xPressed = (p.buttons & PAD_X) && !(s.prevPad.buttons & PAD_X);
@@ -158,7 +161,7 @@ void Motion_Step(int chan, float dt)
     // Right stick held: tilt the Remote (like Dolphin's Tilt input: up to 85 degrees,
     // eased towards the stick so it does not snap); levels out when released.
     // Same directions as the usual Dolphin profile: stick down tilts forward.
-    if (!s.mapped)
+    if (!s.mapped && !classic)
     {
         constexpr float kMaxTilt = 85.0f * 3.14159265f / 180.0f;
         float ease = 1.0f - std::exp(-dt / 0.05f);
@@ -200,6 +203,17 @@ bool Motion_Sideways()
 {
     const GameInfo* game = Game_Current();
     return game && strcmp(game->motionProfile, "sideways") == 0;
+}
+
+uint32_t Motion_DeviceType(int chan)
+{
+    switch (WiiExt_Choice(chan))
+    {
+    case WiiExtChoice::Nunchuk: return 1;
+    case WiiExtChoice::Classic: return 2;
+    case WiiExtChoice::None: return 0;
+    default: return Motion_Sideways() ? 0 : 1;
+    }
 }
 
 // Buttons of a sideways remote: the left stick and the D-pad give the direction on screen,
@@ -253,7 +267,10 @@ void Motion_FillStatus(int chan, uint32_t st, bool connected)
     if (p.buttons & PAD_DPAD_LEFT) b |= WPB_LEFT;
     if (p.buttons & PAD_DPAD_RIGHT) b |= WPB_RIGHT;
     bool sideways = Motion_Sideways();
+    uint32_t dev = Motion_DeviceType(chan);
     if (sideways) b = SidewaysButtons(p);
+    // a Classic Controller takes the PC controller's buttons (the remote's own stay unpressed)
+    if (dev == 2) b = 0;
     // a mapped remote: its own buttons (already the remote's: a sideways game's D-pad is the
     // remote's D-pad, as on Dolphin)
     if (s.mapped) b = s.wm.buttons;
@@ -292,9 +309,16 @@ void Motion_FillStatus(int chan, uint32_t st, bool connected)
             Write8(o + 6, (uint8_t)i);
         }
     }
-    Write8(st + 0x28, sideways ? 0 : 1);   // WPAD_DEV_CORE (remote alone) / WPAD_DEV_FREESTYLE (+ Nunchuk)
+    Write8(st + 0x28, (uint8_t)dev);   // WPAD_DEV_CORE (remote alone) / FREESTYLE (+ Nunchuk) / CLASSIC
     Write8(st + 0x29, 0);
-    if (sideways) return;   // no Nunchuk
+    if (dev == 2)
+    {
+        ClassicState c;
+        Classic_Read(chan, p, c);
+        Classic_Write(st, c);
+        return;
+    }
+    if (dev != 1) return;   // no Nunchuk
 
     // Nunchuk
     float nk = PulseShape(s.nunchuk);

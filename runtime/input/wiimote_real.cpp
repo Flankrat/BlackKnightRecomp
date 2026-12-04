@@ -170,6 +170,13 @@ void SetUpExtension(Remote& r)
         r.ext = (int)RealExt::Nunchuk;
         LOG_INFO("Wii Remote: Nunchuk connected");
     }
+    else if (e == Ext::Classic)
+    {
+        // data format 1 (the default, 6 bytes; WiiBrew "Classic Controller"); its sticks are
+        // centred by the game itself, as on a Wii, so no calibration is read
+        r.ext = (int)RealExt::Classic;
+        LOG_INFO("Wii Remote: Classic Controller connected");
+    }
     else if (e != Ext::None)
     {
         r.ext = (int)RealExt::Other;
@@ -450,6 +457,7 @@ void WiimoteReal_FillStatus(int chan, uint32_t st, int gravityUnit)
         ncal = r->ncal;
     }
     bool nunchuk = r->ext == (int)RealExt::Nunchuk && s.hasExtData;
+    bool classic = r->ext == (int)RealExt::Classic && s.hasExtData;
     uint16_t buttons = s.buttons | (nunchuk ? NunchukButtons(s.ext) : 0);
     Write16(st + 0x00, buttons);
     int16_t acc[3];
@@ -465,8 +473,26 @@ void WiimoteReal_FillStatus(int chan, uint32_t st, int gravityUnit)
             Write16(o + 4, 3);   // size: basic mode doesn't report one
             Write8(o + 6, (uint8_t)i);
         }
-    Write8(st + 0x28, nunchuk ? 1 : 0);   // WPAD_DEV_FREESTYLE / WPAD_DEV_CORE
+    Write8(st + 0x28, nunchuk ? 1 : classic ? 2 : 0);   // WPAD_DEV_FREESTYLE / CLASSIC / CORE
     Write8(st + 0x29, 0);                 // WPAD_ERR_NONE
+    if (classic)
+    {
+        // the Classic Controller's report (format 1): buttons active low in bytes 4-5 (their
+        // bits are WPAD's), left stick 6 bits, right stick and triggers 5 bits, spread over
+        // bytes 0-3; scaled as the SDK does (classic_mapping.h)
+        const uint8_t* e = s.ext;
+        uint16_t buttons = (uint16_t)~((e[4] << 8) | e[5]) & 0xFEFF;
+        int lx = e[0] & 0x3F, ly = e[1] & 0x3F;
+        int rx = ((e[0] >> 6) << 3) | ((e[1] >> 6) << 1) | (e[2] >> 7), ry = e[2] & 0x1F;
+        int lt = ((e[2] >> 5) & 3) << 3 | (e[3] >> 5), rt = e[3] & 0x1F;
+        Write16(st + 0x2A, buttons);
+        Write16(st + 0x2C, (uint16_t)(int16_t)((lx << 4) - 512));
+        Write16(st + 0x2E, (uint16_t)(int16_t)((ly << 4) - 512));
+        Write16(st + 0x30, (uint16_t)(int16_t)((rx << 5) - 512));
+        Write16(st + 0x32, (uint16_t)(int16_t)((ry << 5) - 512));
+        Write8(st + 0x34, (uint8_t)(lt << 3));
+        Write8(st + 0x35, (uint8_t)(rt << 3));
+    }
     if (nunchuk)
     {
         uint16_t raw[3];

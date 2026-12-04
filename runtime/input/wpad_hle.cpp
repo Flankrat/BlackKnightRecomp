@@ -101,8 +101,11 @@ void CallGuest(PPCContext& ctx, uint8_t* base, uint32_t func, uint32_t r3, uint3
 uint32_t DeviceType(int chan)
 {
     if (Gamepad_Type(chan) == PadType::RealWiiRemote)
-        return WiimoteReal_Extension(chan) == RealExt::Nunchuk ? WPAD_DEV_FREESTYLE : WPAD_DEV_CORE;
-    return Motion_Sideways() ? WPAD_DEV_CORE : WPAD_DEV_FREESTYLE;
+    {
+        RealExt e = WiimoteReal_Extension(chan);
+        return e == RealExt::Nunchuk ? WPAD_DEV_FREESTYLE : e == RealExt::Classic ? WPAD_DEV_CLASSIC : WPAD_DEV_CORE;
+    }
+    return Motion_DeviceType(chan);
 }
 }   // namespace
 
@@ -127,7 +130,8 @@ void PumpConnections(PPCContext& ctx, uint8_t* base)
         if (conn && ch.extensionCb && ext != ch.reportedExt)
         {
             ch.reportedExt = ext;
-            LOG_INFO("WPAD: controller {}: {}", c, ext == WPAD_DEV_FREESTYLE ? "Nunchuk attached" : "no extension");
+            LOG_INFO("WPAD: controller {}: {}", c,
+                     ext == WPAD_DEV_FREESTYLE ? "Nunchuk attached" : ext == WPAD_DEV_CLASSIC ? "Classic Controller attached" : "no extension");
             CallGuest(ctx, base, ch.extensionCb, c, ext);
         }
     }
