@@ -286,10 +286,28 @@ static void CP_CheckBreakpoint()
 // (Re)arm the breakpoint at the address in s_cpBreak: how far behind the GP's FIFO write
 // pointer it is (the FIFO wraps between its base and end) gives its stream position. The GP's
 // FIFO is the CPU's (PI registers) unless the CPU writes another one (s_fifoStreamPos).
+// The breakpoint went off while GP reads were off: the GP stays put until reads come back on
+// with it still off (the ctrl write) or a breakpoint is armed again (CP_ArmBreakpoint)
+static bool s_releaseDeferred = false;
+
+// Let the stopped GP read on (the breakpoint turned off). Called with s_breakMutex held.
+static void CP_ReleaseGP()
+{
+    s_releaseDeferred = false;
+    int64_t was = s_gpStopAt.exchange(-1);
+    if (was >= 0)
+    {
+        s_releasedAt = was;   // (CP_ArmBreakpoint: armed there again)
+        s_releasedMax = std::max(s_releasedMax, was);
+        GX_KickGPU();         // the GP reads on
+    }
+}
+
 static void CP_ArmBreakpoint()
 {
     {
         std::lock_guard lk(s_breakMutex);
+        s_releaseDeferred = false;   // (still stopped where it was: the new address decides)
         uint32_t base = PI_GetFifoBase(), end = PI_GetFifoEnd();
         uint32_t wptr = PI_GetFifoWptr() & 0x1FFFFFFF, brk = s_cpBreak & 0x1FFFFFE0;
         // the PI write pointer only moves in whole bursts: the partial one is after it
@@ -533,13 +551,24 @@ void CP_Write16(uint32_t off, uint16_t v)
             std::lock_guard lk(s_breakMutex);
             s_breakAt.store(-1);
             s_breakHit.store(false);
-            int64_t was = s_gpStopAt.exchange(-1);
-            if (was >= 0)
-            {
-                s_releasedAt = was;   // (CP_ArmBreakpoint: armed there again)
-                s_releasedMax = std::max(s_releasedMax, was);
-                GX_KickGPU();         // the GP reads on
-            }
+            // Breakpoint off with GP reads off: the hardware GP can't move, so it is still where
+            // it stopped when reads come back on (or when a breakpoint is armed again first).
+            // The SDK's GXEnableBreakPt does exactly that: reads off, breakpoint off, on again
+            // at the new address, reads on. Let go at once, ours ran on in between (or not,
+            // depending on when its thread got to run), and the new breakpoint, if at or behind
+            // where it had stopped, counted as one it had already left. Call of Duty 2 keeps
+            // the GP a frame behind that way: each frame's end lets it go up to the start of
+            // the frame just written, and the game waits for the PE token there. Never held,
+            // the GP had passed that token before the game began waiting for it, so every
+            // frame waited out a one-second timeout (1 fps).
+            if (!(v & 1)) s_releaseDeferred = s_gpStopAt.load() >= 0;
+            else CP_ReleaseGP();
+        }
+        // reads back on with the breakpoint still off: the GP goes on from where it stood
+        if (s_releaseDeferred && (v & 1) && !(v & 2))
+        {
+            std::lock_guard lk(s_breakMutex);
+            CP_ReleaseGP();
         }
         CP_UpdateInterrupts();
         break;
