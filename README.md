@@ -62,19 +62,8 @@ recipe, so the game may not build, may not start, or may crash. If it does, the 
 offers to send the [crash report](#crash-reports), with the recipe in it, so the game can be
 added properly. Your other games built in the hub help it find what it needs.
 
-Games we have tried this way are **functional**: each builds, starts and runs in our test
-runs, and the hub lists it as *Functional* rather than *Experimental*. Nobody has played
-them through yet, and how far each was tested varies:
-
-* Star Wars Rogue Squadron II: Rogue Leader and III: Rebel Strike (Factor 5's games, which
-  run part of their code from virtual memory: see [How it works](#how-it-works-gamecube-and-wii))
-* Pokemon XD: Gale of Darkness, F-Zero GX, Star Fox Assault, Sonic Heroes, Spyro: Enter the
-  Dragonfly, Spider-Man 2, Need for Speed: Most Wanted, TimeSplitters: Future Perfect,
-  Star Wars: The Clone Wars, Enter the Matrix, Digimon Rumble Arena 2, Dragon Ball Z:
-  Sagas, Batman: Dark Tomorrow
-* Call of Duty 2: Big Red One (in game at its full 30 frames a second)
-* Star Fox Adventures (the opening movie, then into the game, with its music streamed from
-  the disc)
+Games we have tried this way and found working are listed as *Functional* in the hub
+rather than *Experimental*.
 
 ## Playing
 
