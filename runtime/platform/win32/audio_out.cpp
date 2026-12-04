@@ -116,6 +116,57 @@ void AudioOut_PushDSP(const uint8_t* data, uint32_t bytes, uint32_t sampleRate)
     s_voice->SubmitSourceBuffer(&xb);
 }
 
+// ---------------------------------------------------------------- disc-streamed audio (DTK)
+// A voice of its own (XAudio2 mixes it with the DSP's), batched like the DSP's: 10 ms
+// batches, a 30 ms cushion after running dry, batches dropped beyond 80 ms queued.
+static IXAudio2SourceVoice* s_dtkVoice = nullptr;
+static uint32_t s_dtkRate = 0;
+static std::vector<int16_t> s_dtkStaging;
+static std::deque<std::vector<int16_t>> s_dtkInFlight;
+
+void AudioOut_PushStream(const int16_t* lr, uint32_t frames, uint32_t sampleRate)
+{
+    if (!s_xa) return;
+    if (!s_dtkVoice || s_dtkRate != sampleRate)
+    {
+        if (s_dtkVoice) s_dtkVoice->DestroyVoice();
+        s_dtkVoice = nullptr;
+        s_dtkInFlight.clear();
+        WAVEFORMATEX wf{};
+        wf.wFormatTag = WAVE_FORMAT_PCM;
+        wf.nChannels = 2;
+        wf.nSamplesPerSec = sampleRate;
+        wf.wBitsPerSample = 16;
+        wf.nBlockAlign = 4;
+        wf.nAvgBytesPerSec = sampleRate * 4;
+        if (FAILED(s_xa->CreateSourceVoice(&s_dtkVoice, &wf))) { s_dtkVoice = nullptr; return; }
+        s_dtkVoice->Start();
+        s_dtkRate = sampleRate;
+    }
+    for (uint32_t i = 0; i < frames * 2; i++)
+    {
+        g_audioPeak = std::max(g_audioPeak, std::abs((int)lr[i]));
+        s_dtkStaging.push_back((int16_t)(lr[i] * g_audioVolume));
+    }
+    uint32_t batch = sampleRate / BATCH_FRAMES_PER_SEC_DIV;
+    if (s_dtkStaging.size() / 2 < batch) return;
+    XAUDIO2_VOICE_STATE st;
+    s_dtkVoice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+    while (s_dtkInFlight.size() > st.BuffersQueued) s_dtkInFlight.pop_front();
+    if (st.BuffersQueued == 0 && s_dtkStaging.size() / 2 < batch * 3) return;   // the cushion
+    if (st.BuffersQueued > 8)
+    {
+        s_dtkStaging.clear();   // too much latency: drop this batch
+        return;
+    }
+    s_dtkInFlight.push_back(std::move(s_dtkStaging));
+    s_dtkStaging.clear();
+    XAUDIO2_BUFFER xb{};
+    xb.AudioBytes = (UINT32)(s_dtkInFlight.back().size() * sizeof(int16_t));
+    xb.pAudioData = (const BYTE*)s_dtkInFlight.back().data();
+    s_dtkVoice->SubmitSourceBuffer(&xb);
+}
+
 // ---------------------------------------------------------------- Wii Remote speakers
 // The SDK configures the speaker for 4-bit ADPCM at 12 MHz / 2000 = 6000 Hz.
 static constexpr uint32_t SPEAKER_RATE = 6000;

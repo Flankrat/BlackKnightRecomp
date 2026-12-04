@@ -486,8 +486,11 @@ void DSP_Write16(uint32_t off, uint16_t v)
 uint32_t DSP_Read32(uint32_t off) { return ((uint32_t)DSP_Read16(off) << 16) | DSP_Read16(off + 2); }
 void DSP_Write32(uint32_t off, uint32_t v) { DSP_Write16(off, (uint16_t)(v >> 16)); DSP_Write16(off + 2, (uint16_t)v); }
 
+static void AI_InitEvents();
+
 void DSP_Init()
 {
+    AI_InitEvents();
     s_evtDspInt = Sched_RegisterEvent("DSPInt", DspIntEvent);
     s_evtAIDma = Sched_RegisterEvent("AIDMA", AIDmaEvent);
     s_evtAramDma = Sched_RegisterEvent("ARAMDMA", AramDmaEvent);
@@ -496,16 +499,26 @@ void DSP_Init()
 }
 
 // ------------------------------------------------------------------ AI (streaming interface)
+// AICR (0x00): bit 0 PSTAT (the streaming sample counter runs), bit 1 AISFR (streaming rate:
+// 1 = 48 kHz), bit 2 AIINTMSK, bit 3 AIINT (write 1 to clear), bit 4 AIINTVLD, bit 5 SCRESET
+// (write 1: the counter starts again from 0), bit 6 AIDFR (DMA rate: 1 = 32 kHz).
+// AIVR (0x04): streaming volume, left in bits 0-7, right in bits 8-15.
+// AISCNT (0x08): the streaming sample counter. AIIT (0x0C): the AI interrupt fires when the
+// counter reaches it (Dolphin: Core/HW/AudioInterface.cpp, IncreaseSampleCount; games use it
+// to follow disc-streamed music, e.g. the SDK's AIRegisterStreamCallback).
 static uint32_t s_aiControl = 0, s_aiVolume = 0, s_aiSampleCounter = 0, s_aiIntTiming = 0;
 static uint64_t s_aiCounterBaseTb = 0;   // timebase when the counter was last latched
+static bool s_aiInt = false;             // AIINT: the counter reached AIIT
+static int s_evtAIInt = -1;
 
-// The streaming sample counter advances at the AIS rate (bit 1: 0 = 32 kHz, 1 = 48 kHz) while PSTAT is set.
+static uint32_t AIStreamRateOf(uint32_t control) { return (control & 2) ? 48000 : 32000; }
+
+// The streaming sample counter advances at the AIS rate while PSTAT is set.
 static uint32_t AICounterNow()
 {
     if (!(s_aiControl & 1)) return s_aiSampleCounter;
-    uint32_t rate = (s_aiControl & 2) ? 48000 : 32000;
     uint64_t elapsed = Timebase_Now() - s_aiCounterBaseTb;
-    return s_aiSampleCounter + (uint32_t)(elapsed * rate / TB_FREQ);
+    return s_aiSampleCounter + (uint32_t)(elapsed * AIStreamRateOf(s_aiControl) / TB_FREQ);
 }
 
 static void AILatchCounter()
@@ -514,11 +527,48 @@ static void AILatchCounter()
     s_aiCounterBaseTb = Timebase_Now();
 }
 
+static void AIUpdateInterrupt()
+{
+    PI_SetInterrupt(INT_CAUSE_AI, s_aiInt && (s_aiControl & 4));
+}
+
+// the AI interrupt: when the running counter gets to AIIT. Worked out again whenever the
+// counter, AIIT or the control register changes. It fires only as the counter moves onto
+// AIIT (Dolphin: Core/HW/AudioInterface.cpp, IncreaseSampleCount fires when AIIT is in
+// (old, new]): a counter already at AIIT doesn't fire again until it has wrapped. Fired at
+// once instead, games whose interrupt handler only acknowledges it (AIIT 0 and the counter
+// still at 0 after AIInit: Viewtiful Joe, Tales of Symphonia, Luigi's Mansion) got it again
+// as soon as they did, and did nothing else.
+static void AIScheduleInt()
+{
+    Sched_Cancel(s_evtAIInt);
+    if (!(s_aiControl & 1)) return;
+    uint32_t left = s_aiIntTiming - AICounterNow();
+    if (!left) return;   // already there: next time round, about a day of samples away
+    uint32_t rate = AIStreamRateOf(s_aiControl);
+    // (rounded up: the counter is at AIIT, not a sample short of it, when the event runs)
+    uint64_t ticks = ((uint64_t)left * TB_FREQ + rate - 1) / rate;
+    Sched_ScheduleIn(s_evtAIInt, ticks + 1);
+}
+
+static void AIIntEvent(uint64_t, int64_t)
+{
+    if (!(s_aiControl & 1)) return;
+    s_aiInt = true;
+    AIUpdateInterrupt();
+}
+
+static void AI_InitEvents() { s_evtAIInt = Sched_RegisterEvent("AIInt", AIIntEvent); }
+
+bool AI_IsPlaying() { return s_aiControl & 1; }
+uint32_t AI_StreamRate() { return AIStreamRateOf(s_aiControl); }
+uint32_t AI_StreamVolume() { return s_aiVolume; }
+
 uint32_t AI_Read32(uint32_t off)
 {
     switch (off)
     {
-    case 0x00: return s_aiControl;
+    case 0x00: return s_aiControl | (s_aiInt ? 8 : 0);
     case 0x04: return s_aiVolume;
     case 0x08: return AICounterNow();
     case 0x0C: return s_aiIntTiming;
@@ -531,15 +581,17 @@ void AI_Write32(uint32_t off, uint32_t v)
     switch (off)
     {
     case 0x00:
-        // bit 0: PSTAT, bit 1: AIS rate, bit 5: reset counter, bit 6: DSP rate (1 = 32 kHz)
         AILatchCounter();
-        s_aiControl = v & ~0x28u;   // ack bits
+        s_aiControl = v & ~0x28u;   // (AIINT and SCRESET are actions, not state)
         DSP_SetAISampleRate((v & 0x40) ? 32000 : 48000);
         if (v & 0x20) s_aiSampleCounter = 0;
+        if (v & 0x08) s_aiInt = false;
         s_aiCounterBaseTb = Timebase_Now();
+        AIScheduleInt();
+        AIUpdateInterrupt();
         break;
     case 0x04: s_aiVolume = v; break;
-    case 0x08: s_aiSampleCounter = v; s_aiCounterBaseTb = Timebase_Now(); break;
-    case 0x0C: s_aiIntTiming = v; break;
+    case 0x08: s_aiSampleCounter = v; s_aiCounterBaseTb = Timebase_Now(); AIScheduleInt(); break;
+    case 0x0C: AILatchCounter(); s_aiIntTiming = v; AIScheduleInt(); break;
     }
 }

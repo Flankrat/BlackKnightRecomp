@@ -99,6 +99,40 @@ void AudioOut_PushDSP(const uint8_t* data, uint32_t bytes, uint32_t sampleRate)
     s_staging.clear();
 }
 
+// ---------------------------------------------------------------- disc-streamed audio (DTK)
+// A stream of its own on the same device (SDL mixes it with the DSP's), batched like the DSP's.
+static SDL_AudioStream* s_dtkStream = nullptr;
+static uint32_t s_dtkRate = 0;
+static std::vector<int16_t> s_dtkStaging;
+
+void AudioOut_PushStream(const int16_t* lr, uint32_t frames, uint32_t sampleRate)
+{
+    if (!s_device) return;
+    if (!s_dtkStream || s_dtkRate != sampleRate)
+    {
+        if (s_dtkStream) SDL_DestroyAudioStream(s_dtkStream);
+        s_dtkStream = MakeStream(2, (int)sampleRate);
+        s_dtkRate = sampleRate;
+    }
+    if (!s_dtkStream) return;
+    for (uint32_t i = 0; i < frames * 2; i++)
+    {
+        g_audioPeak = std::max(g_audioPeak, std::abs((int)lr[i]));
+        s_dtkStaging.push_back((int16_t)(lr[i] * g_audioVolume));
+    }
+    uint32_t batch = sampleRate / BATCH_FRAMES_PER_SEC_DIV;
+    if (s_dtkStaging.size() / 2 < batch) return;
+    int queued = Batches(s_dtkStream, batch * 4);
+    if (queued == 0 && s_dtkStaging.size() / 2 < batch * 3) return;   // the cushion
+    if (queued > 8)
+    {
+        s_dtkStaging.clear();   // too much latency: drop this batch
+        return;
+    }
+    SDL_PutAudioStreamData(s_dtkStream, s_dtkStaging.data(), (int)(s_dtkStaging.size() * sizeof(int16_t)));
+    s_dtkStaging.clear();
+}
+
 // ---------------------------------------------------------------- Wii Remote speakers
 // The SDK configures the speaker for 4-bit ADPCM at 12 MHz / 2000 = 6000 Hz.
 static constexpr uint32_t SPEAKER_RATE = 6000;

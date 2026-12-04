@@ -4,5 +4,8 @@
 void AudioOut_Init();
 // Big-endian interleaved stereo s16 samples as DMA'd by the AI.
 void AudioOut_PushDSP(const uint8_t* data, uint32_t bytes, uint32_t sampleRate);
+// Stereo s16 (left, right; host order) streamed from the disc (DTK) at `sampleRate`, mixed
+// with the DSP's output.
+void AudioOut_PushStream(const int16_t* lr, uint32_t frames, uint32_t sampleRate);
 // Mono s16 PCM decoded from a Wii Remote speaker stream (one voice per remote).
 void AudioOut_PushSpeaker(int chan, const int16_t* pcm, uint32_t samples);

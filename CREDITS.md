@@ -28,6 +28,9 @@ next to the exe when it is built.
   | `runtime/gx/shadergen.cpp` | `VideoCommon/PixelShaderGen.cpp`, `VertexShaderGen.cpp`, `LightingShaderGen.cpp` | follows: TEV, lighting and fog formulas |
   | `runtime/gx/renderer.cpp` (texture coordinate scale) | `VideoCommon/PixelShaderManager.cpp` (`SetTexCoordChanged`), `BPMemory.h` (`TCInfo`) | follows: the SU_SSIZE/SU_TSIZE scale per texture coordinate |
   | `runtime/hw/vi.cpp` | `Core/HW/VideoInterface.cpp` | follows: beam timing and display interrupts |
+  | `runtime/audio/stream_adpcm.cpp`, `.h` | `Core/HW/StreamADPCM.cpp`, `StreamADPCM.h` | ported (the disc-streamed audio's ADPCM decoder) |
+  | `runtime/hw/di.cpp` (streamed audio) | `Core/HW/DVD/DVDInterface.cpp` (`AudioStream`, `RequestAudioStatus`, `AdvanceDTK`, `DTKStreamingCallback`) | follows: track queueing, status replies, block pacing |
+  | `runtime/hw/dsp.cpp` (AI) | `Core/HW/AudioInterface.cpp` | follows: the AI interrupt at AIIT, the streaming volume |
   | `runtime/ios/dev_fs.cpp` | `Core/IOS/FS/FileSystemProxy.cpp` | follows: `/dev/fs` requests and replies (e.g. GetUsage) |
   | `runtime/input/wiimote_report.h` | `Core/HW/WiimoteEmu` (with WiiBrew's Wiimote pages) | follows: report layouts |
   | `runtime/gx/hires.cpp` | `VideoCommon/HiresTextures.cpp` | follows: HD texture pack names and folders |

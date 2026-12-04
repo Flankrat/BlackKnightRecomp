@@ -7,6 +7,8 @@
 // Wii game only probes DICFG, and the drive never answers here.
 #include "hw.h"
 #include "../cpu/cpu.h"
+#include "../audio/audio_out.h"
+#include "../audio/stream_adpcm.h"
 #include "../ios/disc.h"
 #include "../kernel/memory.h"
 #include "../kernel/scheduler.h"
@@ -31,6 +33,97 @@ enum : uint32_t { CR_TSTART = 1 << 0, CR_DMA = 1 << 1, CR_WRITE = 1 << 2 };
 
 uint32_t s_sr = 0, s_cvr = 0, s_cmd[3] = {}, s_mar = 0, s_len = 0, s_cr = 0, s_imm = 0, s_cfg = 0;
 int s_evtDone = -1;
+
+// ---- streamed audio (DTK): music the drive plays straight off the disc through the AI,
+// as Dolphin does it (Core/HW/DVD/DVDInterface.cpp: AudioStream, RequestAudioStatus,
+// AdvanceDTK, DTKStreamingCallback). The game gives a track's place on the disc (E1 00) and
+// queues the next one the same way while one plays (a loop queues itself again); E1 01
+// stops; E1 00 with offset and length 0 stops at the end of the track playing. The drive
+// reads the track's 32-byte ADPCM blocks while the AI's streaming counter runs (AICR PSTAT)
+// and the AI mixes them, at the AI's volume, with the DSP's output.
+bool s_stream = false, s_stopAtTrackEnd = false;
+uint64_t s_audioPos = 0, s_curStart = 0, s_nextStart = 0;
+uint32_t s_curLength = 0, s_nextLength = 0;
+StreamADPCM::ADPCMDecoder s_adpcm;
+int s_evtDtk = -1;
+bool s_dtkScheduled = false;
+
+// The next `maxBlocks` blocks to play: from the track playing, going on to the queued one
+// at its end (or stopping there). Returns how many; the disc offset of the first is `from`
+// (they may span two tracks: `split` blocks from the first, the rest from s_curStart).
+uint32_t AdvanceDTK(uint32_t maxBlocks, uint64_t* from, uint32_t* split)
+{
+    uint32_t n = 0;
+    *from = s_audioPos;
+    *split = maxBlocks;
+    while (n < maxBlocks)
+    {
+        if (s_audioPos >= s_curStart + s_curLength)
+        {
+            s_audioPos = s_curStart = s_nextStart;
+            s_curLength = s_nextLength;
+            if (s_stopAtTrackEnd)
+            {
+                s_stopAtTrackEnd = false;
+                s_stream = false;
+                break;
+            }
+            s_adpcm.ResetFilter();
+            if (n == 0) *from = s_audioPos;
+            else *split = n;
+        }
+        s_audioPos += StreamADPCM::ONE_BLOCK_SIZE;
+        n++;
+    }
+    return n;
+}
+
+// Every few ms of the AI's streaming rate (6 blocks at 48 kHz, 4 at 32 kHz: Dolphin's 3.5 ms):
+// the next blocks are read, decoded and sent to the audio output. Runs while a track plays.
+void DtkEvent(uint64_t, int64_t)
+{
+    s_dtkScheduled = false;
+    if (!s_stream) return;
+    uint32_t rate = AI_StreamRate();
+    uint32_t maxBlocks = rate == 48000 ? 6 : 4;
+    if (AI_IsPlaying())
+    {
+        uint64_t from;
+        uint32_t split;
+        uint32_t n = AdvanceDTK(maxBlocks, &from, &split);
+        uint8_t adpcm[6 * StreamADPCM::ONE_BLOCK_SIZE];
+        int16_t pcm[6 * StreamADPCM::SAMPLES_PER_BLOCK * 2];
+        // (a track change inside these blocks: the ones after it come from the new track)
+        uint32_t first = std::min(n, split);
+        if (first) Disc_ReadPartition(from, first * StreamADPCM::ONE_BLOCK_SIZE, adpcm);
+        if (n > first)
+            Disc_ReadPartition(s_curStart, (n - first) * StreamADPCM::ONE_BLOCK_SIZE,
+                               adpcm + first * StreamADPCM::ONE_BLOCK_SIZE);
+        // AIVR: left volume in bits 0-7, right in 8-15 (0-255, as Dolphin's mixer scales them)
+        uint32_t vol = AI_StreamVolume(), volL = vol & 0xFF, volR = (vol >> 8) & 0xFF;
+        for (uint32_t b = 0; b < n; b++)
+        {
+            int16_t* out = pcm + b * StreamADPCM::SAMPLES_PER_BLOCK * 2;
+            s_adpcm.DecodeBlock(out, adpcm + b * StreamADPCM::ONE_BLOCK_SIZE);
+            for (int i = 0; i < StreamADPCM::SAMPLES_PER_BLOCK; i++)
+            {
+                out[2 * i] = (int16_t)(out[2 * i] * (int)volL / 255);
+                out[2 * i + 1] = (int16_t)(out[2 * i + 1] * (int)volR / 255);
+            }
+        }
+        if (n) AudioOut_PushStream(pcm, n * StreamADPCM::SAMPLES_PER_BLOCK, rate);
+        if (!s_stream) return;   // the track ended and nothing was queued
+    }
+    s_dtkScheduled = true;
+    Sched_ScheduleIn(s_evtDtk, (uint64_t)maxBlocks * StreamADPCM::SAMPLES_PER_BLOCK * TB_FREQ / rate);
+}
+
+void StartDtk()
+{
+    if (s_dtkScheduled) return;
+    s_dtkScheduled = true;
+    Sched_ScheduleIn(s_evtDtk, 1);
+}
 
 void UpdateInterrupt()
 {
@@ -88,18 +181,53 @@ uint64_t RunCommand()
         break;
     case 0xAB:   // seek
     case 0xE3:   // stop the motor
-    case 0xE4:   // audio buffer configuration (streaming off)
+    case 0xE4:   // audio buffer configuration (streamed audio on or off): nothing to set up here
         s_imm = 0;
         break;
     case 0xE0:   // request error: no error
         s_imm = 0;
         break;
-    case 0xE1:   // audio streaming: not supported (the game streams its music through the DSP)
-        LOG_WARN("DI: audio streaming command {:08x} {:08x} {:08x} (no disc audio)", s_cmd[0], s_cmd[1], s_cmd[2]);
+    case 0xE1:   // audio stream: 00 = play the track at DICMDBUF1 * 4 of DICMDBUF2 bytes, 01 = stop
+    {
+        static int logs = 0;
+        if (logs < 8) { logs++; LOG_INFO("DI: audio stream {:08x} {:08x} {:08x}", s_cmd[0], s_cmd[1], s_cmd[2]); }
+        uint32_t sub = (s_cmd[0] >> 16) & 0xFF;
+        if (sub == 0x00)
+        {
+            uint64_t off = (uint64_t)s_cmd[1] << 2;
+            uint32_t len = s_cmd[2];
+            if (!off && !len) s_stopAtTrackEnd = true;   // stop when this track ends
+            else if (!s_stopAtTrackEnd)
+            {
+                s_nextStart = off;   // queued: plays when the current track ends
+                s_nextLength = len;
+                if (!s_stream)
+                {
+                    s_curStart = s_audioPos = off;
+                    s_curLength = len;
+                    s_adpcm.ResetFilter();
+                    s_stream = true;
+                    StartDtk();
+                }
+            }
+        }
+        else if (sub == 0x01)
+        {
+            s_stopAtTrackEnd = false;
+            s_stream = false;
+        }
         s_imm = 0;
         break;
-    case 0xE2:   // audio status: not playing
-        s_imm = 0;
+    }
+    case 0xE2:   // audio status: 00 playing, 01 position, 02 track start, 03 track length
+        switch ((s_cmd[0] >> 16) & 0xFF)
+        {
+        case 0x00: s_imm = s_stream ? 1 : 0; break;
+        case 0x01: s_imm = (uint32_t)((s_audioPos & ~0x7FFFull) >> 2); break;   // (in 32 KB steps)
+        case 0x02: s_imm = (uint32_t)(s_curStart >> 2); break;
+        case 0x03: s_imm = s_curLength; break;
+        default: s_imm = 0; break;
+        }
         break;
     default:
         LOG_WARN("DI: unknown command {:08x} {:08x} {:08x}", s_cmd[0], s_cmd[1], s_cmd[2]);
@@ -180,5 +308,6 @@ void DI_Write32(uint32_t off, uint32_t v)
 void DI_Init()
 {
     s_evtDone = Sched_RegisterEvent("DI", DoneEvent);
+    s_evtDtk = Sched_RegisterEvent("DTK", DtkEvent);
     s_cvr = 0;   // lid closed, disc in
 }

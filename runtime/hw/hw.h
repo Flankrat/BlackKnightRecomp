@@ -54,6 +54,11 @@ uint32_t EXI_Read32(uint32_t off);
 void EXI_Write32(uint32_t off, uint32_t v);
 uint32_t AI_Read32(uint32_t off);
 void AI_Write32(uint32_t off, uint32_t v);
+// the AI's streaming side, for the disc drive's streamed audio (di.cpp): whether the
+// streaming counter runs (PSTAT), its rate (32000 or 48000) and the volume register (AIVR)
+bool AI_IsPlaying();
+uint32_t AI_StreamRate();
+uint32_t AI_StreamVolume();
 uint32_t HLW_Read32(uint32_t off);
 void HLW_Write32(uint32_t off, uint32_t v);
 uint32_t DI_Read32(uint32_t off);
