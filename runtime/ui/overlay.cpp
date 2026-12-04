@@ -2,6 +2,7 @@
 #include "overlay.h"
 #include "settings_ui.h"
 #include "../cpu/discovered.h"
+#include "../gx/video.h"
 #include "../platform/platform.h"
 #include "../platform/ui.h"
 #include "../tas/tas.h"
@@ -51,7 +52,21 @@ void Overlay_Render(float w, float h)
         s_notice = std::move(notice);
         s_noticeUntil = now + kNoticeMs;
     }
-    if (now >= s_noticeUntil) return;
+    // Display > Show frame rate (Dolphin's "Show FPS"): the frames the player saw over the last
+    // second (gx/renderer.cpp g_framesShown: one per VI field at most, what the screen shows)
+    extern uint32_t g_framesShown;
+    static uint64_t fpsSince = now;
+    static uint32_t fpsFrames = g_framesShown;
+    static float fps = 0;
+    if (now - fpsSince >= 1000)
+    {
+        fps = (g_framesShown - fpsFrames) * 1000.0f / (float)(now - fpsSince);
+        fpsSince = now;
+        fpsFrames = g_framesShown;
+    }
+    bool showFps = g_videoConfig.showFps;
+    bool showNotice = now < s_noticeUntil;
+    if (!showFps && !showNotice) return;
 
     ImGui_ImplDX11_NewFrame();
     UiBackend_NewFrame();
@@ -62,9 +77,27 @@ void Overlay_Render(float w, float h)
     ImGui::NewFrame();
 
     const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const ImGuiWindowFlags quiet = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing |
+                                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
+    float top = vp->Pos.y + 12 * scale;
+    if (showFps)
+    {
+        // top left, as Dolphin's (the notice goes below it)
+        ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + 12 * scale, top), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.5f);
+        if (ImGui::Begin("###fps", nullptr, quiet)) ImGui::Text("FPS: %.0f", fps);
+        top += ImGui::GetWindowHeight() + 6 * scale;
+        ImGui::End();
+    }
+    if (!showNotice)
+    {
+        ImGui::Render();
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        return;
+    }
     // top left, takes no input or focus; the last second fades out
     float alpha = std::min(1.0f, (s_noticeUntil - now) / 1000.0f);
-    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + 12 * scale, vp->Pos.y + 12 * scale), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + 12 * scale, top), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.8f * alpha);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 0.7f, 0.2f, 0.9f));   // amber

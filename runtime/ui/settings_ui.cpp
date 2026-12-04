@@ -181,6 +181,8 @@ void DisplayGeneral(SettingsHost host)
         c.windowHeight = sizes[sizeIdx][1];
         Changed(host, false);
     }
+    Check(host, "Auto-adjust window size", c.autoAdjustWindow, false,
+          "The game's own window takes the picture's size at the internal resolution (not in the main window or fullscreen).");
     Check(host, "Keep window on top", c.keepOnTop, false,
           "The game's window stays above other windows (with the game in the main window, the main window does).");
     // as Dolphin's "Show Mouse Cursor"
@@ -192,6 +194,20 @@ void DisplayGeneral(SettingsHost host)
         Changed(host, false);
     ImGui::SeparatorText("Presentation");
     Check(host, "VSync", c.vsync, false, "Wait for the monitor's refresh. The game paces itself, so this is only needed against tearing.");
+    ImGui::SeparatorText("On-screen display");
+    Check(host, "Show frame rate", c.showFps, false, "The frames per second the game shows, in the picture's top left corner.");
+}
+
+// A whole number setting typed in (with - and + buttons), kept within lo..hi
+bool IntInput(SettingsHost host, const char* label, int& v, int lo, int hi, const char* help)
+{
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
+    bool changed = ImGui::InputInt(label, &v);
+    v = std::clamp(v, lo, hi);
+    Help(help);
+    if (changed) Changed(host, false);
+    changed |= GameMark(host, &v, sizeof(v), false);
+    return changed;
 }
 
 // GameCube and Wii games (this program draws them: GX translated to Direct3D 11)
@@ -202,11 +218,34 @@ void DisplayGcWii(SettingsHost host)
     Check(host, "Widescreen (16:9)", c.widescreen, true,
           UiWii() && !UiGameCube() ? "16:9 like the Wii's widescreen setting. Off: 4:3." : "16:9 widescreen. Off: 4:3 like the original.");
     // the shape the picture is shown in, apart from what the game draws (Dolphin's Aspect Ratio)
-    const int aspects[] = { 0, 1, 2, 3 };
-    const char* aspectNames[] = { "Auto", "Force 16:9", "Force 4:3", "Stretch to window" };
-    if (Combo(host, "Aspect ratio", c.aspectRatio, aspects, aspectNames, 4, false,
-              "The picture's shape on screen. Auto: 16:9 with Widescreen on, else 4:3. Stretch fills the window."))
+    const int aspects[] = { 0, 1, 2, 3, 4 };
+    const char* aspectNames[] = { "Auto", "Force 16:9", "Force 4:3", "Stretch to window", "Custom" };
+    if (Combo(host, "Aspect ratio", c.aspectRatio, aspects, aspectNames, 5, false,
+              "The picture's shape on screen. Auto: 16:9 with Widescreen on, else 4:3. Stretch fills the window. "
+              "Custom: the width : height below (e.g. 21 : 9 for an ultrawide monitor)."))
         Changed(host, false);
+    if (c.aspectRatio == 4)
+    {
+        ImGui::Indent();
+        const char* h = "The custom shape, width : height (21 : 9 ultrawide, 16 : 10, 32 : 9 ...).";
+        IntInput(host, "Width##aspect", c.customAspectW, 1, 1000, h);
+        IntInput(host, "Height##aspect", c.customAspectH, 1, 1000, h);
+        ImGui::Unindent();
+    }
+    // Dolphin's Custom Crop: the game's own pixels off each edge (overscan borders, black bars
+    // some games draw), the picture keeping its pixel shape
+    Check(host, "Crop", c.cropCustom, false,
+          "Cut the edges off the picture: black borders some games draw, or the overscan a TV would hide. In the game's own pixels.");
+    if (c.cropCustom)
+    {
+        ImGui::Indent();
+        const char* h = "Pixels of the game's own picture (640 wide, about 480 high) cut off this edge.";
+        IntInput(host, "Left##crop", c.crop[0], 0, 200, h);
+        IntInput(host, "Right##crop", c.crop[1], 0, 200, h);
+        IntInput(host, "Top##crop", c.crop[2], 0, 200, h);
+        IntInput(host, "Bottom##crop", c.crop[3], 0, 200, h);
+        ImGui::Unindent();
+    }
     // only games with a frame-rate patch (game_addrs.txt FrameRateTarget) can change it;
     // shown while the game isn't known yet, and in the global settings (every game's)
     if (g_uiAllConsoles || !g_gameAddrs || GameAddr(GA::FrameRateTarget))

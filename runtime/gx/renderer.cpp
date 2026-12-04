@@ -2285,7 +2285,7 @@ static void DoEFBCopy()
         D3D11_BOX box{ (UINT)(sx * s_scale), (UINT)(sy * s_scale), 0, (UINT)((sx + sw) * s_scale), (UINT)((sy + sh) * s_scale), 1 };
         g_ctx->CopySubresourceRegion(s_xfbTex, 0, 0, 0, 0, s_efbColor, 0, &box);
         EFBPeek_FrameEnd();
-        Video_Present(s_xfbSRV, 0, 0, 1, 1);
+        Video_Present(s_xfbSRV, 0, 0, 1, 1, s_scale);   // (at the internal resolution)
         g_framesPresented++;
         CountShown();
         if (g_screenshotEvery && g_framesPresented >= g_screenshotStart && (g_framesPresented % g_screenshotEvery) == 0)

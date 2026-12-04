@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <format>
 #include <mutex>
 #include <string>
@@ -48,7 +49,9 @@ void ReloadConfig()
         c.windowHeight = n.windowHeight;
         Video_SetWindowSize(c.windowWidth, c.windowHeight);
     }
-    if (n.vsync != o.vsync || n.anisotropy != o.anisotropy || n.asyncShaders != o.asyncShaders || n.aspectRatio != o.aspectRatio)
+    if (n.vsync != o.vsync || n.anisotropy != o.anisotropy || n.asyncShaders != o.asyncShaders || n.aspectRatio != o.aspectRatio ||
+        n.customAspectW != o.customAspectW || n.customAspectH != o.customAspectH || n.autoAdjustWindow != o.autoAdjustWindow ||
+        n.showFps != o.showFps || n.cropCustom != o.cropCustom || memcmp(n.crop, o.crop, sizeof(n.crop)))
         frame = true;
     if (n.keepOnTop != o.keepOnTop || n.mouseCursor != o.mouseCursor)
     {
@@ -166,8 +169,18 @@ void HubLink_OnFrame()
     g_config.anisotropy = n.anisotropy;
     g_config.asyncShaders = n.asyncShaders;
     g_config.aspectRatio = n.aspectRatio;
+    g_config.customAspectW = n.customAspectW;
+    g_config.customAspectH = n.customAspectH;
+    g_config.autoAdjustWindow = n.autoAdjustWindow;
+    g_config.showFps = n.showFps;
+    g_config.cropCustom = n.cropCustom;
+    memcpy(g_config.crop, n.crop, sizeof(n.crop));
     g_videoConfig.vsync = n.vsync;
-    g_videoConfig.aspectRatio = n.aspectRatio;   // (Video_Present reads it on this thread)
+    // (the picture's shape, crop, window size and frame rate: Video_Present reads them on
+    // this thread; the widescreen setting stays as the game started, it needs a restart)
+    bool wide = g_videoConfig.widescreen;
+    Video_TakeDisplaySettings(g_config);
+    g_videoConfig.widescreen = wide;
     g_asyncShaders = n.asyncShaders;
     Renderer_ResetSamplers();
 }

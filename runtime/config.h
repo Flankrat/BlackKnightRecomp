@@ -28,8 +28,19 @@ struct Config
     // the game's own drawing)
     int mouseCursor = 0;
     // GameCube / Wii picture shape: 0 auto (the game's: Widescreen on = 16:9, off = 4:3),
-    // 1 force 16:9, 2 force 4:3, 3 stretch to the window (Dolphin's Aspect Ratio)
+    // 1 force 16:9, 2 force 4:3, 3 stretch to the window, 4 custom (customAspectW:H)
+    // (Dolphin's Aspect Ratio)
     int aspectRatio = 0;
+    int customAspectW = 21, customAspectH = 9;
+    // the game's own window takes the picture's size at the internal resolution (Dolphin's
+    // "Auto-Adjust Window Size"; not inside the hub's window or fullscreen)
+    bool autoAdjustWindow = false;
+    // the frame rate in the picture's top left corner (Dolphin's "Show FPS")
+    bool showFps = false;
+    // GameCube / Wii: cut these many of the game's own pixels off each edge of the picture
+    // (overscan borders; Dolphin's Custom Crop: left, right, top, bottom)
+    bool cropCustom = false;
+    int crop[4] = { 0, 0, 0, 0 };
     bool widescreen = true;
     int anisotropy = 1;          // forced anisotropic filtering (1 = as the game sets it)
     bool asyncShaders = true;    // compile new shaders in the background (no hitches)

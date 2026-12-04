@@ -65,7 +65,7 @@ static const char* Bool(bool b) { return b ? "true" : "false"; }
 
 // config.ini names of Config::mouseCursor and Config::aspectRatio
 static const char* const kMouseCursors[] = { "movement", "always", "never" };
-static const char* const kAspectRatios[] = { "auto", "16:9", "4:3", "stretch" };
+static const char* const kAspectRatios[] = { "auto", "16:9", "4:3", "stretch", "custom" };
 static int ParseName(const std::string& val, const char* const* names, int count, int fallback)
 {
     std::string v = val;
@@ -97,8 +97,16 @@ std::string Config_Text(const Config& c)
     s += std::format("keep_window_on_top = {}\n", Bool(c.keepOnTop));
     s += "; mouse cursor over the game: movement (shown while it moves), always, never\n";
     s += std::format("mouse_cursor = {}\n", kMouseCursors[std::clamp(c.mouseCursor, 0, 2)]);
-    s += "; GameCube / Wii picture shape: auto (the game's widescreen setting), 16:9, 4:3, stretch\n";
-    s += std::format("aspect_ratio = {}\n", kAspectRatios[std::clamp(c.aspectRatio, 0, 3)]);
+    s += "; GameCube / Wii picture shape: auto (the game's widescreen setting), 16:9, 4:3, stretch,\n";
+    s += "; custom (custom_aspect_ratio, width:height)\n";
+    s += std::format("aspect_ratio = {}\n", kAspectRatios[std::clamp(c.aspectRatio, 0, 4)]);
+    s += std::format("custom_aspect_ratio = {}:{}\n", c.customAspectW, c.customAspectH);
+    s += "; the game's own window takes the picture's size at the internal resolution\n";
+    s += std::format("auto_adjust_window_size = {}\n", Bool(c.autoAdjustWindow));
+    s += "; the frame rate in the picture's top left corner\n";
+    s += std::format("show_fps = {}\n", Bool(c.showFps));
+    s += "; GameCube / Wii: cut the game's own pixels off the picture's edges (left, right, top, bottom)\n";
+    s += std::format("crop = {}\ncrop_pixels = {}, {}, {}, {}\n", Bool(c.cropCustom), c.crop[0], c.crop[1], c.crop[2], c.crop[3]);
     s += "; force anisotropic texture filtering: 1 (off), 2, 4, 8, 16\n";
     s += std::format("anisotropy = {}\n", c.anisotropy);
     s += "; process graphics on a second CPU core (like Dolphin's dual core)\n";
@@ -328,7 +336,25 @@ static void ParseFile(const std::string& path, Config& c)
             else if (key == "vsync") c.vsync = ParseBool(val);
             else if (key == "keep_window_on_top") c.keepOnTop = ParseBool(val);
             else if (key == "mouse_cursor") c.mouseCursor = ParseName(val, kMouseCursors, 3, 0);
-            else if (key == "aspect_ratio") c.aspectRatio = ParseName(val, kAspectRatios, 4, 0);
+            else if (key == "aspect_ratio") c.aspectRatio = ParseName(val, kAspectRatios, 5, 0);
+            else if (key == "custom_aspect_ratio")
+            {
+                int w = 0, h = 0;
+                if (sscanf(val.c_str(), "%d:%d", &w, &h) == 2 && w > 0 && h > 0)
+                {
+                    c.customAspectW = std::min(w, 1000);
+                    c.customAspectH = std::min(h, 1000);
+                }
+            }
+            else if (key == "auto_adjust_window_size") c.autoAdjustWindow = ParseBool(val);
+            else if (key == "show_fps") c.showFps = ParseBool(val);
+            else if (key == "crop") c.cropCustom = ParseBool(val);
+            else if (key == "crop_pixels")
+            {
+                int v[4] = {};
+                if (sscanf(val.c_str(), "%d , %d , %d , %d", &v[0], &v[1], &v[2], &v[3]) == 4)
+                    for (int i = 0; i < 4; i++) c.crop[i] = std::clamp(v[i], 0, 200);
+            }
             else if (key == "widescreen") c.widescreen = ParseBool(val);
             else if (key == "texture_pack") c.texturePack = ParseBool(val);
             else if (key == "gpu_thread") c.gpuThread = ParseBool(val);

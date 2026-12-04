@@ -267,8 +267,7 @@ int main(int argc, char** argv)
     g_videoConfig.windowHeight = g_config.windowHeight;
     g_videoConfig.fullscreen = g_config.fullscreen;
     g_videoConfig.vsync = g_config.vsync;
-    g_videoConfig.widescreen = g_config.widescreen;
-    g_videoConfig.aspectRatio = g_config.aspectRatio;
+    Video_TakeDisplaySettings(g_config);   // (widescreen, aspect ratio, crop, ...)
     LOG_INFO("{} starting; data={} iso={} fps={} scale={}", AppInfo::kName, dataDir, isoPath, g_cfgFrameRate, g_videoConfig.internalScale);
     // a game of another core (Xbox 360, Xbox): its own program takes over from here
     if (const GameRelease* rel = release; rel && Game_IsExternal(rel->gameInfo))
