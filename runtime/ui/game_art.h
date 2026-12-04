@@ -3,8 +3,8 @@
 // opening.bnr (the picture the GameCube's memory card screen shows); it is read from the
 // installed files or the disc image and kept in the hub's library_art/<game ID>.rgba (raw
 // pixels: no image codec needed, see ui_image.cpp). Wii channel icons are a layout of several
-// pictures (game_icon.py picks one); Xbox title images are in the executable: those come with
-// a build for now.
+// pictures: the one tools/game_icon.py would pick (GameArt_DecodeWiiIcon). Xbox title images
+// are in the executable: those come with a build for now.
 #pragma once
 
 #include <cstdint>
@@ -14,6 +14,11 @@
 
 // The picture of a GameCube opening.bnr ("BNR1"/"BNR2"): 96x32 RGBA8, rows top to bottom
 bool GameArt_DecodeBanner(const std::vector<uint8_t>& bnr, uint32_t& width, uint32_t& height, std::vector<uint8_t>& rgba);
+// A Wii opening.bnr (IMET + U8): the Wii Menu icon's most telling picture, picked as
+// tools/game_icon.py does (a texture named "logo" for the release's region, japan: a
+// Japanese release, else the most colourful one)
+bool GameArt_DecodeWiiIcon(const std::vector<uint8_t>& bnr, bool japan, uint32_t& width, uint32_t& height,
+                           std::vector<uint8_t>& rgba);
 
 // "file:<path>" of the game's kept picture (UiImage_Get), or "" when there is none yet
 std::string GameArt_Url(const std::string& gameId);

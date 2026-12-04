@@ -119,7 +119,9 @@ std::vector<GameListEntry> GameList_Build(const std::vector<fs::path>& installs,
         }
         // its picture: the disc banner / channel icon / title image tools/game_icon.py made
         // when its code or program was built (next to the library, as the window icon uses)
-        if (g)
+        // (test aid: BKR_UI_DISC_ART=1 shows every game's disc picture, game_art.h, instead)
+        static const bool discArt = getenv("BKR_UI_DISC_ART") != nullptr;
+        if (g && !discArt)
         {
             fs::path pic = Game_IsExternal(g) ? External_ProgramPath(*g).parent_path() / "icon.png"
                                               : fs::path(GameDll_Path(*g)).replace_extension(".png");
