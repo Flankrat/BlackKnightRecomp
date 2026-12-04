@@ -577,7 +577,32 @@ extern "C" void ppc_icbi(uint8_t* base, uint32_t ea)
                 bool compiled = CompiledPatchSite(std::format("{:08x}", a));
                 LOG_INFO("main.dol code at {:08x} was patched while playing ({:08x}){}", a, now,
                          compiled ? ": the recompiled code checks it" : "");
-                if (!compiled) Discovered_NotePatch(a, now, nullptr);
+                if (!compiled)
+                {
+                    Discovered_NotePatch(a, now, nullptr);
+                    // The recompiled function that holds it still runs the old instruction
+                    // (the build that compiles the site in is the next one). Calls that look it
+                    // up (indirect calls, an rfi) go to the interpreter from here on, which
+                    // reads the patched word. Call of Duty 2 patches its DSI handler's call to
+                    // its page-in routine (8021169C, in 80211624, which its vector reaches by
+                    // rfi): run recompiled, the handler mapped nothing, and the first game
+                    // session on a new install stopped at its first page fault.
+                    // (the nearest function start before it; one already taken out for an
+                    // earlier patch is that function, not a reason to look further back)
+                    static std::unordered_set<uint32_t> s_unlisted;
+                    for (uint32_t f = a, n = 0; f >= CODE_BEGIN && n < 0x4000; f -= 4, n++)
+                    {
+                        if (s_unlisted.count(f)) break;
+                        size_t i = (f - CODE_BEGIN) / 4;
+                        if (i < s_table.size() && s_table[i])
+                        {
+                            LOG_INFO("recompiled function {:08x} has a patched word at {:08x}: interpreted from now on", f, a);
+                            s_table[i] = nullptr;
+                            s_unlisted.insert(f);
+                            break;
+                        }
+                    }
+                }
             }
         }
         return;
