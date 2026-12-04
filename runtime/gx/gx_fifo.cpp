@@ -10,6 +10,7 @@
 #include <cstring>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -186,10 +187,29 @@ static std::atomic<bool> s_breakHit{ false };
 // frame's token made that never true again.
 static std::atomic<int64_t> s_gpStopAt{ -1 };
 static int64_t s_releasedAt = -1;   // where the GP last stopped, once let go (CPU thread)
+static bool s_cpRptrSet = false;    // the game wrote the GP's read pointer since the last arm
 static void GX_KickGPU();   // the GP may read on: process what it holds (GPU thread section)
-static void FeedGPFifo();   // the GP's FIFO is one the CPU filled in RAM: hand its commands over
+static bool FeedGPFifo();   // the GP's FIFO is one the CPU filled in RAM: hand its commands over (true if any)
 static std::recursive_mutex s_breakMutex;
 static uint32_t s_gatherCount = 0;                // bytes in the current 32-byte burst
+static inline bool RecordingToRAM();              // the CPU's FIFO isn't the GP's (below)
+static bool GPFifoPending(uint32_t base);         // a FIFO the CPU filled, not handed to the GP yet
+// Where each FIFO's write pointer is in the GP's command stream, by its base address: set as
+// the CPU writes to the GP's FIFO (Gather) and when a FIFO the CPU filled in RAM is handed to
+// the GP (FeedGPFifo). A game that keeps two FIFOs fills one while the GP reads the other, and
+// puts a breakpoint in the GP's (Pokemon XD at the end of a frame, then swaps them from its
+// breakpoint callback): the breakpoint's stream position is worked out from the GP's FIFO
+// then, not from the CPU's, which is somewhere else in RAM. (All on the CPU thread.)
+struct FifoStreamPos { uint32_t wptr; int64_t pos; };
+static std::unordered_map<uint32_t, FifoStreamPos> s_fifoStreamPos;
+static uint32_t s_attachedBase = 0;      // the FIFO the CPU last wrote straight to the GP
+static FifoStreamPos s_attachedPos{};    // its entry, kept here (updated every burst)
+static const FifoStreamPos* FifoStreamPosOf(uint32_t base)
+{
+    if (base && base == s_attachedBase) return &s_attachedPos;
+    auto it = s_fifoStreamPos.find(base);
+    return it == s_fifoStreamPos.end() ? nullptr : &it->second;
+}
 
 static void CP_UpdateInterrupts()
 {
@@ -211,18 +231,39 @@ static void CP_CheckBreakpoint()
     CP_UpdateInterrupts();
 }
 
-// (Re)arm the breakpoint at the address in s_cpBreak: how far behind the CPU's FIFO write
-// pointer it is (the FIFO wraps between the PI base and end) gives its stream position.
+// (Re)arm the breakpoint at the address in s_cpBreak: how far behind the GP's FIFO write
+// pointer it is (the FIFO wraps between its base and end) gives its stream position. The GP's
+// FIFO is the CPU's (PI registers) unless the CPU writes another one (s_fifoStreamPos).
 static void CP_ArmBreakpoint()
 {
     {
         std::lock_guard lk(s_breakMutex);
         uint32_t base = PI_GetFifoBase(), end = PI_GetFifoEnd();
         uint32_t wptr = PI_GetFifoWptr() & 0x1FFFFFFF, brk = s_cpBreak & 0x1FFFFFE0;
+        // the PI write pointer only moves in whole bursts: the partial one is after it
+        int64_t wptrPos = s_streamW.load() - s_gatherCount;
+        // the GP reads a FIFO of its own (the CPU writes another): the breakpoint is in that one
+        // (also when it is the CPU's again by now: its commands are still in RAM, not sent)
+        if (GPFifoPending(s_cpFifoBase & 0x1FFFFFE0))
+        {
+            // in a FIFO the CPU filled that the GP hasn't been given yet: where it is in the
+            // stream is known once it is handed over (FeedGPFifo, then armed again)
+            s_breakHit.store(false);
+            s_breakAt.store(-1);
+            CP_UpdateInterrupts();
+            return;
+        }
+        const FifoStreamPos* gp = RecordingToRAM() ? FifoStreamPosOf(s_cpFifoBase & 0x1FFFFFE0) : nullptr;
+        if (gp)
+        {
+            base = s_cpFifoBase & 0x1FFFFFE0;
+            end = s_cpFifoEnd & 0x1FFFFFE0;
+            wptr = gp->wptr;
+            wptrPos = gp->pos;
+        }
         uint32_t size = end > base ? end - base : 0;
         uint32_t behind = wptr >= brk ? wptr - brk : (size ? wptr + size - brk : 0);
-        // the PI write pointer only moves in whole bursts: the partial one is after it
-        int64_t at = s_streamW.load() - s_gatherCount - (int64_t)behind;
+        int64_t at = wptrPos - (int64_t)behind;
         // An address "behind" the write pointer by more than half the ring is really a little
         // ahead of it, where the CPU writes next (the distance is taken backwards around the
         // ring, which can't tell the two apart): the hardware GP, which reads right behind
@@ -240,6 +281,30 @@ static void CP_ArmBreakpoint()
         // An address outside the FIFO never matches the read pointer: no stop (Call of Duty
         // 2 arms one at 0; its stream position was clamped to the start and stopped the GP)
         bool outside = size && (brk < (base & 0x1FFFFFE0) || brk > (end & 0x1FFFFFE0));
+        // ...unless the game has put the GP's read pointer back before it since (GXSetGPFifo
+        // with saved pointers, the write pointer at or past it): the hardware GP reads up to
+        // it again and stops there, a hit at once. Pokemon XD hands frames over that way: its
+        // breakpoint callback turns the breakpoint off, sets the GP's FIFO again with the read
+        // pointer 64 bytes before it and turns it back on, and waits for the next hit; taken
+        // for "already left", none came, and its intro waited for it forever.
+        bool rereads = false;
+        if (s_cpRptrSet && size)
+        {
+            uint32_t r = s_cpRptr & 0x1FFFFFE0, w = s_cpWptr & 0x1FFFFFE0;
+            uint32_t toBrk = brk >= r ? brk - r : brk + size - r, toW = w >= r ? w - r : w + size - r;
+            rereads = toBrk > 0 && toBrk <= toW;
+        }
+        s_cpRptrSet = false;
+        if (!outside && rereads && at >= 0 && at == s_releasedAt)
+        {
+            s_releasedAt = -1;
+            s_breakAt.store(-1);
+            s_gpStopAt.store(at);
+            s_breakHit.store(true);
+            if (s_breakLogs < 6) { s_breakLogs++; LOG_INFO("GX: FIFO breakpoint armed again at stream byte {}, the read pointer put back before it: hit again", at); }
+            CP_UpdateInterrupts();
+            return;
+        }
         if (outside || (at >= 0 && at == s_releasedAt))
         {
             s_releasedAt = -1;
@@ -282,7 +347,10 @@ uint16_t CP_Read16(uint32_t off)
         // breakpoint hit (bit 4): a game whose hang check sees "over the high watermark"
         // with a read pointer that never moves (ours equals the write pointer) decides
         // the GP has hung (Thousand-Year Door's DEMO library did, and its diagnosis
-        // overflowed a thread stack)
+        // overflowed a thread stack). Read idle stays set even with the GP held at a
+        // breakpoint (Dolphin would clear it while commands wait after it): Call of Duty 2
+        // waits for read idle with the GP stopped at a breakpoint it armed ahead of it, and
+        // went no further.
         return 0x0002 | 0x0004 | 0x0008 | (s_breakHit.load() ? 0x0010 : 0);
     case 0x02: return s_cpRegs[1];
     case 0x20: return (uint16_t)s_cpFifoBase;
@@ -325,7 +393,7 @@ void CP_Write16(uint32_t off, uint16_t v)
     case 0x34: lo(s_cpWptr); break;
     case 0x36: hi(s_cpWptr); break;
     case 0x38: lo(s_cpRptr); break;
-    case 0x3A: hi(s_cpRptr); break;
+    case 0x3A: hi(s_cpRptr); s_cpRptrSet = true; break;   // (GXSetGPFifo: CP_ArmBreakpoint)
     // the SDK writes the low half, then the high half: re-arm once the address is whole
     case 0x3C: lo(s_cpBreak); break;
     case 0x3E: hi(s_cpBreak); if (s_cpRegs[1] & 2) CP_ArmBreakpoint(); break;
@@ -350,8 +418,16 @@ void CP_Write16(uint32_t off, uint16_t v)
                 if (s_gpStopAt.exchange(-1) >= 0) GX_KickGPU();
                 if (s_breakLogs < 6) { s_breakLogs++; LOG_INFO("GX: FIFO breakpoint {:08x} is outside the GP's FIFO {:08x}-{:08x} now: it reads on", brk, base, end); }
             }
-            FeedGPFifo();   // a FIFO the CPU filled in RAM
+            FeedGPFifo();   // a FIFO the CPU (or the game itself) filled in RAM
+            // A breakpoint already on is in this FIFO now, perhaps: the hardware compares the
+            // read pointer with its address all the time, so it stops the GP here too. Pokemon
+            // XD arms one in the FIFO it is filling (taken as outside the GP's then) and makes
+            // that FIFO the GP's afterwards
+            if ((v & 2) && (old & 2)) CP_ArmBreakpoint();
         }
+        // GP link switched on (GXSetCPUFifo of the GP's FIFO): what the CPU wrote to it
+        // unlinked is in RAM, between the read and write pointers (RecordingToRAM)
+        if ((v & 0x10) && !(old & 0x10) && (v & 1)) FeedGPFifo();
         if ((v & 2) && !(old & 2)) CP_ArmBreakpoint();
         else if (!(v & 2))
         {
@@ -810,7 +886,15 @@ std::unique_lock<std::mutex> GX_SyncGPU()
 static inline bool RecordingToRAM()
 {
     uint32_t piBase = PI_GetFifoBase();
-    return s_cpFifoBase && piBase != (s_cpFifoBase & 0x1FFFFFE0);
+    // The CPU's writes reach the GP only while the two are linked (CP control bit 4, GP link
+    // enable: GXSetCPUFifo of the GP's FIFO turns it on). Unlinked, the CPU only fills RAM,
+    // even the GP's own FIFO, and the GP reads up to the write pointer the game gives it
+    // (Dolphin, HW/GPFifo.cpp: the CP write pointer follows the gather pipe only with
+    // bFF_GPLinkEnable). Pokemon XD never links: it fills a FIFO, then hands it over with
+    // GXSetGPFifo. Taken as linked whenever the bases matched, its commands went straight to
+    // the GP, past the breakpoint at a frame's end, and its breakpoint callback (which waits
+    // for the GP to read idle at the breakpoint) waited forever.
+    return s_cpFifoBase && (piBase != (s_cpFifoBase & 0x1FFFFFE0) || !(s_cpRegs[1] & 0x10));
 }
 
 // Bytes for the GP's command stream (the CPU thread; in order with the gather pipe's).
@@ -854,22 +938,34 @@ static void ToStream(const uint8_t* b, size_t n)
 // on, CP control bit 0), its commands from the read to the write pointer are handed to it
 // then (FeedGPFifo).
 static std::unordered_set<uint32_t> s_writtenFifos;
+static bool GPFifoPending(uint32_t base) { return s_writtenFifos.count(base) != 0; }
 
-static void FeedGPFifo()
+static bool FeedGPFifo()
 {
     uint32_t base = s_cpFifoBase & 0x1FFFFFE0;
-    if (!s_writtenFifos.erase(base)) return;   // nothing the GP hasn't had already
     uint32_t end = s_cpFifoEnd & 0x1FFFFFE0, r = s_cpRptr & 0x1FFFFFE0, w = s_cpWptr & 0x1FFFFFE0;
+    bool written = s_writtenFifos.erase(base) != 0;
+    // A FIFO the GP never had anything from (never fed, never written straight to it) with
+    // commands between its read and write pointers: the game put them in RAM itself, not
+    // through the gather pipe (Pokemon XD's last FIFO before its title). The hardware GP
+    // reads RAM, so it gets them too. (Only such a FIFO: one the GP had commands from, set
+    // again with other pointers, is fed only what the CPU wrote since. Call of Duty 2 sets
+    // its FIFO again with pointers whose RAM holds commands the GP already had: fed again,
+    // they hung it at boot.)
+    bool inRam = !written && r != w && !FifoStreamPosOf(base);
+    if (!written && !inRam) return false;   // nothing the GP hasn't had already
     static int logs = 0;
-    if (logs < 4) { logs++; LOG_INFO("GX: the GP reads the FIFO at {:08x} the CPU filled: {:08x}-{:08x} (end {:08x})", base, r, w, end); }
+    if (logs < 4) { logs++; LOG_INFO("GX: the GP reads the FIFO at {:08x} the {} filled: {:08x}-{:08x} (end {:08x})", base, written ? "CPU" : "game", r, w, end); }
     auto feed = [](uint32_t from, uint32_t to) {
         if (to > from && PhysRangeOk(from, to - from)) ToStream(PhysPtr(from), to - from);
     };
     if (r <= w) feed(r, w);
     else { feed(r, end + 32); feed(base, w); }   // wrapped at the end (its last 32 bytes included)
     s_cpRptr = s_cpWptr;
+    s_fifoStreamPos[base] = { w, s_streamW.load() };   // its write pointer: the stream's end now
     if (s_threadStarted) Publish();
     else ProcessFifo();
+    return r != w;
 }
 
 static inline void Gather(const uint8_t* b, int n)
@@ -916,6 +1012,16 @@ static inline void Gather(const uint8_t* b, int n)
         // FeedGPFifo hand over everything from that old read pointer: bytes that went
         // straight to the GP and were never written to RAM
         s_cpWptr = s_cpRptr = PI_GetFifoWptr();
+        // where this FIFO's write pointer is in the stream, for a breakpoint armed in it once
+        // the CPU has moved on to another FIFO (CP_ArmBreakpoint). Every burst: kept in plain
+        // variables, filed by base only when the FIFO changes
+        uint32_t piBase = PI_GetFifoBase() & 0x1FFFFFE0;
+        if (piBase != s_attachedBase)
+        {
+            if (s_attachedBase) s_fifoStreamPos[s_attachedBase] = s_attachedPos;
+            s_attachedBase = piBase;
+        }
+        s_attachedPos = { s_cpWptr & 0x1FFFFFE0, s_streamW.load() - s_gatherCount };
         if (s_threadStarted) Publish();
         else ProcessFifo();
     }
@@ -964,6 +1070,8 @@ std::string GX_DebugState()
     s += std::format(" | cp: ctrl={:04x} break={:08x} breakAt={} stopAt={} hit={} released={} streamW={} read={}",
                      s_cpRegs[1], s_cpBreak, s_breakAt.load(), s_gpStopAt.load(), s_breakHit.load(), s_releasedAt,
                      s_streamW.load(), s_streamDone.load());
+    // the GP's FIFO registers as the game set them (base-end, read and write pointers)
+    s += std::format(" | gp fifo: {:08x}-{:08x} r={:08x} w={:08x}", s_cpFifoBase, s_cpFifoEnd, s_cpRptr, s_cpWptr);
     // unparsed bytes (read without the lock: a snapshot for a stuck thread is good enough)
     size_t left = s_fifo.size() > s_fifoPos ? s_fifo.size() - s_fifoPos : 0;
     s += std::format(" | unparsed={}:", left);
