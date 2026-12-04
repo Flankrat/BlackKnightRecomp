@@ -207,6 +207,9 @@ def recipe_json(title, console, app, gid, sel, local_short=None):
                            f'has checked it; see docs/adding-a-game.md to make it a real one.')
         cfg['short'] = local_short
         cfg['experimental'] = True
+        # the search that made it (tools/build_game_code.py makes it again after a newer one)
+        import sdk_find
+        cfg['finder_version'] = sdk_find.VERSION
     return json.dumps(cfg, indent=4, ensure_ascii=False) + '\n'
 
 
@@ -340,7 +343,15 @@ def make_recipe(args):
         write(os.path.join(rdir, 'releases.inc'), releases_inc(title, short, gid))
         write(os.path.join(rdir, 'mod_regions.inc'), mod_regions_inc(gid))
     # recipe.json last: tools/recipes.py finds a local recipe by it, so it only appears complete
-    write(os.path.join(rdir, 'recipe.json'), recipe_json(title, console, app, gid, sel, short if local else None))
+    rjson = recipe_json(title, console, app, gid, sel, short if local else None)
+    old_json = os.path.join(rdir, 'recipe.json')
+    if local and os.path.exists(old_json):
+        # made again after a newer search (tools/build_game_code.py): what was added to the
+        # old one since (the probe's "modules", --modules) stays
+        new, old = json.loads(rjson), json.load(open(old_json, encoding='utf-8'))
+        new.update({k: v for k, v in old.items() if k not in new})
+        rjson = json.dumps(new, indent=4, ensure_ascii=False) + '\n'
+    write(old_json, rjson)
     # the file list: tools/gen_file_manifest.py writes into the selected game's recipe folder
     if '--recipe-dir' not in args and not local:
         run(os.path.join(TOOLS, 'gen_file_manifest.py'), data, env={**os.environ, 'RECOMP_GAME': short})

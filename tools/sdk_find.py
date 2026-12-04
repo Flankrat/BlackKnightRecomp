@@ -54,6 +54,11 @@ REQUIRED = ('OSSaveContext', 'OSLoadContext', 'OSInitContext', 'OSEnableInterrup
 # libraries a game may not link at all: (group prefix, the console that has it)
 GROUPS = (('PAD', None), ('WPAD', 'wii'), ('KPAD', 'wii'))
 
+# raised when the search finds things differently: an experimental game's recipe made by an
+# older one is made again on its next build (tools/new_game.py writes it as "finder_version",
+# tools/build_game_code.py compares). 2: KPADReadCore from what it calls (find_kpad_read)
+VERSION = 2
+
 ADDR_IMM_OPS = {14, 15, 24, 25} | set(range(32, 56))   # addi addis ori oris, loads/stores
 POSITION_REACH = 12   # how many functions away a neighbour may be
 
@@ -117,6 +122,17 @@ class Game:
     def size(self, start):
         f = self.funcs[self.index[start]]
         return f['end'] - f['start']
+
+    def calls(self, start):
+        """The targets of the function's bl instructions."""
+        out = set()
+        for i, w in enumerate(self.words(start)):
+            if w >> 26 == 18 and w & 1:   # bl (b with link)
+                li = w & 0x03FFFFFC
+                if li & 0x02000000:
+                    li -= 0x04000000
+                out.add((li if w & 2 else start + 4 * i + li) & 0xFFFFFFFF)
+        return out
 
     # what the matching asks of a reference: this game itself, or its entry in the reference
     # pack (PackRef, the same questions answered from tools/data/sdk_refs.json)
@@ -462,13 +478,41 @@ def find_exception_table(tgt, refs):
     return votes
 
 
+KPAD_READ_EV = '+calls WPADProbe at or before KPAD\'s WPADSetSamplingCallback caller'
+
+
+def find_kpad_read(tgt, probe, sampling):
+    """KPADReadCore from what it calls: KPAD's read is the last function that calls WPADProbe
+    at or before the first function that calls WPADSetSamplingCallback (KPAD's reset). In the
+    2007 KPAD (Brawl, Super Paper Mario, Zero Gravity) KPADRead calls both itself; in the 2009
+    one (Black Knight, Kirby's Epic Yarn) KPADReadEx comes a few functions before KPADReset.
+    Kirby's KPAD matches no reference's code, and the position hint named
+    SCGetWpadSpeakerVolume, so the game never got its remotes (WPAD_Pump runs in the
+    KPADReadCore override). None if either isn't called or they are more than POSITION_REACH
+    functions apart (another library's caller)."""
+    probers, setters = [], []
+    for f in tgt.funcs:
+        c = tgt.calls(f['start'])
+        if probe in c:
+            probers.append(f['start'])
+        if sampling in c:
+            setters.append(f['start'])
+    if not probers or not setters:
+        return None
+    first = min(setters)
+    before = [a for a in probers if a <= first and tgt.index[first] - tgt.index[a] <= POSITION_REACH]
+    return max(before) if before else None
+
+
 def decide(votes):
     """(address, evidence, conflict) of the best-supported address, or (None, [], False).
     A unique signature name counts 5, other strong evidence 3, a hint 1. conflict: another address has strong evidence too and
     at least half the winner's score."""
     if not votes:
         return None, [], False
-    score = {a: sum((5 if e == '+signature' else 3) if e.startswith('+') else 1 for e in ev) for a, ev in votes.items()}
+    # what a function calls (KPAD_READ_EV) is as sure as a signature
+    score = {a: sum((5 if e in ('+signature', KPAD_READ_EV) else 3) if e.startswith('+') else 1 for e in ev)
+             for a, ev in votes.items()}
     best = max(votes, key=lambda a: (score[a], -a))
     conflict = any(a != best and any(e.startswith('+') for e in v) and 2 * score[a] >= score[best]
                    for a, v in votes.items())
@@ -484,6 +528,8 @@ def summarize(ev):
     parts = []
     if '+signature' in ev:
         parts.append('signature')
+    if KPAD_READ_EV in ev:
+        parts.append('calls WPADProbe, before KPAD\'s WPADSetSamplingCallback caller')
     shared = [e for e in ev if e.startswith('signature shared')]
     if shared:
         parts.append(shared[0])
@@ -510,7 +556,7 @@ def is_sure(name, addr, votes, required):
     if addr is None:
         return False
     ev = votes[addr]
-    if any(e == '+signature' or 'same code' in e for e in ev if e.startswith('+')):
+    if any(e in ('+signature', KPAD_READ_EV) or 'same code' in e for e in ev if e.startswith('+')):
         return True
     games = lambda es: {e.rsplit(' as in ', 1)[1].split(' ')[0] for e in es if ' as in ' in e}
     strong_pos = games(e for e in ev if e.startswith('+'))
@@ -549,6 +595,14 @@ def find_all(tgt, refs, console):
                     known.setdefault(game, {})[addrs[name][1]] = addr
     found = lambda n: n in rows and rows[n][0][0] is not None
     sure = lambda n: found(n) and is_sure(n, rows[n][0][0], rows[n][1], ())
+    # KPADReadCore from what it calls, once the two WPAD functions it is found by are sure
+    if 'KPADReadCore' in rows and sure('WPADProbe') and sure('WPADSetSamplingCallback') \
+            and not any(c for (_, _, c), _ in [rows['WPADProbe'], rows['WPADSetSamplingCallback']]):
+        a = find_kpad_read(tgt, rows['WPADProbe'][0][0], rows['WPADSetSamplingCallback'][0][0])
+        if a is not None:
+            votes = rows['KPADReadCore'][1]
+            votes.setdefault(a, []).append(KPAD_READ_EV)
+            rows['KPADReadCore'] = (decide(votes), votes)
     drop = set()
     if not sure('PADRead'):   # Super Paper Mario has the PAD code but doesn't use it
         drop.add('PAD')

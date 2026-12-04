@@ -484,7 +484,13 @@ Where the picture comes from:
      analysed here: Dolphin's signature names, functions with the same code (branch targets and
      address immediates masked), and the same position among neighbours both games have
      (tiny functions like `VIGetRetraceCount`, other SDK versions). `OSExceptionTable` is the
-     small-data variable the same exception code reads. Each line says how it was found.
+     small-data variable the same exception code reads. `KPADReadCore` (the runtime hands
+     KPAD its Wii Remote samples there) is also found by what it calls: the last function
+     that calls `WPADProbe` at or before the first one that calls `WPADSetSamplingCallback`
+     (KPAD's reset); in the 2007 KPAD that is `KPADRead` itself, in the 2009 one `KPADReadEx`
+     a few functions earlier. Kirby's Epic Yarn's KPAD matches no reference's code, and the
+     position hint alone had named `SCGetWpadSpeakerVolume`, so the game never saw its remote.
+     Each line says how it was found.
      Lines marked `(check)` are a position match without the same code; `????????` is a
      required one not found (`tools/game_addrs.py` stops until it is filled in); optional ones
      that are only likely are written as comments to look at. Libraries the game doesn't use
@@ -542,6 +548,11 @@ game code), or from the game itself when the player built it in the hub
 `python tools/ref_pack.py --check` so it becomes a reference for everyone.
 Required addresses it can't find are commented out rather than stopping the build; an
 address name no built-in game uses is left out at run time (`runtime/region.cpp`).
+recipe.json records the search that made it (`"finder_version"`, `tools/sdk_find.py`
+`VERSION`). When the search improves, raise `VERSION`: the next build of each experimental
+game makes its recipe again (`tools/build_game_code.py` `recipe_outdated`), keeping what was
+added to recipe.json since (the probe's `"modules"`). Recipes not marked experimental are never
+remade.
 
 Its crash reports carry `recipe/`, and the player can send them (README, crash reports). To
 make such a game a real one, start from that recipe: put it in `recipes/<console>/<name>/`,

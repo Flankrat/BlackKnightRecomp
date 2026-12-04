@@ -22,8 +22,10 @@ games/<game>/build/ so they stay in the game's folder. Default: next to the scri
 
 --new-game: an experimental game (a disc without a recipe, runtime/install/local_games.h),
 installed in games/<folder>/game/<ID>/. Its recipe is made first, as an extra first step, by
-tools/new_game.py --local into games/<folder>/recipe/, unless it is there already; --game is
-then its recipe name ("x" + the game ID's first four characters).
+tools/new_game.py --local into games/<folder>/recipe/, unless it is there already and was made
+by the current SDK search (its "finder_version", tools/sdk_find.py VERSION; an older one is
+made again, keeping what the probe added); --game is then its recipe name ("x" + the game ID's
+first four characters).
 
 --probe-exe (with --new-game; the launcher passes itself): after the game's first build, a step
 tries it for about 20 seconds with that program, minimized and muted with an empty save folder
@@ -60,6 +62,23 @@ def replace_text(path, text):
             time.sleep(0.02)
 
 
+def recipe_outdated(path):
+    """Whether an experimental game's recipe.json (path) must be made (again): missing, or made
+    by an older SDK search than tools/sdk_find.py's (so a player's game gets the search's
+    fixes on its next build, e.g. VERSION 2's KPADReadCore). A recipe without the mark that
+    isn't experimental (one a person made) is never redone."""
+    if not os.path.exists(path):
+        return True
+    import json
+    sys.path.insert(0, TOOLS)
+    import sdk_find
+    try:
+        cfg = json.load(open(path, encoding='utf-8'))
+    except ValueError:
+        return True   # half-written (recipe.json is written last): make it again
+    return bool(cfg.get('experimental')) and cfg.get('finder_version', 1) < sdk_find.VERSION
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--game', required=True)
@@ -89,8 +108,8 @@ def main():
     if a.new_game:
         install = os.path.abspath(a.new_game)
         env['RECOMP_HUB_GAMES'] = os.path.dirname(os.path.dirname(os.path.dirname(install)))
-        make_recipe = not os.path.exists(os.path.join(os.path.dirname(os.path.dirname(install)), 'recipe',
-                                                      'recipe.json'))
+        make_recipe = recipe_outdated(os.path.join(os.path.dirname(os.path.dirname(install)), 'recipe',
+                                                   'recipe.json'))
     # the probe (an experimental game's first build): a short run of the game with the program
     # (--probe-exe), once; its result file says it was done (out/<ID>/probe/, tools/new_game.py)
     work_root = os.path.abspath(a.work) if a.work else ROOT

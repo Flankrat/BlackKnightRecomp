@@ -27,7 +27,13 @@
 #include <vector>
 
 static constexpr uint32_t CODE_BEGIN = 0x80003000;   // GameCube DOLs start at 0x80003100, Wii ones at 0x80004000
-static constexpr uint32_t CODE_END = 0x80700000;
+static constexpr uint32_t CODE_END_MIN = 0x80700000;
+// The end of main.dol's recompiled code, for the function table: past the highest function
+// the game library registers (UseCodeTable), at least CODE_END_MIN. It was the fixed
+// 0x80700000: Kirby's Epic Yarn's main.dol runs to 807E3420, and every function above that
+// line (its sound code among them) was "not recompiled" and ran in the interpreter, however
+// often the build recompiled it.
+static uint32_t s_codeEnd = CODE_END_MIN;
 static std::vector<PPCFunc> s_table;
 
 // A module the game links at run time (Black Knight's HOME menu .rso, Zero Gravity's
@@ -549,7 +555,7 @@ extern "C" void ppc_icbi(uint8_t* base, uint32_t ea)
     Interp_ICacheInvalidate(line);   // the interpreter's copy of the line (interpreter.cpp)
     if (OriginalAt(line)) s_mainCheck = true;   // main.dol's code may have been replaced
     // (another recompiled program's code may be loaded where the running one has none)
-    else if (s_images.size() > 1 && line >= CODE_BEGIN && line < CODE_END) s_mainCheck = true;
+    else if (s_images.size() > 1 && line >= CODE_BEGIN && line < s_codeEnd) s_mainCheck = true;
     // main.dol: a word that is now a branch somewhere the build didn't put one. Only
     // branches: that's what hooks write, and the code engine's own writes (compiled in
     // already) aren't mistaken for one
@@ -646,7 +652,7 @@ std::string Cpu_GuestFunctionLabel(uint32_t addr)
     if (!Region_Selected()) return "";
     const PPCRegionCode& code = Region_Code();
     // main.dol
-    if (addr >= CODE_BEGIN && addr < CODE_END)
+    if (addr >= CODE_BEGIN && addr < s_codeEnd)
         if (std::string s = Cpu_NameLabel(code.funcNames, code.funcNameCount, addr); !s.empty()) return s;
     // a module recompiled for any load address, where the game linked it: its names are by
     // the address it was recompiled at (the stand-in address)
@@ -726,10 +732,16 @@ extern "C" void Interp_Run(PPCContext& ctx, uint8_t* base, uint32_t entry);
 // The program's functions in main.dol's range (and its linked module's, if it has one)
 static void UseCodeTable(const PPCRegionCode& code)
 {
-    s_table.assign((CODE_END - CODE_BEGIN) / 4, nullptr);
-    size_t n = 0;
     s_rsoBegin = code.rsoTextBegin;
     s_rsoEnd = code.rsoTextEnd;
+    // the table reaches past main.dol's highest function (not a module's), within MEM1
+    s_codeEnd = CODE_END_MIN;
+    for (const PPCFuncMapping* m = code.funcs; m->host; m++)
+        if (!(m->guest >= s_rsoBegin && m->guest < s_rsoEnd) && m->guest >= s_codeEnd &&
+            m->guest < 0x80000000u + MEM1_SIZE)
+            s_codeEnd = m->guest + 4;
+    s_table.assign((s_codeEnd - CODE_BEGIN) / 4, nullptr);
+    size_t n = 0;
     s_rsoState = 0;
     s_rsoTable.assign((s_rsoEnd - s_rsoBegin) / 4, nullptr);
     for (const PPCFuncMapping* m = code.funcs; m->host; m++, n++)
@@ -741,7 +753,7 @@ static void UseCodeTable(const PPCRegionCode& code)
         }
         // (a modded disc's Gecko code handler at 80001800 is recompiled too, but never runs:
         // tools/stage.py unhooks it)
-        if (m->guest < CODE_BEGIN || m->guest >= CODE_END) continue;
+        if (m->guest < CODE_BEGIN || m->guest >= s_codeEnd) continue;
         s_table[(m->guest - CODE_BEGIN) / 4] = m->host;
     }
     LOG_INFO("registered {} recompiled functions ({})", n, code.gameId);
@@ -803,7 +815,7 @@ extern "C" PPCFunc ppc_lookup(uint32_t addr)
     if (addr >= s_modsLo && addr < s_modsHi && !(addr & 3))
         return SwapModuleLookup(addr);
     if (addr & 3) return nullptr;
-    if (addr >= CODE_BEGIN && addr < CODE_END)
+    if (addr >= CODE_BEGIN && addr < s_codeEnd)
     {
         if (s_mainCheck)
         {
@@ -1013,7 +1025,7 @@ extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
         // linked a module (its list at 0x800030C8): code a game loads its own way (NFS
         // Underground's at 80A20824) gives tools/rel_dump.py nothing to recompile
         if (s_rsoBegin == 0 && s_mods.empty() && s_rel.empty() &&
-            (addr >= 0x90000000 || (addr >= CODE_END && addr < 0x80000000 + MEM1_SIZE && Read32(0x800030C8) != 0)))
+            (addr >= 0x90000000 || (addr >= s_codeEnd && addr < 0x80000000 + MEM1_SIZE && Read32(0x800030C8) != 0)))
             SaveModuleDump(base, addr);
         static std::unordered_map<uint32_t, int> seen;
         if (seen[addr]++ == 0)
