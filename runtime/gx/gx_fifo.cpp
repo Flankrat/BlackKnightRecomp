@@ -187,6 +187,7 @@ static std::atomic<bool> s_breakHit{ false };
 // frame's token made that never true again.
 static std::atomic<int64_t> s_gpStopAt{ -1 };
 static int64_t s_releasedAt = -1;   // where the GP last stopped, once let go (CPU thread)
+static int64_t s_releasedMax = -1;  // the furthest such point so far (CP_ArmBreakpoint)
 static bool s_cpRptrSet = false;    // the game wrote the GP's read pointer since the last arm
 static bool s_cpRptrWritten = false;   // ... since the GP was last handed a FIFO (FeedGPFifo)
 static void GX_KickGPU();   // the GP may read on: process what it holds (GPU thread section)
@@ -306,7 +307,19 @@ static void CP_ArmBreakpoint()
             CP_UpdateInterrupts();
             return;
         }
-        if (outside || (at >= 0 && at == s_releasedAt))
+        // Nor does one before the furthest point the GP was stopped at and let go from, in the
+        // FIFO the CPU writes to the GP: the hardware GP has read on past that point, so it
+        // gets to the address only a lap later. Call of Duty 2 arms one at an earlier frame's
+        // end (a saved write pointer, 8023C3F4) and then waits in GXDrawDone for the commands
+        // after it; 47-150 KB "behind", under half its ring, it stopped our GP at once and for
+        // good about two minutes in. (Dolphin's GP compares its real read pointer; ours is
+        // always caught up, so where a hardware GP would be is known only from where it was
+        // let go. A FIFO handed over from RAM has its own stream positions: not there. More
+        // than a burst before it: the write pointer's position leaves out the partial burst
+        // after it, so a frame-end breakpoint at the write pointer can be a few bytes before
+        // where the GP was let go; Batman: Dark Tomorrow's then no longer stopped the GP.)
+        bool passed = !gp && at >= 0 && s_releasedMax >= 0 && at + 32 < s_releasedMax;
+        if (outside || (at >= 0 && at == s_releasedAt) || passed)
         {
             s_releasedAt = -1;
             s_breakHit.store(false);
@@ -439,6 +452,7 @@ void CP_Write16(uint32_t off, uint16_t v)
             if (was >= 0)
             {
                 s_releasedAt = was;   // (CP_ArmBreakpoint: armed there again)
+                s_releasedMax = std::max(s_releasedMax, was);
                 GX_KickGPU();         // the GP reads on
             }
         }
