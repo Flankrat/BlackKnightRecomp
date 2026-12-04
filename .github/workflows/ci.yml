@@ -41,11 +41,20 @@ jobs:
             libdrm-dev libgbm-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev \
             libibus-1.0-dev libusb-1.0-0-dev
 
-      # Visual Studio's headers, libraries and Windows SDK for clang-cl (the runner's LLVM
-      # gives clang-cl, lld-link and llvm-mt)
+      # Visual Studio's headers, libraries and Windows SDK for clang-cl
       - name: Visual Studio developer environment (Windows)
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
+
+      # Visual Studio's own clang-cl first on the PATH: its C++ library needs the clang it
+      # ships with (STL1000 "expected Clang 22 or newer" with the runner's older LLVM)
+      - name: Visual Studio's clang (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          llvm="${VSINSTALLDIR}VC\\Tools\\Llvm\\x64\\bin"
+          if [ ! -f "$llvm/clang-cl.exe" ]; then echo "::error::no clang-cl in $llvm"; exit 1; fi
+          echo "$llvm" >> "$GITHUB_PATH"
+          "$llvm/clang-cl.exe" --version
 
       # Unit tests of the Python tools (tools/tests: Gecko code handling on a made-up DOL)
       - name: Python tool tests
