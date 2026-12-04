@@ -58,6 +58,13 @@ bool Cpu_MainReplaced();
 void Timebase_Init();
 uint64_t Timebase_Now();
 void Timebase_Set(uint64_t v);
+// Idle skipping (kernel/scheduler.cpp): guest time moved on by ticks while the game idles, how
+// far it is ahead of host time, and paying that back (time stands still until host time is
+// there again)
+void Timebase_Skip(uint64_t ticks);
+uint64_t Timebase_Ahead();
+void Timebase_Repay();
+uint64_t Timebase_HostTicksUntil(uint64_t tb);
 
 uint32_t Dec_Read();
 extern uint32_t g_lastDecWrite, g_lastDecWriteLr;   // the last mtdec and where it came from

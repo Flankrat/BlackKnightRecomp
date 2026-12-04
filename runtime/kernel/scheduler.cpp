@@ -107,6 +107,16 @@ void Sched_WakeIdle()
         s_idleWake->Set();
 }
 
+// Idle skipping, as Dolphin's (Core/CoreTiming.cpp Idle, with Throttle keeping emulated time
+// to real time): the game idles, and its next event is less than SKIP_MAX away, so guest
+// time moves on to it at once (Timebase_Skip) instead of the timer thread spinning to it on
+// a host core (it spins for waits under 1 ms: TimerThread). Guest time gets ahead of real
+// time by at most AHEAD_MAX; the next time the game idles with nothing near, it is paid back
+// (Timebase_Repay: guest time stands still until real time is there), so the game runs at
+// real speed on average. RECOMP_NO_IDLE_SKIP=1 turns it off.
+static constexpr uint64_t SKIP_MAX_US = 1000, AHEAD_MAX_US = 4000;
+static const bool s_idleSkip = !getenv("RECOMP_NO_IDLE_SKIP");
+
 void Sched_IdleWait()
 {
     // Run anything already due; otherwise sleep until the timer thread or a
@@ -117,6 +127,17 @@ void Sched_IdleWait()
         Irq_Update();
         if (g_ppcIrqPending)
             return;
+        if (s_idleSkip)
+        {
+            uint64_t next = s_nextDeadline.load(), now = Timebase_Now();
+            if (next != ~0ull && next > now && next - now <= SKIP_MAX_US * TB_FREQ / 1000000 &&
+                Timebase_Ahead() + (next - now) <= AHEAD_MAX_US * TB_FREQ / 1000000)
+            {
+                Timebase_Skip(next - now);
+                continue;   // it's due now
+            }
+            Timebase_Repay();   // waiting for real: the time skipped is paid back first
+        }
         s_idleWake->Wait(2);
     }
 }
@@ -135,6 +156,8 @@ static void TimerThread()
     {
         uint64_t next = s_nextDeadline.load();
         uint64_t now = Timebase_Now();
+        // (in host time: guest time may stand still for a while, Timebase_Repay)
+        uint64_t left = Timebase_HostTicksUntil(next);
         if (next <= now)
         {
             // BKR_SLOW_SAMPLE diagnostics: the game thread has not taken a due event for >3 ms
@@ -165,14 +188,14 @@ static void TimerThread()
         // twice, ~1.4 ms per request, and Brawl's first-boot save (~28,600 writes of 512
         // bytes) took 75 s instead of ~4. (Spinning on the game thread instead slowed the
         // game; spinning only while it idles left the save at ~22 s.)
-        if (next - now < TB_FREQ / 1000)
+        if (left < TB_FREQ / 1000)
         {
             // (until it's due, or the deadline changes: then the loop looks again)
             while (s_nextDeadline.load() == next && Timebase_Now() < next)
                 std::this_thread::yield();
             continue;
         }
-        WaitTicks(next - now);
+        WaitTicks(left);
     }
 }
 

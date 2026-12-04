@@ -1100,7 +1100,12 @@ extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
 // ---------------------------------------------------------------- timebase
 // Wii timebase ticks at bus clock / 4 = 243 MHz / 4.
 static uint64_t s_qpcFreq, s_qpcStart;
-static uint64_t s_tbOffset = 0;
+// Guest time = host time + this offset, never less than the last value read (s_tbLast). Idle
+// skipping (kernel/scheduler.cpp, Sched_IdleWait) moves it on (Timebase_Skip) and back
+// (Timebase_Repay): moved back, guest time stands still until host time has caught up.
+static std::atomic<uint64_t> s_tbOffset{ 0 };
+static std::atomic<uint64_t> s_tbLast{ 0 };
+static uint64_t s_tbAhead = 0;   // skipped and not paid back yet (guest thread only)
 
 void Timebase_Init()
 {
@@ -1108,12 +1113,44 @@ void Timebase_Init()
     s_qpcStart = Platform_PerfCounter();
 }
 
-uint64_t Timebase_Now()
+static uint64_t HostTicks()
 {
     uint64_t d = Platform_PerfCounter() - s_qpcStart;
     uint64_t hi = d / s_qpcFreq;
     uint64_t lo = d % s_qpcFreq;
-    return s_tbOffset + hi * TB_FREQ + lo * TB_FREQ / s_qpcFreq;
+    return hi * TB_FREQ + lo * TB_FREQ / s_qpcFreq;
+}
+
+uint64_t Timebase_Now()
+{
+    uint64_t v = HostTicks() + s_tbOffset.load(std::memory_order_relaxed);
+    // monotonic across threads: a value read once is never followed by a smaller one
+    uint64_t last = s_tbLast.load(std::memory_order_relaxed);
+    while (v > last && !s_tbLast.compare_exchange_weak(last, v, std::memory_order_relaxed)) {}
+    return v > last ? v : last;
+}
+
+void Timebase_Skip(uint64_t ticks)
+{
+    s_tbOffset.fetch_add(ticks, std::memory_order_relaxed);
+    s_tbAhead += ticks;
+}
+
+uint64_t Timebase_Ahead() { return s_tbAhead; }
+
+// Host ticks until the guest time base reaches tb (0: there). Guest time standing still while
+// skipped time is paid back counts: a timer waits this long, not tb - Timebase_Now().
+uint64_t Timebase_HostTicksUntil(uint64_t tb)
+{
+    uint64_t at = HostTicks() + s_tbOffset.load(std::memory_order_relaxed);
+    return (int64_t)(tb - at) > 0 ? tb - at : 0;
+}
+
+void Timebase_Repay()
+{
+    if (!s_tbAhead) return;
+    s_tbOffset.fetch_sub(s_tbAhead, std::memory_order_relaxed);
+    s_tbAhead = 0;
 }
 
 // Pause (window focus loss): the guest thread parks here; on resume the time base
@@ -1131,8 +1168,10 @@ void Cpu_PauseIfRequested()
 
 void Timebase_Set(uint64_t v)
 {
-    s_tbOffset = 0;
-    s_tbOffset = v - Timebase_Now();
+    // (may go back: the game setting its time base, a pause ending)
+    s_tbOffset.store(v - HostTicks());
+    s_tbLast.store(v);
+    s_tbAhead = 0;
 }
 
 void Timebase_SetFrequency(uint64_t ticksPerSecond)
