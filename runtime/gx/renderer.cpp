@@ -2072,6 +2072,25 @@ static void ClearEFB(int x0, int y0, int x1, int y1)
 }
 
 void Render_PresentXFB(ID3D11ShaderResourceView* srv, float u0, float v0, float u1, float v1);
+
+// Frames the player sees: a new display copy (or an XFB the CPU wrote) counts once per VI
+// field at most, which is all the screen can show. g_framesPresented counts every copy to
+// the XFB: Crash Tag Team Racing's title loop copies a frame ~20 times a field (our GP
+// keeps no pace), and Dragon Ball Z: Sagas makes two copies a frame (one to an XFB the VI
+// doesn't show), so their status lines read 1266 and 120 fps. The status line reports this.
+uint32_t g_framesShown = 0;
+static void CountShown()
+{
+    extern uint32_t g_viFieldCount;
+    static uint32_t lastField = ~0u;
+    uint32_t f = g_viFieldCount;   // (written by the CPU thread: a moment stale is fine)
+    if (f != lastField)
+    {
+        lastField = f;
+        g_framesShown++;
+    }
+}
+
 static ID3D11Texture2D* s_xfbTex = nullptr;
 static ID3D11RenderTargetView* s_xfbRTV = nullptr;
 static ID3D11ShaderResourceView* s_xfbSRV = nullptr;
@@ -2173,6 +2192,7 @@ void Render_PresentRamXFB(uint32_t addr, uint32_t w, uint32_t h)
     g_ctx->UpdateSubresource(s_ramXfbTex, 0, nullptr, rgba.data(), w * 4, 0);
     Video_Present(s_ramXfbSRV, 0, 0, 1, 1);
     g_framesPresented++;
+    CountShown();
     Tas_OnPresent([](const char* path) { SaveTextureBMP(s_ramXfbTex, path); });
 }
 
@@ -2220,6 +2240,7 @@ static void DoEFBCopy()
         EFBPeek_FrameEnd();
         Video_Present(s_xfbSRV, 0, 0, 1, 1);
         g_framesPresented++;
+        CountShown();
         if (g_screenshotEvery && g_framesPresented >= g_screenshotStart && (g_framesPresented % g_screenshotEvery) == 0)
         {
             char path[64];

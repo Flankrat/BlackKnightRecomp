@@ -142,12 +142,16 @@ static void WatchdogThread()
             extern int g_audioUnderruns, g_audioDrops, g_audioRepeats;
             extern uint64_t g_audioFrames;
             static uint64_t lastAudio = 0;
-            LOG_INFO("status: {:.1f} fps, VI {:.2f} Hz, audio peak {} underruns {} drops {} repeats {} rate {:.0f} Hz", (g_framesPresented - lastFrames) / secs,
+            // frames shown (once per VI field at most: gx/renderer.cpp g_framesShown)
+            extern uint32_t g_framesShown;
+            static uint32_t lastShown = 0;
+            LOG_INFO("status: {:.1f} fps, VI {:.2f} Hz, audio peak {} underruns {} drops {} repeats {} rate {:.0f} Hz", (g_framesShown - lastShown) / secs,
                      (g_viFieldCount - lastFields) / secs, g_audioPeak, g_audioUnderruns, g_audioDrops, g_audioRepeats, (g_audioFrames - lastAudio) / secs);
             g_audioRepeats = 0;
             lastAudio = g_audioFrames;
             g_audioUnderruns = g_audioDrops = 0;
             lastFields = g_viFieldCount;
+            lastShown = g_framesShown;
             g_audioPeak = 0;
         }
         if (g_framesPresented == lastFrames)
