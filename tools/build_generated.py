@@ -44,6 +44,7 @@ sys.path.insert(0, TOOLS)
 from recipes import WORK, all_games, recipe_dir   # noqa: E402  (every game with a recipe, as CMake builds them)
 import code_stamp                            # noqa: E402  (the override scan; the stamp of the inputs)
 from code_stamp import scan_overrides       # noqa: E402
+from dol import Dol                         # noqa: E402
 if os.environ.get('RECOMP_GAME'):
     import dtk_symbols                           # noqa: E402  (a decompilation's symbols)
     import symbol_maps                           # noqa: E402  (.map files: recipe, disc, out/<id>/maps)
@@ -251,6 +252,11 @@ def main():
         # the one it was made from (an analysis from before staging existed was made from the
         # install)
         want = staged['staged_sha1'] + (f' {calls_sha}' if calls_sha else '')
+        # a main.dol that holds a program the game runs from its virtual memory (tools/dol.py
+        # embedded_dol, Rogue Squadron II and III): analysed again by a build from before
+        # that program's code was found
+        if any(sec.embedded for sec in Dol(dol_bytes).sections):
+            want += ' embedded-programs'
         stamp_path = r.out('functions.dol.sha1')
         stamp = open(stamp_path).read().strip() if os.path.exists(stamp_path) else staged['base_sha1']
         if reanalyze or not os.path.exists(r.out('functions.json')) or stamp != want:

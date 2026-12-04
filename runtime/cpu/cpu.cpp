@@ -35,6 +35,12 @@ static constexpr uint32_t CODE_END_MIN = 0x80700000;
 // often the build recompiled it.
 static uint32_t s_codeEnd = CODE_END_MIN;
 static std::vector<PPCFunc> s_table;
+// Code a game runs from its virtual memory, below the RAM mirrors (a program stored inside
+// main.dol that the game copies there: tools/dol.py embedded_dol; Rogue Squadron II's at
+// 0x7FC00000, III's at 0x7F200000). On the hardware the game's pager brings each page in on
+// an instruction fault; its code is recompiled at those addresses, so it runs without that.
+static uint32_t s_virtBegin = 0, s_virtEnd = 0;
+static std::vector<PPCFunc> s_virtTable;
 
 // A module the game links at run time (Black Knight's HOME menu .rso, Zero Gravity's
 // _MAIN.REL), recompiled at its link address. Its functions are
@@ -741,6 +747,15 @@ static void UseCodeTable(const PPCRegionCode& code)
             m->guest < 0x80000000u + MEM1_SIZE)
             s_codeEnd = m->guest + 4;
     s_table.assign((s_codeEnd - CODE_BEGIN) / 4, nullptr);
+    // the virtual-memory code's range (functions below 0x80000000)
+    s_virtBegin = s_virtEnd = 0;
+    for (const PPCFuncMapping* m = code.funcs; m->host; m++)
+        if (m->guest < 0x80000000u)
+        {
+            s_virtBegin = s_virtEnd ? std::min(s_virtBegin, m->guest) : m->guest;
+            s_virtEnd = std::max(s_virtEnd, m->guest + 4);
+        }
+    s_virtTable.assign((s_virtEnd - s_virtBegin) / 4, nullptr);
     size_t n = 0;
     s_rsoState = 0;
     s_rsoTable.assign((s_rsoEnd - s_rsoBegin) / 4, nullptr);
@@ -753,10 +768,17 @@ static void UseCodeTable(const PPCRegionCode& code)
         }
         // (a modded disc's Gecko code handler at 80001800 is recompiled too, but never runs:
         // tools/stage.py unhooks it)
+        if (m->guest < 0x80000000u)
+        {
+            s_virtTable[(m->guest - s_virtBegin) / 4] = m->host;
+            continue;
+        }
         if (m->guest < CODE_BEGIN || m->guest >= s_codeEnd) continue;
         s_table[(m->guest - CODE_BEGIN) / 4] = m->host;
     }
     LOG_INFO("registered {} recompiled functions ({})", n, code.gameId);
+    if (s_virtEnd)
+        LOG_INFO("recompiled code in the game's virtual memory: {:08x}-{:08x}", s_virtBegin, s_virtEnd);
 }
 
 void Cpu_Init()
@@ -806,6 +828,15 @@ void Cpu_SetFunction(uint32_t guest, PPCFunc f)
     s_table[(guest - CODE_BEGIN) / 4] = f;
 }
 
+uint32_t Cpu_CodeAddr(uint32_t a)
+{
+    // A game that runs code from its virtual memory (s_virtBegin) returns to addresses there
+    // (an exception's return address, an rfi's target): those are kept. Any other address
+    // below 0x80000000 is a physical one, which code runs at in the cached mirror.
+    bool virt = s_virtEnd && a >= 0x10000000 && a < 0x80000000;
+    return virt ? a : a | 0x80000000;
+}
+
 extern "C" PPCFunc ppc_lookup(uint32_t addr)
 {
     // the release's module; when the code there isn't it, a code mod's version of it may be
@@ -815,6 +846,7 @@ extern "C" PPCFunc ppc_lookup(uint32_t addr)
     if (addr >= s_modsLo && addr < s_modsHi && !(addr & 3))
         return SwapModuleLookup(addr);
     if (addr & 3) return nullptr;
+    if (addr - s_virtBegin < s_virtEnd - s_virtBegin) return s_virtTable[(addr - s_virtBegin) / 4];
     if (addr >= CODE_BEGIN && addr < s_codeEnd)
     {
         if (s_mainCheck)
@@ -967,7 +999,7 @@ extern "C" void ppc_call_indirect(PPCContext& ctx, uint8_t* base, uint32_t addr)
         // a game's own exception vector going back to the interrupted code with a branch
         // (bctr/blr to the saved address) instead of an rfi: the exception is over
         // (Star Wars: The Clone Wars' DSI vector); doesn't return then
-        Threads_VectorReturn(addr | 0x80000000);
+        Threads_VectorReturn(Cpu_CodeAddr(addr));
         uint32_t phys = addr & 0x3FFFFFFF;
         bool inRam = (addr >= 0x80000000) && (phys < MEM1_SIZE || (phys >= 0x10000000 && phys < 0x10000000 + MEM2_SIZE));
         // the fake virtual memory at 0x7E000000 is RAM too (kernel/memory.h), and games run
@@ -1447,7 +1479,9 @@ extern "C" void ppc_rfi(PPCContext& ctx, uint8_t* base)
 {
     ctx.msr = ctx.srr1;
     uint32_t t = ctx.srr0;
-    if (t < 0x80000000) t |= 0x80000000;
+    // a physical address (real mode) is the cached mirror's; code in the game's virtual
+    // memory stays where it is (Cpu_CodeAddr)
+    t = Cpu_CodeAddr(t);
     Threads_VectorReturn(t);   // the end of a game's own exception vector: doesn't return
     if (t == ctx.lr)
         return;   // generated code returns right after this call

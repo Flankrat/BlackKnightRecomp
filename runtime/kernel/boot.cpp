@@ -32,6 +32,26 @@ static inline uint32_t BE32(const uint8_t* p) { return ((uint32_t)p[0] << 24) | 
 
 static uint32_t LoadDolAndFst(const std::string& dataDir, uint32_t fstTop);
 
+// A section that holds a whole program instead of code (tools/dol.py embedded_dol: Rogue
+// Squadron II's text section 2 is a DOL that the game copies into its virtual memory, then
+// uses that memory for other things): a DOL header whose sections all lie inside it and run
+// in the virtual address space below 0x80000000. Not the game's code as built, so it isn't
+// compared with memory to find out whether another program took main.dol's place.
+static bool HoldsProgram(const uint8_t* p, uint32_t size)
+{
+    if (size < 0x100) return false;
+    bool text = false;
+    for (int i = 0; i < 18; i++)
+    {
+        uint32_t off = BE32(p + i * 4), addr = BE32(p + 0x48 + i * 4), n = BE32(p + 0x90 + i * 4);
+        if (!n) continue;
+        if (off < 0x100 || (uint64_t)off + n > size || (addr & 3) || addr < 0x10000000 || (uint64_t)addr + n > 0x80000000)
+            return false;
+        text |= i < 7;
+    }
+    return text;
+}
+
 // The globals a GameCube's boot ROM (IPL) and apploader leave in low memory (Dolphin's
 // EmulatedBS2_GC, YAGCD). A GameCube game's OS reads these instead of the Wii's IOS values.
 static void SetupGameCubeGlobals()
@@ -189,7 +209,7 @@ static uint32_t LoadDolAndFst(const std::string& dataDir, uint32_t fstTop)
         {
             memcpy(GuestPtr(addr), dol.data() + off, size);
             // its code as the program was built from it (patches made while playing: cpu.cpp)
-            if (i < 7) Cpu_SetOriginalCode(addr, dol.data() + off, size);
+            if (i < 7 && !HoldsProgram(dol.data() + off, size)) Cpu_SetOriginalCode(addr, dol.data() + off, size);
         }
     }
     uint32_t bss = BE32(&dol[0xD8]);

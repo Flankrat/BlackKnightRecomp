@@ -39,6 +39,9 @@ std::string Cpu_NameLabel(const PPCFuncName* names, uint32_t count, uint32_t add
 // main.dol's code as the build had it (boot.cpp, after loading it): what ppc_icbi compares
 // memory with, to find instructions the game patched while playing
 void Cpu_SetOriginalCode(uint32_t addr, const uint8_t* data, uint32_t size);
+// a code address as code runs at it: a physical one in the cached mirror (| 0x80000000),
+// except in a game's virtual memory when it runs recompiled code there (cpu.cpp)
+uint32_t Cpu_CodeAddr(uint32_t a);
 // interpreter.cpp: runs the patched instruction at addr (and what it branches to) until
 // the code comes back to addr + 4 (true) or returns from the function to ret, the return
 // address it was called with (false; a hook that replaces the rest of the function)

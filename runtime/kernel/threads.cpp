@@ -147,7 +147,7 @@ PPC_OVERRIDE(OSLoadContext)
     // rest of the interrupted function ran on a fiber of its own and the interrupted one
     // never went on (the main thread was left in the idle loop with interrupts off).
     if (it == s_byContext.end() && self->irqDepth > 0 && self->irqVecRet[self->irqDepth - 1] &&
-        (Read32(oc + 0x198) | 0x80000000) == self->irqVecRet[self->irqDepth - 1])
+        Cpu_CodeAddr(Read32(oc + 0x198)) == self->irqVecRet[self->irqDepth - 1])
     {
         static bool logged = false;
         if (!logged)
@@ -780,7 +780,7 @@ static bool TakeGameVector(PPCContext& ctx, uint8_t* base, uint32_t exc, uint32_
     t->irqJmp[depth] = &jb;
     // its rfi back to the interrupted code ends it, whatever lr holds by then (the vector's
     // code and the handlers it calls change lr): Threads_VectorReturn
-    t->irqVecRet[depth] = saved.lr | 0x80000000;
+    t->irqVecRet[depth] = Cpu_CodeAddr(saved.lr);
     if (setjmp(jb) == 0)
     {
         ctx.msr &= ~(MSR_EE | 0x4000 /*PR*/ | 0x0400 /*SE*/ | 0x0100 /*FE1*/ | 0x0800 /*FE0*/ | 0x30 /*IR, DR*/);
@@ -898,7 +898,7 @@ static void TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc)
         if (f) f(ctx, base);
         else
         {
-            t->irqVecRet[depth] = resume | 0x80000000;
+            t->irqVecRet[depth] = Cpu_CodeAddr(resume);
             ppc_call_indirect(ctx, base, handler);
         }
     }

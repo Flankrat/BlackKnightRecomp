@@ -1882,6 +1882,12 @@ class Generator:
         return labels, out
 
     # ---------------------------------------------------------------- output
+    # A function of more instructions than this is compiled without optimization: the
+    # optimizer's time grows much faster than a function's size, and Rogue Squadron III has
+    # one of 76,000 instructions (300 KB, a table setup that runs once) that kept clang busy
+    # for over half an hour on its own. Unoptimized, it takes seconds.
+    HUGE_FUNCTION = 16384
+
     @staticmethod
     def func_text(name, comment, labels, entries):
         lines = [(f'// {comment}\n' if comment else '') + f'PPC_GEN_FUNC({name}) {{\n\tPPC_FUNC_PROLOGUE();']
@@ -1890,7 +1896,11 @@ class Generator:
                 lines.append(f'loc_{(i - 1) * 4:X}:')
             if e:
                 lines.append(e)
-        return '\n'.join(lines) + '\n}\n'
+        text = '\n'.join(lines) + '\n}\n'
+        if len(entries) > Generator.HUGE_FUNCTION:
+            text = ('#if defined(__clang__)\n#pragma clang optimize off\n#endif\n' + text +
+                    '#if defined(__clang__)\n#pragma clang optimize on\n#endif\n')
+        return text
 
     @staticmethod
     def decl(name, ovr, hk=None):
