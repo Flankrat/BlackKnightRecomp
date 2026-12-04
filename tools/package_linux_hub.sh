@@ -1,0 +1,105 @@
+#!/bin/bash
+# The Linux release of the hub: a portable folder RecompArch/ packed as
+# dist/publish-linux/RecompArch-<version>-linux-x86_64.tar.gz, the Linux twin of the Windows
+# zip (tools/package_all.ps1 -Publish -Hub). No game code and no game data are in it: the
+# player installs their own disc and the hub builds the game's code on their PC with the
+# clang, lld and Python the folder carries (tools/stage_build_kit.py --platform linux).
+#
+# Why a folder and not an AppImage: the hub writes next to itself (games/<game>/ with each
+# install, its built code and saves; generated/; game_code/), as the Windows folder does,
+# and the build kit is found next to the program (runtime/cpu/game_build.cpp). An AppImage
+# is read-only, so that would all have to move elsewhere first. (tools/package_linux.sh
+# still makes an AppImage of a one-game program.)
+#
+# Usage:
+#   tools/package_linux_hub.sh [-v version] [-c shader cache dir] [-p python3.14+] [-o out dir] [-s]
+#     -v  version string (default: $BKR_VERSION, else git describe)
+#     -c  a shader cache to ship (*.cso + *_keys.bin), normally the Windows package's
+#         shadercache/ (DXBC from Microsoft's compiler, used by DXVK the same way); without
+#         it the recorded keys in data/shadercache are compiled here with vkd3d-shader
+#     -p  the Python that stages the build kit: 3.14 or newer, as it reads LLVM's .tar.zst
+#         (default python3)
+#     -o  where the folder and the .tar.gz go (default dist/publish-linux)
+#     -s  skip the build (use build/pub-hub-linux as it is)
+#   tools/package_linux_hub.sh -h      this text
+# Needs the packages of docs/linux.md (Building).
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+version="${BKR_VERSION:-}" cache="" python=python3 outdir=$root/dist/publish-linux skipBuild=0
+while getopts "v:c:p:o:sh" o; do
+    case $o in
+        v) version=$OPTARG ;; c) cache=$OPTARG ;; p) python=$OPTARG ;; o) outdir=$OPTARG ;; s) skipBuild=1 ;;
+        h) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) exit 2 ;;
+    esac
+done
+[ -n "$version" ] || version=$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo dev)
+export BKR_VERSION=$version
+
+# the hub: every GameCube / Wii recipe in one program, no game code (as package_all.ps1 -Hub)
+bin=$root/build/pub-hub-linux
+if [ $skipBuild = 0 ]; then
+    games=$("$python" - "$root" <<'EOF'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+print(';'.join(sorted(p.parent.name for p in root.glob('recipes/*/*/recipe.json')
+                      if json.loads(p.read_text(encoding='utf-8')).get('core') == 'core_gc_wii')))
+EOF
+)
+    echo "== hub ($games) -> $bin"
+    cmake -S "$root" -B "$bin" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang \
+        -DCMAKE_CXX_COMPILER=clang++ -DRECOMP_BUILD_GAME_CODE=OFF "-DRECOMP_GAMES=$games" \
+        -DRECOMP_APP_NAME=RecompArch -DRECOMP_APP_TITLE= "-DRECOMP_OUT_DIR=$bin/out" > "$bin.log" 2>&1
+    cmake --build "$bin" >> "$bin.log" 2>&1 || { echo "build failed (log: $bin.log)"; exit 1; }
+fi
+out=$bin/out
+[ -x "$out/RecompArch" ] || { echo "$out/RecompArch is missing: build first"; exit 1; }
+
+# the folder: the program with its libraries (found through $ORIGIN) and licences
+dist=$outdir/RecompArch
+rm -rf "$dist"
+mkdir -p "$dist/licenses" "$dist/shadercache" "$dist/games"
+cp "$out/RecompArch" "$dist/"
+strip --strip-debug "$dist/RecompArch"
+cp -L "$out/libSDL3.so.0" "$out/libdxvk_d3d11.so.0" "$out/libdxvk_dxgi.so.0" "$dist/"
+cp "$root/README.md" "$root/LICENSE" "$dist/"
+cp "$root/data/icons/recomparch.png" "$dist/"               # the window's icon (platform/linux/app_icon.cpp)
+cp "$root/data/linux/recomparch.desktop" "$dist/"           # for a menu entry, if the player wants one
+cp "$out"/licenses/* "$dist/licenses/"
+cp "$root/data/linux/licenses/dxvk.txt" "$dist/licenses/dxvk-LICENSE.txt"
+cp "$bin/vkd3d_build-prefix/src/vkd3d_build/LICENSE" "$dist/licenses/vkd3d-shader-LICENSE.txt"
+
+# what builds the game's code on the player's PC
+"$python" "$root/tools/stage_build_kit.py" --dest "$dist" --app RecompArch --platform linux
+
+# shader cache
+if [ -n "$cache" ]; then
+    cp "$cache"/*.cso "$cache"/*_keys.bin "$dist/shadercache/"
+else
+    cp "$root"/data/shadercache/*_keys.bin "$dist/shadercache/"
+    "$dist/RecompArch" --precompile-shaders "$dist/shadercache"
+fi
+
+cat > "$dist/games/ABOUT_THIS_FOLDER.txt" <<'EOF'
+You don't need to put anything here. Start RecompArch and select your own disc image
+(ISO, RVZ, WIA, WBFS, GCZ or CISO) in the file dialog, wherever it is on your PC. The
+launcher installs the game data into games/<game>/, one folder per game (its install in
+game/<game ID>/, its code, saves, settings and mods next to it); the image is not needed
+afterwards.
+
+This whole program folder is portable: the game data, saves, settings and mods all stay
+inside it, so you can copy or move it (for example to another PC) and keep playing. It
+contains files from your own copy of the game, so it is for your own use: don't share or
+upload it.
+
+Optional, if you have one:
+  games/<game>/textures/<game ID>/...    (Dolphin-format HD texture pack; the folder is
+                                         named by the game ID, e.g. RENE8P)
+  games/<game>/mods/<mod name>/...       (file-replacement mods; or get them in the game:
+                                         Mods > Get mods)
+EOF
+
+archive=$outdir/RecompArch-$version-linux-x86_64.tar.gz
+rm -f "$archive"
+tar -C "$outdir" -czf "$archive" RecompArch
+echo "packaged to $archive"

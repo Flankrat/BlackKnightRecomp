@@ -31,36 +31,39 @@ The Windows-only debugging aids `--watch`, `--profile`, `BKR_SLOW_SAMPLE` and
 
 ## Playing
 
-Download `BlackKnightRecomp-<version>-linux-x86_64.AppImage` from the releases, make it
-executable (`chmod +x`, or the file's properties in a file manager) and start it. The
-launcher asks for your disc image (USA, Europe or Japan; ISO, RVZ, WIA or WBFS) and installs
-the game data into `~/.local/share/BlackKnightRecomp/game`. The log, `config.ini`, saves
-(`nand/`) and new shaders are kept in the same folder; texture packs go in its `textures/`
-and mods in its `mods/`.
+Download `RecompArch-<version>-linux-x86_64.tar.gz` from the releases and extract it
+anywhere you can write to (for example `~/Games/`); it makes a `RecompArch/` folder. Start
+`RecompArch` in it. On the first start the hub asks for the folder your disc images are in
+(ISO, RVZ, WIA, WBFS, CISO or GCZ): every game in it shows in the list, and picking one
+installs it into `games/<game>/`. The first time you play a game, the hub builds its code
+from your disc, with the clang, lld and Python that come in the folder (nothing to
+install). Saves, settings, mods and texture packs stay in the folder too, so it is
+portable like the Windows one. It is a folder and not an AppImage because the hub writes
+next to itself (an AppImage is read-only).
+
+If the desktop has no file dialog (no xdg-desktop-portal or zenity, for example a bare
+window manager or WSL), the hub shows a simple picker of its own.
 
 The mod browser needs libcurl (`libcurl.so.4`, installed on practically every desktop
-distribution and on SteamOS); without it the rest of the game works and the browser says it
-cannot use the network. Previews (PNG and JPEG, which is what GameBanana serves) are decoded
-by the system's libpng16 and libjpeg (`libjpeg.so.8` or `.62`); without them, or for a damaged
-or very large image, the browser shows no preview. Removing a mod deletes its folder instead
-of moving it to the trash.
+distribution and on SteamOS); without it the rest works and the browser says it cannot use
+the network. Sending a crash report uses it too. Previews (PNG and JPEG, which is what
+GameBanana serves) are decoded by the system's libpng16 and libjpeg (`libjpeg.so.8` or
+`.62`); without them the browser shows no preview. Removing a mod deletes its folder
+instead of moving it to the trash.
 
 Requirements: x86-64, glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36, current
-SteamOS 3 or later) and a Vulkan driver (Mesa or NVIDIA). The AppImage brings its own FUSE
-library and only needs `fusermount3` (package `fuse3`, part of desktop installations); without
-it, start it with `--appimage-extract-and-run`.
+SteamOS 3 or later) and a Vulkan driver (Mesa or NVIDIA).
 
 ### Steam Deck
 
-1. In Desktop Mode, put the AppImage in your home folder (for example
-   `~/Games/BlackKnightRecomp/`) and make it executable (file properties > Permissions).
-2. Start it once in Desktop Mode: the launcher asks for your disc image and installs the
-   game data.
-3. In Steam: *Games > Add a Non-Steam Game to My Library*, choose the AppImage. Do not set
-   a Proton version for it (it is a native program).
-4. From then on it starts from Game Mode. The Deck's controls act as a controller, so the
-   table under Controls in the README applies (View = the button left of the screen,
-   Start = the menu button right of it).
+1. In Desktop Mode, extract the `.tar.gz` into your home folder (for example
+   `~/Games/RecompArch/`).
+2. Start `RecompArch` once in Desktop Mode: choose your disc image folder, install a game
+   and let it build the game's code.
+3. In Steam: *Games > Add a Non-Steam Game to My Library*, choose `RecompArch` in that
+   folder. Do not set a Proton version for it (it is a native program).
+4. From then on it starts from Game Mode. The Deck's controls act as a controller (View =
+   the button left of the screen, Start = the menu button right of it).
 
 ## Building
 
@@ -93,10 +96,15 @@ python3 tools/build_generated.py
 cmake --build --preset linux-clang
 ```
 
-`out/` then has `BlackKnightRecomp` with `libSDL3.so.0` and the two dxvk libraries next to it
-(found through `$ORIGIN`). `tools/package_linux.sh` makes the AppImage in `dist/`; with
-`-c <dir>` it ships a shader cache made by the Windows package (the release workflow does
-this), else it compiles the recorded shaders with vkd3d-shader.
+`out/` then has the program with `libSDL3.so.0` and the two dxvk libraries next to it
+(found through `$ORIGIN`). The release folder of the hub is made by
+`tools/package_linux_hub.sh` (`-h` for its options): it builds the hub with every
+GameCube/Wii recipe and no game code, adds the build kit
+(`tools/stage_build_kit.py --platform linux`: LLVM's Linux release and
+python-build-standalone's CPython), the shader cache (`-c`: the Windows package's), and
+packs `dist/publish-linux/RecompArch-<version>-linux-x86_64.tar.gz`. Staging the kit needs
+Python 3.14 or newer (`-p`), as it reads LLVM's `.tar.zst`. `tools/package_linux.sh` still
+makes an AppImage of a one-game program.
 
 ## Testing without a GPU or display
 

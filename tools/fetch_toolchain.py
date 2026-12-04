@@ -6,8 +6,10 @@ tools/build_generated.py). Only what the build needs is kept:
   <dest>/tools/llvm/bin/       clang, lld (LLVM's official release; Apache-2.0 WITH
                                LLVM-exception)
   <dest>/tools/llvm/lib/clang/<v>/include/   clang's own headers (stdint.h, ...)
-  <dest>/python/               Python's embeddable package (PSF licence; standard library
-                               only: the build tools need nothing else)
+  <dest>/python/               Python's embeddable package on Windows, a standalone
+                               CPython build from python-build-standalone on Linux (PSF
+                               licence; standard library only: the build tools need
+                               nothing else)
   <dest>/licenses/             LLVM-LICENSE.txt, Python-LICENSE.txt
 
 Both are separate programs the game program runs, not part of it, so their licences sit
@@ -25,6 +27,7 @@ import os
 import shutil
 import sys
 import tarfile
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -43,6 +46,19 @@ FILES = {
         # (the SHA-256 python.org lists for it)
         'python': (f'https://www.python.org/ftp/python/{PYTHON_VERSION}/python-{PYTHON_VERSION}-embed-amd64.zip',
                    'd012f3aa29cf07436dae8aea1fec0fd195c2612a0b059b1f915ae0afb9ad1f62'),
+    },
+    # Linux: LLVM's own release (built for glibc 2.x on x86-64, like the program), and, as
+    # python.org has no ready-made Python for Linux, python-build-standalone's CPython (the
+    # build uv and others ship; https://github.com/astral-sh/python-build-standalone): one
+    # folder that runs anywhere with glibc 2.17+, so a player needs no Python of their own.
+    # (SHA-256s as GitHub lists them for the release files.)
+    'linux': {
+        'llvm': (f'https://github.com/llvm/llvm-project/releases/download/llvmorg-{LLVM_VERSION}/'
+                 f'LLVM-{LLVM_VERSION}-Linux-X64.tar.zst',
+                 'bfee2ae6c504a25959214f4af7bfaa7e29b4aaef54f98f59daa3385449c5baf0'),
+        'python': ('https://github.com/astral-sh/python-build-standalone/releases/download/20261201/'
+                   f'cpython-{PYTHON_VERSION}%2B20261201-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz',
+                   '45b4e4173efa8ffffa57af181517e4d62fed031c26e6dcff7962b356a0e34e21'),
     },
 }
 
@@ -73,14 +89,23 @@ tools/llvm: clang and lld from LLVM {LLVM_VERSION} (https://github.com/llvm/llvm
   unchanged, with clang's headers. Licence: Apache-2.0 WITH LLVM-exception (LLVM-LICENSE.txt,
   clang-LICENSE.txt, lld-LICENSE.txt). They contain zlib (zlib-LICENSE.txt), zstd
   (zstd-LICENSE.txt), rpmalloc (rpmalloc-LICENSE.txt) and libxml2 (libxml2-Copyright.txt).
-python: Python {PYTHON_VERSION}'s embeddable package (https://www.python.org/downloads/release/python-{PYTHON_VERSION.replace('.', '')}/),
-  unchanged. Licence: Python-LICENSE.txt (PSF License Agreement and the licences of what it contains).
+{{python}}
 """
+PYTHON_README = {
+    'windows': f"""python: Python {PYTHON_VERSION}'s embeddable package (https://www.python.org/downloads/release/python-{PYTHON_VERSION.replace('.', '')}/),
+  unchanged. Licence: Python-LICENSE.txt (PSF License Agreement and the licences of what it contains).""",
+    'linux': f"""python: CPython {PYTHON_VERSION} as built by python-build-standalone
+  (https://github.com/astral-sh/python-build-standalone/releases/tag/20261201), unchanged.
+  Licence: Python-LICENSE.txt (PSF License Agreement and the licences of what it contains).""",
+}
 
-# the LLVM files the game-code build uses (paths inside the release, after its top folder)
+# the LLVM files the game-code build uses (paths inside the release, after its top folder),
+# each with the name it gets. In the Linux release bin/clang and bin/ld.lld are symbolic links
+# (to clang-<major> and lld): the files they point to are taken under the links' names (lld
+# picks what it links for by the name it is started as, ld.lld: ELF)
 LLVM_KEEP = {
-    'windows': ['bin/clang.exe', 'bin/lld-link.exe'],
-    'linux': ['bin/clang', 'bin/ld.lld'],
+    'windows': {'bin/clang.exe': 'bin/clang.exe', 'bin/lld-link.exe': 'bin/lld-link.exe'},
+    'linux': {f'bin/clang-{LLVM_MAJOR}': 'bin/clang', 'bin/lld': 'bin/ld.lld'},
 }
 
 
@@ -95,7 +120,7 @@ def sha256(path):
 def fetch(url, want, cache):
     """The file at url, from the cache or downloaded; checked against its SHA-256."""
     os.makedirs(cache, exist_ok=True)
-    path = os.path.join(cache, url.rsplit('/', 1)[1])
+    path = os.path.join(cache, urllib.parse.unquote(url.rsplit('/', 1)[1]))
     if not os.path.exists(path):
         print(f'downloading {url}', flush=True)
         tmp = path + '.part'
@@ -112,7 +137,7 @@ def fetch(url, want, cache):
 
 def extract_llvm(archive, dest, platform):
     """Copies clang, lld, clang's headers and the licence out of the release archive."""
-    keep = set(LLVM_KEEP[platform])
+    keep = LLVM_KEEP[platform]   # release path -> path in the kit
     inc = f'lib/clang/{LLVM_MAJOR}/include/'
     out = os.path.join(dest, 'tools', 'llvm')
     found = set()
@@ -128,31 +153,41 @@ def extract_llvm(archive, dest, platform):
                 continue
             rel = m.name.split('/', 1)[1] if '/' in m.name else m.name   # after the top folder
             if rel in keep or rel.startswith(inc):
-                target = os.path.join(out, *rel.split('/'))
+                target = os.path.join(out, *keep.get(rel, rel).split('/'))
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 with t.extractfile(m) as src, open(target, 'wb') as dst:
                     shutil.copyfileobj(src, dst, 1 << 20)
                 if platform == 'linux' and rel.startswith('bin/'):
                     os.chmod(target, 0o755)
                 found.add(rel)
-    missing = keep - found
+    missing = set(keep) - found
     if missing or not any(f.startswith(inc) for f in found):
         sys.exit(f'fetch_toolchain: the LLVM release lacks {sorted(missing) or "clang headers"}')
     print(f'LLVM {LLVM_VERSION}: {len(found)} files in {out}')
 
 
 def extract_python(archive, dest):
-    """Python's embeddable package as it is (it carries its own LICENSE.txt)."""
+    """Python as it comes: the embeddable package (Windows, a .zip) or python-build-standalone's
+    install_only build (Linux, a .tar.gz with one top folder, python/)."""
     out = os.path.join(dest, 'python')
-    with zipfile.ZipFile(archive) as z:
-        z.extractall(out)
-    # The embeddable package only searches the folders its ._pth file lists, not a script's
-    # own folder: add tools/ (next to python/), where the build scripts import each other from
-    for pth in (f for f in os.listdir(out) if f.endswith('._pth')):
-        with open(os.path.join(out, pth), 'a', newline='\n') as f:
-            f.write('\n# the build scripts (tools/fetch_toolchain.py)\n../tools\n')
+    if archive.endswith('.zip'):
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(out)
+        # The embeddable package only searches the folders its ._pth file lists, not a script's
+        # own folder: add tools/ (next to python/), where the build scripts import each other from
+        for pth in (f for f in os.listdir(out) if f.endswith('._pth')):
+            with open(os.path.join(out, pth), 'a', newline='\n') as f:
+                f.write('\n# the build scripts (tools/fetch_toolchain.py)\n../tools\n')
+        licence = os.path.join(out, 'LICENSE.txt')
+    else:
+        # a normal Python (it searches the script's folder itself); its files keep their
+        # modes (bin/python3 executable) and links (bin/python3 -> python3.15)
+        shutil.rmtree(out, ignore_errors=True)
+        with tarfile.open(archive, 'r:*') as t:
+            t.extractall(dest, filter='tar')   # members are python/...: lands in dest/python
+        licence = os.path.join(out, 'lib', f'python{PYTHON_VERSION.rsplit(".", 1)[0]}', 'LICENSE.txt')
     os.makedirs(os.path.join(dest, 'licenses'), exist_ok=True)
-    shutil.copyfile(os.path.join(out, 'LICENSE.txt'), os.path.join(dest, 'licenses', 'Python-LICENSE.txt'))
+    shutil.copyfile(licence, os.path.join(dest, 'licenses', 'Python-LICENSE.txt'))
     print(f'Python {PYTHON_VERSION}: {out}')
 
 
@@ -175,7 +210,7 @@ def main():
     for name, (url, want) in LICENSES.items():
         shutil.copyfile(fetch(url, want, os.path.join(a.cache, 'licenses', name)), os.path.join(lic, name))
     with open(os.path.join(lic, 'README-tools.txt'), 'w', newline='\n') as f:
-        f.write(README.format(app=a.app))
+        f.write(README.format(app=a.app, python=PYTHON_README[a.platform]))
     print(f'licences: {lic}')
 
 
