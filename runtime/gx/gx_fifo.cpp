@@ -378,6 +378,7 @@ void CP_Write16(uint32_t off, uint16_t v)
 static std::vector<uint8_t> s_fifo;    // pending bytes from the gather pipe
 static size_t s_fifoPos = 0;
 static int64_t s_fifoAppended = 0;     // bytes ever appended to s_fifo (GPU side)
+static int64_t s_runBase = 0;          // stream position of the commands RunCommands has (diagnostics)
 // the last draw parsed (opcode, vertices, vertex size, where it ended), for the unknown-
 // opcode error: a vertex size that differs from the game's shows up right after a draw
 static struct { uint8_t op; uint32_t count, size, end; } s_lastDraw{};
@@ -595,7 +596,35 @@ static size_t RunCommands(const uint8_t* p, size_t n, bool inDisplayList)
                                  g_gx.cp[CP_VCD_LO], g_gx.cp[CP_VCD_HI], vat, g_gx.cp[CP_VAT_A + vat], g_gx.cp[CP_VAT_B + vat], g_gx.cp[CP_VAT_C + vat],
                                  inDisplayList ? "DL" : "FIFO");
                 }
-                if (left < need) return pos;
+                if (left < need)
+                {
+                    // a draw bigger than any FIFO a game makes (256 KiB+) is almost always a
+                    // stream out of step: the byte taken for its opcode was data. It waits for
+                    // bytes that never complete it, and every command after it (draw-done,
+                    // tokens) is swallowed. Logged with what came before, to find the cause
+                    if (need > 0x40000 && !inDisplayList)
+                    {
+                        static int logged = 0;
+                        if (logged < 5)
+                        {
+                            logged++;
+                            std::string before;
+                            for (size_t i = pos >= 48 ? pos - 48 : 0; i < pos; i++) before += std::format("{:02x} ", p[i]);
+                            LOG_ERROR("GX: draw {:02x} of {} vertices x {} bytes waits for {} bytes (the stream is likely out of "
+                                      "step); the 48 bytes before: {}", op, count, layout.size, need, before);
+                            int v = s_lastDraw.op & 7;
+                            LOG_ERROR("GX:   last draw {:02x} x{} of {} bytes ending at +{} (this one at +{}); now VCD {:08x}/{:08x} "
+                                      "VAT{} {:08x} {:08x} {:08x}; stream byte {}", s_lastDraw.op, s_lastDraw.count, s_lastDraw.size, s_lastDraw.end,
+                                      pos, g_gx.cp[CP_VCD_LO], g_gx.cp[CP_VCD_HI], v, g_gx.cp[CP_VAT_A + v],
+                                      g_gx.cp[CP_VAT_B + v], g_gx.cp[CP_VAT_C + v], s_runBase + (int64_t)pos);
+                            std::string from;
+                            size_t s0 = s_lastDraw.end > 160 ? s_lastDraw.end - 160 : 0;
+                            for (size_t i = s0; i < pos && i < s0 + 200; i++) from += std::format("{:02x}{}", p[i], (i + 1) % 4 ? "" : " ");
+                            LOG_ERROR("GX:   bytes from 160 before the last draw's end: {}", from);
+                        }
+                    }
+                    return pos;
+                }
                 if (count)
                     Render_Draw(prim, vat, count, c + 3, layout);
                 pos += need;
@@ -643,6 +672,7 @@ static void ProcessFifo()
         int64_t pos = s_fifoAppended - (int64_t)avail;   // stream position of s_fifo[s_fifoPos]
         avail = stop <= pos ? 0 : (size_t)std::min<int64_t>((int64_t)avail, stop - pos);
     }
+    s_runBase = s_fifoAppended - (int64_t)(s_fifo.size() - s_fifoPos);
     size_t used = RunCommands(s_fifo.data() + s_fifoPos, avail, false);
     s_fifoPos += used;
     // everything appended has been read: executed, or waiting for the rest of a command
@@ -655,12 +685,26 @@ static void ProcessFifo()
     }
 }
 
+// Where the gather pipe's byte `off` bytes past the write pointer goes in the CPU FIFO. The
+// 32-byte line AT the end address is the FIFO's last: the write pointer wraps to the base
+// after it (Dolphin, HW/GPFifo.cpp: "if (wptr == end) wptr = base; else wptr += 32"), so
+// the FIFO holds base..end+32, as FeedGPFifo reads a wrapped one.
+static inline uint32_t FifoAddr(uint32_t off)
+{
+    uint32_t w = PI_GetFifoWptr(), end = PI_GetFifoEnd(), base = PI_GetFifoBase();
+    uint32_t a = w + off;
+    if (end > base && w <= end + 31 && a >= end + 32) a = base + (a - (end + 32));
+    return a;
+}
+
 static inline void AdvanceWptr(uint32_t bytes)
 {
-    // Keep PI write pointer moving through the CPU FIFO so the SDK sees progress.
-    uint32_t w = PI_GetFifoWptr() + bytes;
-    uint32_t end = PI_GetFifoEnd();
-    if (end && w >= end) w = PI_GetFifoBase() + (w - end);
+    // Keep PI write pointer moving through the CPU FIFO so the SDK sees progress (a line at
+    // a time, wrapping after the line at the end address: FifoAddr)
+    uint32_t w = PI_GetFifoWptr();
+    uint32_t end = PI_GetFifoEnd(), base = PI_GetFifoBase();
+    for (uint32_t i = 0; i < bytes; i += 32)
+        w = (end && w >= end) ? base : w + 32;
     PI_SetFifoWptr(w);
 }
 
@@ -844,9 +888,13 @@ static inline void Gather(const uint8_t* b, int n)
     if (rec)
     {
         if (dest & 0x1FFFFFE0) s_writtenFifos.insert(dest & 0x1FFFFFE0);   // (not a redirect: no FIFO)
-        uint32_t w = PI_GetFifoWptr() + s_gatherCount;
-        if (PhysRangeOk(w, n))   // (a display list buffer outside RAM: nothing to write to)
-            for (int i = 0; i < n; i++) *PhysPtr(w + i) = b[i];
+        // (byte by byte: a write can cross the FIFO's end and wrap to its base; a display
+        // list buffer outside RAM has nothing to write to)
+        for (int i = 0; i < n; i++)
+        {
+            uint32_t a = FifoAddr(s_gatherCount + i);
+            if (PhysRangeOk(a, 1)) *PhysPtr(a) = b[i];
+        }
         s_gatherCount += n;
         if (s_gatherCount >= 32)
         {
@@ -861,6 +909,13 @@ static inline void Gather(const uint8_t* b, int n)
     {
         AdvanceWptr(s_gatherCount & ~31u);
         s_gatherCount &= 31;
+        // The GP reads this FIFO (it is the CPU's too) and has these bytes already: its
+        // write and read pointers follow the CPU's, as the hardware's do when the FIFOs are
+        // attached. Left where GXSetGPFifo put them, a game that saves the FIFO
+        // (GXSaveGPFifo reads them back) and makes it the GP's again later would have
+        // FeedGPFifo hand over everything from that old read pointer: bytes that went
+        // straight to the GP and were never written to RAM
+        s_cpWptr = s_cpRptr = PI_GetFifoWptr();
         if (s_threadStarted) Publish();
         else ProcessFifo();
     }
@@ -869,6 +924,21 @@ static inline void Gather(const uint8_t* b, int n)
 void GPFifo_Write8(uint8_t v) { Gather(&v, 1); }
 void GPFifo_Write16(uint16_t v) { uint8_t b[2] = { (uint8_t)(v >> 8), (uint8_t)v }; Gather(b, 2); }
 void GPFifo_Write32(uint32_t v) { uint8_t b[4] = { (uint8_t)(v >> 24), (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v }; Gather(b, 4); }
+
+// PI FIFO reset (PI 0x18 bit 0; GXAbortFrame and the SDK's abort on a reset): the gather
+// pipe and the GP's unread commands are dropped, as Dolphin does (HW/ProcessorInterface.cpp
+// PI_FIFO_RESET: GPFifo::ResetGatherPipe and Fifo::ResetVideoBuffer). A command cut off
+// by it would otherwise take the first bytes the game sends afterwards as its rest.
+void GX_ResetFifo()
+{
+    auto lk = GX_SyncGPU();   // everything handed to the GPU thread is in s_fifo now
+    size_t dropped = s_fifo.size() - s_fifoPos;
+    s_fifo.clear();
+    s_fifoPos = 0;
+    s_gatherCount = 0;
+    static int logs = 0;
+    if (dropped && logs < 4) { logs++; LOG_INFO("GX: FIFO reset: {} unread command bytes dropped", dropped); }
+}
 
 // Called when the game explicitly flushes (e.g. GXFlush pads with 32 bytes); also useful before
 // presenting.

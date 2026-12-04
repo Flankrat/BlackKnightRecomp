@@ -285,7 +285,12 @@ void PI_Write32(uint32_t off, uint32_t v)
     case 0x0C: s_piFifoBase = v & 0x1FFFFFE0; break;
     case 0x10: s_piFifoEnd = v & 0x1FFFFFE0; break;
     case 0x14: s_piFifoWptr = v & 0x1FFFFFE0; break;
-    case 0x18: break;   // FIFO reset
+    case 0x18:   // FIFO reset (gx/gx_fifo.cpp)
+    {
+        void GX_ResetFifo();
+        if (v & 1) GX_ResetFifo();
+        break;
+    }
     case 0x24: s_piResetCode = v; LOG_INFO("PI reset code {:08x}", v); break;
     default:
         LOG_WARN("PI write {:02x} = {:08x}", off, v);
