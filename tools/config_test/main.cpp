@@ -1,13 +1,15 @@
 // recomparch_config_test: checks that config.ini keeps the program folder portable
 // (runtime/config.cpp): paths inside the folder are written relative to it and read back
 // relative to the folder config.ini is in, so a copied or moved folder uses its own game
-// data, not the original's. Works in a temporary folder; needs no game data.
+// data, not the original's. Also the settings in layers (Config_UseLayered: global settings,
+// a game's own differences on top). Works in a temporary folder; needs no game data.
 //   recomparch_config_test     prints PASS/FAIL per check; exit code 1 if any failed
 #include "config.h"
 
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -114,6 +116,49 @@ int main()
     g_config.dataDir = (tmp / "ProgramA2" / "game").string();
     CHECK(Config_Save());
     CHECK(SamePath(PathsValue(a / "config.ini", "data"), tmp / "ProgramA2" / "game"));
+
+    // settings in layers (Config_UseLayered): a game's file holds only what differs from the
+    // global settings, and a global change reaches the game unless it set its own
+    {
+        fs::path hub = tmp / "Hub", game = hub / "games" / "Melee";
+        fs::create_directories(game);
+        // the global settings: vsync off, frame rate 30
+        g_config = Config{};
+        Config_Load((hub / "config.ini").string());
+        g_config.vsync = false;
+        g_config.frameRate = 30;
+        CHECK(Config_Save());
+        // an old-style game file: a full copy with one difference (frame rate 60)
+        g_config.frameRate = 60;
+        { std::ofstream f(game / "config.ini", std::ios::binary); f << Config_Text(g_config); }
+        Config_UseLayered((hub / "config.ini").string(), (game / "config.ini").string());
+        CHECK(Config_Layered());
+        CHECK(g_config.frameRate == 60);                      // the game's own value
+        CHECK(Config_IsGameOverride(&g_config.frameRate, sizeof(int)));
+        CHECK(!Config_IsGameOverride(&g_config.vsync, sizeof(bool)));
+        // cut down to its difference: only frame_rate under [Video]
+        std::ifstream f(game / "config.ini");
+        std::string text((std::istreambuf_iterator<char>(f)), {});
+        f.close();
+        CHECK(text.find("frame_rate = 60") != std::string::npos);
+        CHECK(text.find("vsync") == std::string::npos);
+        CHECK(text.find("internal_scale") == std::string::npos);
+        // a global change reaches the game (it didn't set vsync itself)
+        Config_Switch((hub / "config.ini").string());
+        CHECK(!Config_Layered());
+        g_config.vsync = true;
+        CHECK(Config_Save());
+        Config_UseLayered((hub / "config.ini").string(), (game / "config.ini").string());
+        CHECK(g_config.vsync && g_config.frameRate == 60);
+        // putting a setting back to the global value takes it out of the game's file
+        Config_ResetToGlobal(&g_config.frameRate, sizeof(int));
+        CHECK(g_config.frameRate == 30 && !Config_IsGameOverride(&g_config.frameRate, sizeof(int)));
+        std::ifstream f2(game / "config.ini");
+        std::string text2((std::istreambuf_iterator<char>(f2)), {});
+        CHECK(text2.find("frame_rate") == std::string::npos);
+        f2.close();
+        Config_Switch((hub / "config.ini").string());
+    }
 
     fs::remove_all(tmp, ec);
     printf(s_failed ? "%d FAILED\n" : "ALL PASSED (0 failed)\n", s_failed);
