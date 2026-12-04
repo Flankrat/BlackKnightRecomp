@@ -534,6 +534,13 @@ void DrawReports(State& st)
         ImGui::TextDisabled(rel->gameInfo->experimental ? "(it isn't supported yet: this tells us how it went)"
                                                         : "(shows what it contains before anything is sent)");
     }
+    // credit for the service the reports go to: Sentry sponsors the project (CREDITS.md),
+    // and asked for a link in the program. Opens their site in the browser.
+    ImGui::Spacing();
+    ImGui::TextDisabled("Crash reports powered by");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Sentry")) Shell_OpenUrl("https://sentry.io");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("sentry.io, who sponsor RecompArch's crash reporting");
     ImGui::PopTextWrapPos();
 }
 
