@@ -97,10 +97,13 @@ def translate_names(region):
 
 
 def all_addr_names():
-    """Every name in every game's game_addrs.txt (the runtime's GA enum is their union)."""
+    """Every name in every game's game_addrs.txt and in recipes/runtime_names.txt (the runtime's
+    GA enum is their union, CMakeLists.txt; runtime_names.txt holds names only local recipes have)."""
     names = []
-    for g in all_games():
-        for ln in open(os.path.join(recipe_dir(g), 'game_addrs.txt'), encoding='utf-8'):
+    files = [os.path.join(recipe_dir(g), 'game_addrs.txt') for g in all_games()]
+    files.append(os.path.join(ROOT, 'recipes', 'runtime_names.txt'))
+    for path in files:
+        for ln in open(path, encoding='utf-8'):
             ln = ln.split('#', 1)[0].split()
             if ln:
                 names.append(ln[0])

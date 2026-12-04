@@ -212,6 +212,127 @@ PPC_OVERRIDE(OSEnableInterrupts)
     PPC_ORIGINAL(OSEnableInterrupts);
 }
 
+// ------------------------------------------------------------- a game's own stack switch
+// Some games run tasks as coroutines with a small assembly routine of their own instead of
+// OS threads (Dragon Ball Z: Sagas' task system). GameFiberSwitch(to, from) pushes the
+// callee-saved registers (r14-r31, f14-f31, CR, LR) in a 232-byte frame on the current
+// stack, stores that stack pointer at from+4, then loads to+4 as the stack pointer, pops the
+// same frame from it and returns ("blr") to the LR it held. GameFiberJump(to) is its second
+// half: the current stack is abandoned. A new task's frame is made by the game with the
+// task's entry point as its LR; r3 (to) is left as it was, so a new task starts with r3 =
+// its own context.
+// Recompiled, that "blr" to another stack's return address can't work: native code returns
+// to its own caller, which then ran on with the other task's registers and stack (DBZ
+// called a task's update with a null object and faulted at 0x1A8). Here each task gets a
+// host fiber of its own, like an OS thread does. All of a guest thread's tasks share its
+// PPCContext: a task parked by GameFiberSwitch keeps a copy, put back when it resumes.
+namespace
+{
+struct ParkedFiber
+{
+    void* host;              // the host fiber that called GameFiberSwitch
+    GuestThread* thread;     // the guest thread it ran on
+    PPCContext regs;         // its registers then (the switch's own return is the resume point)
+};
+struct FreshFiber
+{
+    uint32_t to;             // the task context whose +4 holds the new stack's frame
+    GuestThread* thread;
+};
+}
+static std::unordered_map<uint32_t, ParkedFiber> s_parkedFibers;   // by the context it saved into
+static std::vector<void*> s_abandonedFibers;                       // left by GameFiberJump
+static void* s_mainHostFiber = nullptr;                            // the program's thread, as a fiber
+
+// Deletes the host fibers GameFiberJump left behind (not the one running).
+static void FreeAbandonedFibers(void* running)
+{
+    for (void* f : s_abandonedFibers)
+        if (f != running) Fiber_Delete(f);
+    std::erase_if(s_abandonedFibers, [&](void* f) { return f != running; });
+}
+
+// A new task's host fiber: pops the game-made frame at Read32(to+4) like the routine's
+// second half, then calls the task's entry (that frame's LR) with r3 = to.
+static void FreshFiberProc(void* param)
+{
+    FreshFiber start = *(FreshFiber*)param;
+    delete (FreshFiber*)param;
+    FreeAbandonedFibers(start.thread->fiber);
+    PPCContext& c = start.thread->ctx;
+    uint32_t sp = Read32(start.to + 4);
+    for (int i = 14; i < 32; i++) c.r[i] = Read32(sp + 156 + 4 * (i - 14));
+    for (int i = 14; i < 32; i++) c.f[i].u64 = Read64(sp + 16 + 8 * (i - 14));
+    ppc_set_cr(c, Read32(sp + 8));
+    uint32_t entry = Read32(sp + 4);
+    c.r[1] = sp + 232;
+    c.r[3] = start.to;
+    c.lr = 0;   // the task never returns: it ends with GameFiberJump
+    ppc_call_indirect(c, g_base, entry);
+    FATAL("game task {:08x} (entry {:08x}) returned", start.to, entry);
+}
+
+// Makes the task saved in context `to` run: resumes its parked fiber, or starts a new one.
+// The current fiber must already be parked or abandoned. Returns when the current one is
+// resumed (a parked one; an abandoned one never is).
+static void GoToGameFiber(PPCContext& ctx, uint32_t to)
+{
+    GuestThread* self = g_curThread;
+    void* target;
+    auto it = s_parkedFibers.find(to);
+    if (it != s_parkedFibers.end())
+    {
+        if (it->second.thread != self)
+            FATAL("game task switch to {:08x}: it was parked by another thread", to);
+        target = it->second.host;
+        ctx = it->second.regs;   // the parked task's registers, as the frame pop restores them
+        ctx.r[3] = to;           // (r3 isn't in the frame: it still holds "to")
+        s_parkedFibers.erase(it);
+    }
+    else
+    {
+        if (!Read32(to + 4)) FATAL("game task switch to {:08x}: no stack saved there", to);
+        target = Fiber_Create(FIBER_STACK, FreshFiberProc, new FreshFiber{to, self});
+        if (!target) FATAL("cannot create a fiber for game task {:08x}", to);
+        static bool logged = false;
+        if (!logged)
+        {
+            logged = true;
+            LOG_INFO("game task switch: the game runs tasks on stacks of its own (first: {:08x}, entry {:08x})", to,
+                     Read32(Read32(to + 4) + 4));
+        }
+    }
+    void* me = self->fiber;
+    self->fiber = target;   // a thread switch back to this guest thread resumes the task
+    Fiber_Switch(target);
+    // resumed (we were parked): the resumer put our registers back and self->fiber = us
+    FreeAbandonedFibers(me);
+}
+
+// GameFiberSwitch(to, from): park this task in `from`, run the one in `to`.
+PPC_OVERRIDE(GameFiberSwitch)
+{
+    uint32_t to = ctx.r[3], from = ctx.r[4];
+    // the frame the game's routine pushes (a later GameFiberJump/new task may read it)
+    uint32_t sp = ctx.r[1] - 232;
+    for (int i = 14; i < 32; i++) Write32(sp + 156 + 4 * (i - 14), ctx.r[i]);
+    for (int i = 14; i < 32; i++) Write64(sp + 16 + 8 * (i - 14), ctx.f[i].u64);
+    Write32(sp + 4, ctx.lr);
+    Write32(sp + 8, ppc_get_cr(ctx));
+    Write32(from + 4, sp);
+    s_parkedFibers[from] = ParkedFiber{g_curThread->fiber, g_curThread, ctx};
+    GoToGameFiber(ctx, to);
+}
+
+// GameFiberJump(to): leave this task for good and run the one in `to`.
+PPC_OVERRIDE(GameFiberJump)
+{
+    // (never the program's own thread: deleting the fiber it was turned into would end it)
+    if (g_curThread->fiber != s_mainHostFiber) s_abandonedFibers.push_back(g_curThread->fiber);
+    GoToGameFiber(ctx, ctx.r[3]);
+    FATAL("game task resumed after it jumped away");
+}
+
 // ------------------------------------------------------------- exceptions
 uint32_t g_excCount[16];
 
@@ -498,7 +619,7 @@ void Irq_Update()
 // ------------------------------------------------------------- boot
 void Threads_Init()
 {
-    s_mainThread.fiber = Fiber_FromThread();
+    s_mainThread.fiber = s_mainHostFiber = Fiber_FromThread();
     strcpy_s(s_mainThread.name, "main");
     g_curThread = &s_mainThread;
 }
