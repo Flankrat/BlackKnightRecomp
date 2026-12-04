@@ -515,8 +515,11 @@ endif()
 # a report to the developers when the player presses Send (runtime/report_send.cpp: a crash
 # report, or the launcher's "Report this game"); nothing is sent otherwise. No crash backend
 # (the program's own handler makes the reports, kernel/crash.cpp; the minidump is never sent)
-# and no automatic sessions. Windows sends with WinHTTP; Linux doesn't send yet (it would
-# need libcurl): there the launcher offers the report folder instead.
+# and no automatic sessions. Windows sends with Sentry's WinHTTP transport. Linux has none
+# built in (SENTRY_TRANSPORT none): Sentry's curl transport would link libcurl into the
+# program, which then wouldn't start without it, so report_send.cpp gives Sentry its own
+# transport, which posts through the libcurl the program loads when needed
+# (platform/linux/http.cpp).
 # RECOMPARCH_SENTRY_DSN: the project reports go to (a DSN only allows sending events to it,
 # so it is in the program, as Sentry intends); empty: no sending (the SENTRY_DSN environment
 # variable still sets one, for a test).
@@ -529,7 +532,7 @@ if(WIN32 OR LINUX)
     set(SENTRY_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(SENTRY_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     if(LINUX)
-        set(SENTRY_TRANSPORT none CACHE STRING "" FORCE)
+        set(SENTRY_TRANSPORT none CACHE STRING "" FORCE)   # report_send.cpp's own transport
     endif()
     FetchContent_Declare(sentry
         URL https://github.com/getsentry/sentry-native/releases/download/0.17.7/sentry-native.zip
@@ -737,7 +740,8 @@ endif()
 # its library as game_code/<game>.ico/.png, where its game window loads it
 # (GameDll_IconPath); without one the game window shows RecompArch's.
 if(WIN32)
-    target_sources(RecompArch PRIVATE data/icons/recomparch.rc)
+    # (and its manifest: UTF-8 as the program's code page, data/windows/recomparch.manifest)
+    target_sources(RecompArch PRIVATE data/icons/recomparch.rc data/windows/recomparch.manifest)
     set_source_files_properties(data/icons/recomparch.rc PROPERTIES
                                 OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/data/icons/recomparch.ico")
 else()

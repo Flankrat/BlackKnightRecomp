@@ -114,6 +114,7 @@ struct State
     std::vector<LibraryImage> images;      // the disc images in the game folders (library.h)
     fs::path chosenImage;                  // a game not installed chosen in the list: its image
     bool foldersOpen = false;              // the "Game folders" window is to be opened
+    bool welcomeOpen = false;              // the hub's first start: the welcome window is to be opened
     bool propsOpen = false;                // the chosen game's Properties window is open (the hub)
     bool reportsOpen = false;              // the Reports window is open (the hub: Help > Reports)
     bool configOpen = false;               // Options > Configuration (the global settings) is open
@@ -673,6 +674,11 @@ void DrawGameFacts(State& st)
     for (const GameListEntry& x : st.list)
         if (!x.data.empty() && x.data == st.data) e = &x;
     if (!e || !ImGui::BeginTable("facts", 2, ImGuiTableFlags_SizingFixedFit)) return;
+    // the names fit their text; the values take the rest of the width. A fit-to-content
+    // column can't hold wrapped text: wrapped text is as wide as its column, so the column
+    // shrank to nothing and the values came out one letter per line.
+    ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed);
+    ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
     auto row = [](const char* name, const std::string& value) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
@@ -962,8 +968,9 @@ void DrawLibrary(State& st, bool& play)
     {
         ImGui::TextDisabled(Library_Scanning() ? "Looking through your game folders..." : "No games yet.");
         // (the Xbox hint only in a build with those cores)
-        ImGui::TextWrapped("Add the folders your disc images are in with \"Game folders...\": every game in them shows up "
-                           "here. Or install one with \"Install a game...\"%s",
+        ImGui::TextWrapped("Add the folder your disc images are in with \"Game folders...\": every game in it shows up "
+                           "here, and you install one by picking it. Or install a single disc image with \"Install a "
+                           "game...\"%s",
                            AppInfo::kHasXbox360 || AppInfo::kHasXbox ? " (Xbox games: the game's folder)." : ".");
         return;
     }
@@ -1019,6 +1026,53 @@ void DrawLibrary(State& st, bool& play)
             st.showTab = 0;
         }
     }
+}
+
+// The hub's first start: what it does and the two ways to get games into it (a folder of
+// disc images, recommended, or one image), like Dolphin's empty game list asking for a folder
+void DrawWelcome(State& st, const std::string& isoPath)
+{
+    if (st.welcomeOpen)
+    {
+        ImGui::OpenPopup("Welcome to RecompArch");
+        st.welcomeOpen = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 36, 0), ImGuiCond_Appearing);
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal("Welcome to RecompArch", nullptr,
+                                ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 35);
+    ImGui::TextWrapped("RecompArch plays your own GameCube and Wii games. It needs your disc images "
+                       "(ISO, RVZ, WIA, WBFS, CISO or GCZ) and doesn't come with any games.");
+    ImGui::Spacing();
+    ImGui::TextWrapped("Choose the folder your disc images are in: every game in it (and in its subfolders) "
+                       "shows up in the list, and you install one by picking it there. Your images are only "
+                       "read, never changed. You can add more folders later with \"Game folders...\".");
+    ImGui::Spacing();
+    if (ImGui::Button("Choose your disc image folder..."))
+    {
+        fs::path dir;
+        if (Dialog_PickFolder(dir, "Pick the folder with your disc images"))
+        {
+            Library_SetFolders({ dir }, true);
+            Library_StartScan();
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    ImGui::Spacing();
+    ImGui::TextDisabled("Or install a single game from one disc image:");
+    if (ImGui::Button("Install one game..."))
+    {
+        ImGui::CloseCurrentPopup();
+        RunInstall(st, isoPath, true);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Not now")) ImGui::CloseCurrentPopup();
+    ImGui::PopTextWrapPos();
+    ImGui::EndPopup();
 }
 
 // The "Game folders" window: the folders of disc images the game list shows (library.h)
@@ -1309,6 +1363,25 @@ void DrawStatusBar(State& st)
         ImGui::SameLine();
         ImGui::TextDisabled("  |  looking through your game folders...");
     }
+    // disc images skipped because reading one crashed the program before (library.h)
+    if (kGameCount > 1)
+        if (std::vector<fs::path> crashed = Library_Crashed(); !crashed.empty())
+        {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.95f, 0.7f, 0.25f, 1), "  |  %d disc image%s skipped", (int)crashed.size(),
+                               crashed.size() == 1 ? "" : "s");
+            if (ImGui::IsItemHovered())
+            {
+                std::string tip = "Reading these crashed the program, so they are left out (a crash report was made "
+                                  "for each: Help > Reports). They are tried again if the file changes:";
+                for (const fs::path& p : crashed)
+                {
+                    std::u8string u = p.u8string();
+                    tip += "\n  " + std::string(u.begin(), u.end());
+                }
+                ImGui::SetTooltip("%s", tip.c_str());
+            }
+        }
     // a crash report waiting for the player's answer (the one-game program says so on Play)
     if (kGameCount > 1 && st.reportsRead && !st.reports.empty() && st.reports.front().kind != "report")
     {
@@ -1417,7 +1490,14 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     if (getenv("BKR_UI_CONFIG")) OpenConfiguration(st);
     // test aid: BKR_UI_CONTROLLERS=1 opens Options > Controllers
     if (getenv("BKR_UI_CONTROLLERS")) st.controllersOpen = true;
-    st.promptInstall = st.status != DataStatus::Ok && !shot;
+    // The hub's first start (nothing installed, no game folders): a welcome window that says
+    // how it works and offers a whole folder of disc images first, rather than a file dialog
+    // for one image with no explanation. A one-game program, or a damaged install, still asks
+    // for the image straight away.
+    bool firstHubStart = kGameCount > 1 && st.installs.empty() && Library_Folders().empty();
+    // (test aid: BKR_UI_WELCOME=1 shows it in a screenshot run too)
+    st.welcomeOpen = firstHubStart && (!shot || getenv("BKR_UI_WELCOME"));
+    st.promptInstall = st.status != DataStatus::Ok && !shot && !(kGameCount > 1 && st.installs.empty());
 
     // the hub plays games in their own process and stays open (hub_game.h): settings and
     // controller mappings it saves go to the playing game, and it never opens real Wii
@@ -1480,6 +1560,8 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         // a game folder scan finished: the list shows what it found
         if (Library_Poll(st.images))
         {
+            // (a disc image that crashed the last run made a crash report: Help > Reports)
+            if (!Library_Crashed().empty()) st.reports = ReportSend_Pending();
             st.list = GameList_Build(st.installs, st.images);
             Check(st);   // (the chosen game's line: what loading it found)
         }
@@ -1557,6 +1639,7 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         if (hub)
         {
             DrawGameFolders(st);
+            DrawWelcome(st, isoPath);
             // (in a one-game program these are on its Play tab: DrawHome)
             if constexpr (AppInfo::kHasWii) DrawWiiKeyPrompt(st, isoPath);
         }

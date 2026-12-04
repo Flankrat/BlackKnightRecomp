@@ -45,7 +45,8 @@ uint32_t Be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2
 
 bool IsExecutableName(const fs::path& p)
 {
-    std::string n = p.filename().string();
+    std::u8string u = p.filename().u8string();   // (not string(): see IsGameFile, ui/library.cpp)
+    std::string n(u.begin(), u.end());
     std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return (char)tolower(c); });
     return n == "default.xex" || n == "default.xbe";
 }

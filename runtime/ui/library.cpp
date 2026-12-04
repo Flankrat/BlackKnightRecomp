@@ -2,6 +2,7 @@
 #include "library.h"
 #include "../install/install.h"
 #include "game_art.h"
+#include "../crash_report.h"
 #include "../log.h"
 #include "../platform/platform.h"
 
@@ -26,6 +27,14 @@ bool s_changed = false;               // ... not handed out by Library_Poll yet
 
 fs::path ListFile() { return Platform_UserDir() / "library.txt"; }
 fs::path CacheFile() { return Platform_UserDir() / "library_cache.txt"; }
+// The file being read right now for its game ID: written before a file is opened and removed
+// after. Still there at the next start means reading that file took the whole program down
+// (a crash the program can't catch, such as a library aborting on a damaged image), and a
+// scan at every start would then crash at every start: the file is skipped from then on.
+fs::path ProbeFile() { return Platform_UserDir() / "library_reading.txt"; }
+// the cache's mark for such a file (its "game ID" column)
+constexpr const char* kCrashed = "!crashed";
+std::vector<fs::path> s_crashed;   // files skipped for that, for the hub to tell the player (s_mutex)
 
 // paths are kept as UTF-8 in the text files
 std::string ToUtf8(const fs::path& p)
@@ -37,14 +46,17 @@ fs::path FromUtf8(const std::string& s) { return fs::path(std::u8string(s.begin(
 
 // The files the installer takes (install.cpp kInstallImageFilter): disc images, and an Xbox
 // game's executable in its folder
+// (UTF-8, not path::string(): on Windows that converts to the system's code page and throws
+// for a name it can't hold, such as Japanese or an emoji on an English system, which ended
+// the whole program from the scan's thread)
 bool IsGameFile(const fs::path& p)
 {
-    std::string ext = p.extension().string();
+    std::string ext = ToUtf8(p.extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char)std::tolower(c); });
     static const char* const kExts[] = { ".iso", ".rvz", ".wia", ".wbfs", ".ciso", ".gcz", ".nfs", ".xiso", ".gcm" };
     for (const char* e : kExts)
         if (ext == e) return true;
-    std::string name = p.filename().string();
+    std::string name = ToUtf8(p.filename());
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
     return name == "default.xex" || name == "default.xbe";
 }
@@ -76,10 +88,38 @@ void SaveCache(const std::map<std::string, CacheEntry>& cache)
     for (auto& [path, e] : cache) f << path << '\t' << e.size << '\t' << e.time << '\t' << e.id << '\t' << e.title << '\n';
 }
 
+// A file the last run crashed on while reading it (ProbeFile): marked in the cache so it is
+// never opened again while it stays the same file, logged, and a crash report made, which
+// the hub offers to send like any other (the crash itself left none)
+void RecordCrashedProbe(std::map<std::string, CacheEntry>& cache)
+{
+    std::error_code ec;
+    std::string key;
+    {
+        std::ifstream f(ProbeFile(), std::ios::binary);
+        if (!f) return;
+        std::getline(f, key);
+    }
+    fs::remove(ProbeFile(), ec);
+    if (key.empty()) return;
+    fs::path file = FromUtf8(key);
+    uint64_t size = fs::file_size(file, ec);
+    if (ec) size = 0;
+    int64_t time = (int64_t)fs::last_write_time(file, ec).time_since_epoch().count();
+    cache[key] = { size, time, kCrashed, "" };
+    SaveCache(cache);
+    LOG_WARN("library: {} crashed the program while it was being read; it is skipped from now on", key);
+    // (the file's name only: the folders it is in can name the player)
+    CrashReport_Write("crash", "reading a disc image in the game folders crashed the program (" +
+                                   ToUtf8(file.filename()) + ", " + std::to_string(size) + " bytes)");
+}
+
 void Scan(std::vector<fs::path> folders, bool subfolders)
 {
     std::map<std::string, CacheEntry> cache = LoadCache(), seen;
+    RecordCrashedProbe(cache);
     std::vector<LibraryImage> found;
+    std::vector<fs::path> crashed;
     std::error_code ec;
     auto visit = [&](const fs::directory_entry& de) {
         if (!de.is_regular_file(ec) || !IsGameFile(de.path())) return;
@@ -92,15 +132,43 @@ void Scan(std::vector<fs::path> folders, bool subfolders)
             e = it->second;
         else
         {
-            // not seen before (or changed): open it for its game ID and header name
+            // not seen before (or changed): open it for its game ID and header name, with its
+            // path in ProbeFile while that runs (see there)
+            {
+                std::ofstream probe(ProbeFile(), std::ios::binary | std::ios::trunc);
+                probe << key << '\n';
+            }
             e = { size, time, Install_GameId(de.path()), Install_GameTitle(de.path()) };
             // (tabs and line breaks can't go in the cache's lines)
             std::replace_if(e.title.begin(), e.title.end(), [](char c) { return c == '\t' || c == '\n' || c == '\r'; }, ' ');
+            if (!e.id.empty()) GameArt_FromImage(e.id, de.path());   // its banner for the list (GameCube; once)
+            std::error_code rec;
+            fs::remove(ProbeFile(), rec);
+            // what was learnt so far is kept: a crash on a later file doesn't lose it
+            seen[key] = e;
+            cache[key] = e;
+            SaveCache(cache);
         }
         seen[key] = e;
+        if (e.id == kCrashed)
+        {
+            crashed.push_back(de.path());
+            return;
+        }
         if (e.id.empty()) return;
-        GameArt_FromImage(e.id, de.path());   // its banner for the list (GameCube; once)
         found.push_back({ de.path(), e.id, e.title });
+    };
+    // one file that can't be read (a name the system can't convert, a damaged image) is
+    // skipped and logged, never the end of the scan
+    auto visitSafely = [&](const fs::directory_entry& de) {
+        try
+        {
+            visit(de);
+        }
+        catch (const std::exception& x)
+        {
+            LOG_WARN("library: skipped a file that couldn't be read ({})", x.what());
+        }
     };
     for (const fs::path& dir : folders)
     {
@@ -111,20 +179,21 @@ void Scan(std::vector<fs::path> folders, bool subfolders)
                  it.increment(ec))
             {
                 if (s_stop) return;
-                visit(*it);
+                visitSafely(*it);
             }
         }
         else
             for (const fs::directory_entry& de : fs::directory_iterator(dir, ec))
             {
                 if (s_stop) return;
-                visit(de);
+                visitSafely(de);
             }
     }
     SaveCache(seen);
     LOG_INFO("library: {} game files in {} folders", found.size(), folders.size());
     std::lock_guard lk(s_mutex);
     s_result = std::move(found);
+    s_crashed = std::move(crashed);
     s_changed = true;
 }
 }   // namespace
@@ -174,6 +243,12 @@ void Library_StartScan()
 }
 
 bool Library_Scanning() { return s_running; }
+
+std::vector<fs::path> Library_Crashed()
+{
+    std::lock_guard lk(s_mutex);
+    return s_crashed;
+}
 
 bool Library_Poll(std::vector<LibraryImage>& out)
 {

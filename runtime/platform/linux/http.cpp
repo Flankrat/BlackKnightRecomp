@@ -27,7 +27,10 @@ constexpr int kOptWriteData = 10001, kOptUrl = 10002, kOptErrorBuffer = 10010, k
               kOptFollowLocation = 52, kOptMaxRedirs = 68, kOptConnectTimeout = 78, kOptNoSignal = 99,
               kOptXferInfoData = 10057, kOptXferInfoFunction = 20219, kOptSslVerifyPeer = 64, kOptSslVerifyHost = 81,
               kOptProtocols = 181, kOptRedirProtocols = 182, kOptMaxFileSizeLarge = 30117,
-              kOptProtocolsStr = 10318, kOptRedirProtocolsStr = 10319;
+              kOptProtocolsStr = 10318, kOptRedirProtocolsStr = 10319,
+              // for Http_Post: a POST with this body and these header lines
+              kOptPost = 47, kOptPostFields = 10015, kOptPostFieldSizeLarge = 30120, kOptHttpHeader = 10023,
+              kOptTimeout = 13;
 constexpr long kProtoHttps = 1 << 1;
 constexpr int kInfoResponseCode = 0x200000 + 2;
 constexpr long kGlobalDefault = 3;
@@ -43,6 +46,9 @@ struct Curl
     CurlCode (*easy_getinfo)(CURL*, int, ...);
     void (*easy_cleanup)(CURL*);
     const char* (*easy_strerror)(CurlCode);
+    // header lists (Http_Post): a curl_slist is a plain linked list libcurl allocates
+    void* (*slist_append)(void*, const char*);
+    void (*slist_free_all)(void*);
 };
 
 const Curl* Load()
@@ -66,7 +72,8 @@ const Curl* Load()
         ok = sym(c.global_init, "curl_global_init") && sym(c.easy_init, "curl_easy_init") &&
              sym(c.easy_setopt, "curl_easy_setopt") && sym(c.easy_perform, "curl_easy_perform") &&
              sym(c.easy_getinfo, "curl_easy_getinfo") && sym(c.easy_cleanup, "curl_easy_cleanup") &&
-             sym(c.easy_strerror, "curl_easy_strerror") && c.global_init(kGlobalDefault) == 0;
+             sym(c.easy_strerror, "curl_easy_strerror") && sym(c.slist_append, "curl_slist_append") &&
+             sym(c.slist_free_all, "curl_slist_free_all") && c.global_init(kGlobalDefault) == 0;
         if (!ok) LOG_WARN("http: libcurl is unusable");
     });
     return ok ? &c : nullptr;
@@ -185,6 +192,67 @@ bool Http_Fetch(const std::string& url, const std::function<bool(const uint8_t*,
         if (rc == kWriteError || rc == kAbortedByCallback) why = c->easy_strerror(rc);
         if (t.status) error = std::format("download from {} interrupted ({})", url, why);
         else error = std::format("cannot reach {} ({})", url.substr(0, url.find('/', 8)), why);
+        return false;
+    }
+    return true;
+}
+
+namespace
+{
+// the answer's body (Sentry's {"id": ...}) isn't needed: taken and dropped
+size_t Discard(char*, size_t size, size_t n, void*) { return size * n; }
+}   // namespace
+
+bool Http_Post(const std::string& url, const std::vector<std::string>& headers, const void* body, size_t size,
+               long& status, std::string& error)
+{
+    status = 0;
+    const Curl* c = Load();
+    if (!c)
+    {
+        error = "cannot use the network (libcurl is not installed)";
+        return false;
+    }
+    CURL* h = c->easy_init();
+    if (!h)
+    {
+        error = "cannot use the network (libcurl)";
+        return false;
+    }
+    void* list = nullptr;
+    for (const std::string& line : headers)
+        if (void* grown = c->slist_append(list, line.c_str())) list = grown;
+    char message[kErrorSize] = {};
+    std::string agent = std::string(AppInfo::kName) + "/" + g_version;
+    c->easy_setopt(h, kOptUrl, url.c_str());
+    c->easy_setopt(h, kOptUserAgent, agent.c_str());
+    // https only, as Http_Fetch; no redirects (a POST isn't repeated somewhere else)
+    if (c->easy_setopt(h, kOptProtocolsStr, "https") != 0) c->easy_setopt(h, kOptProtocols, kProtoHttps);
+    c->easy_setopt(h, kOptSslVerifyPeer, 1L);
+    c->easy_setopt(h, kOptSslVerifyHost, 2L);
+    c->easy_setopt(h, kOptNoSignal, 1L);
+    c->easy_setopt(h, kOptConnectTimeout, 10L);
+    c->easy_setopt(h, kOptTimeout, 60L);   // the whole send, a report with its log included
+    c->easy_setopt(h, kOptPost, 1L);
+    // POSTFIELDS doesn't copy: body stays valid until easy_perform returns
+    c->easy_setopt(h, kOptPostFieldSizeLarge, (CurlOffT)size);
+    c->easy_setopt(h, kOptPostFields, body);
+    if (list) c->easy_setopt(h, kOptHttpHeader, list);
+    c->easy_setopt(h, kOptErrorBuffer, message);
+    c->easy_setopt(h, kOptWriteFunction, (WriteFn)Discard);
+    CurlCode rc = c->easy_perform(h);
+    c->easy_getinfo(h, kInfoResponseCode, &status);
+    c->easy_cleanup(h);
+    if (list) c->slist_free_all(list);
+    if (rc != 0)
+    {
+        error = std::format("cannot reach {} ({})", url.substr(0, url.find('/', 8)),
+                            message[0] ? message : c->easy_strerror(rc));
+        return false;
+    }
+    if (status < 200 || status >= 300)
+    {
+        error = std::format("{} answered with status {}", url.substr(0, url.find('/', 8)), status);
         return false;
     }
     return true;

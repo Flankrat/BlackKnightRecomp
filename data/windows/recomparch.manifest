@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- RecompArch's application manifest (CMakeLists.txt adds it to the program on Windows).
+     activeCodePage UTF-8 (Windows 10 1903 and later): the program's narrow strings are UTF-8 for
+     Windows too, so a file or folder name in any language works everywhere it is passed as one.
+     Without it, std::filesystem::path::string() converts to the system's code page and throws
+     for a name that code page can't hold (Japanese on an English system, an emoji), which ended
+     the program with no crash report while the hub looked through a game folder. -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>

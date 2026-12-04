@@ -441,7 +441,8 @@ uint64_t Install_DiscSize(const fs::path& image)
 
 bool Install_IsPlainIso(const fs::path& image)
 {
-    std::string ext = image.extension().string();
+    std::u8string u = image.extension().u8string();   // (not string(): see IsGameFile, ui/library.cpp)
+    std::string ext(u.begin(), u.end());
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char)tolower(c); });
     std::error_code ec;
     // an NKit or scrubbed .iso is smaller than the disc, so the size tells them apart

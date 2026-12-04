@@ -7,6 +7,9 @@
 #include "version.h"
 #include "install/releases.h"
 #include "platform/platform.h"
+#ifndef _WIN32
+#include "platform/http.h"
+#endif
 
 #include <sentry.h>
 
@@ -84,21 +87,65 @@ std::string GameIdOf(const std::string& game)
     if (open == std::string::npos || game.size() < open + 7) return {};
     return game.substr(open + 1, 6);
 }
+
+#ifndef _WIN32
+// Linux sends through this transport, the program's own: Sentry's built-in one would link
+// libcurl into the program, which then wouldn't start where libcurl is missing, and the
+// program loads libcurl only when it uses the network (platform/linux/http.cpp). Sentry
+// hands over each envelope (the event with its attachments); it goes, as Sentry's own
+// transports send it, as one POST to the project's envelope endpoint, which the DSN names:
+// https://<key>@<host>/<project>  ->  https://<host>/api/<project>/envelope/
+// (https://develop.sentry.dev/sdk/data-model/envelopes/ and .../sdk/overview/#authentication)
+struct EnvelopeTarget
+{
+    std::string url, auth;
+    bool sent = false;      // the report's envelope was accepted
+    std::string error;      // why it wasn't
+};
+
+bool ParseDsn(const std::string& dsn, EnvelopeTarget& t)
+{
+    const std::string scheme = "https://";
+    size_t at = dsn.find('@'), slash = dsn.rfind('/');
+    if (dsn.rfind(scheme, 0) != 0 || at == std::string::npos || slash == std::string::npos || slash < at) return false;
+    std::string key = dsn.substr(scheme.size(), at - scheme.size());
+    key = key.substr(0, key.find(':'));   // an old DSN's ":secret" isn't sent
+    std::string host = dsn.substr(at + 1, slash - at - 1), project = dsn.substr(slash + 1);
+    if (key.empty() || host.empty() || project.empty()) return false;
+    t.url = scheme + host + "/api/" + project + "/envelope/";
+    t.auth = "X-Sentry-Auth: Sentry sentry_version=7, sentry_key=" + key + ", sentry_client=recomparch/" + g_version;
+    return true;
+}
+
+void SendEnvelope(sentry_envelope_t* envelope, void* state)
+{
+    auto& t = *(EnvelopeTarget*)state;
+    size_t size = 0;
+    char* body = sentry_envelope_serialize(envelope, &size);
+    long status = 0;
+    std::string error;
+    if (!body) error = "the report couldn't be put together";
+    else if (Http_Post(t.url, { "Content-Type: application/x-sentry-envelope", t.auth }, body, size, status, error))
+        t.sent = true;
+    if (!error.empty())
+    {
+        LOG_WARN("report: sending failed: {}", error);
+        t.error = error;
+    }
+    sentry_free(body);
+    sentry_envelope_free(envelope);   // the transport owns each envelope it is given
+}
+#endif
 }   // namespace
 
 bool ReportSend_Available(std::string& why)
 {
-#ifdef _WIN32
     if (Dsn().empty())
     {
         why = "this build of the program has nowhere to send reports to";
         return false;
     }
     return true;
-#else
-    why = "sending reports isn't available on Linux yet";
-    return false;
-#endif
 }
 
 PendingReport ReportSend_Read(const fs::path& dir)
@@ -181,6 +228,17 @@ bool ReportSend_Send(const fs::path& dir, const std::string& note, std::string& 
 #else
     sentry_options_set_database_path(o, (Platform_UserDir() / "crash_reports" / ".sentry").string().c_str());
     for (const std::string& f : r.files) sentry_options_add_attachment(o, (dir / f).string().c_str());
+    // the program's own transport (above); it sends while sentry_capture_event runs
+    EnvelopeTarget target;
+    if (!ParseDsn(Dsn(), target))
+    {
+        sentry_options_free(o);
+        result = "It can't be sent from here: the address to send it to isn't valid.";
+        return false;
+    }
+    sentry_transport_t* transport = sentry_transport_new(SendEnvelope);
+    sentry_transport_set_state(transport, &target);
+    sentry_options_set_transport(o, transport);
 #endif
     if (sentry_init(o) != 0)
     {
@@ -225,6 +283,13 @@ bool ReportSend_Send(const fs::path& dir, const std::string& note, std::string& 
         result = "It couldn't be sent.";
         return false;
     }
+#ifndef _WIN32
+    if (!target.sent)
+    {
+        result = "It couldn't be sent" + (target.error.empty() ? std::string(".") : ": " + target.error + ".");
+        return false;
+    }
+#endif
     WriteText(dir / kSent, std::string("Sent to the developers; report ID ") + idText + "\n");
     LOG_INFO("report {} sent ({})", Utf8(dir.filename()), idText);
     result = std::string("Sent. Thank you! (report ID ") + std::string(idText).substr(0, 8) + ")";

@@ -1,6 +1,8 @@
 #pragma once
 // HTTPS GET for the mod browser (Windows: WinHTTP; Linux: the system's libcurl, loaded when
-// first needed). runtime/net/http.h builds its downloads on it.
+// first needed). runtime/net/http.h builds its downloads on it. On Linux also a POST, which
+// sends the reports a player chooses to send (report_send.cpp; Windows sends those with
+// Sentry's own WinHTTP transport).
 #include "../net/http.h"
 
 #include <cstddef>
@@ -13,3 +15,12 @@
 // Content-Length or while reading), a sink that returned false or progress->cancel.
 bool Http_Fetch(const std::string& url, const std::function<bool(const uint8_t*, size_t)>& sink, std::string& error,
                 HttpProgress* progress, uint64_t maxBytes);
+
+#ifndef _WIN32
+#include <vector>
+// POST body (size bytes) to an https url with the given header lines ("Name: value");
+// status is the server's HTTP status (0 if none came). True for a 2xx answer; false with a
+// message otherwise. The answer's body is ignored.
+bool Http_Post(const std::string& url, const std::vector<std::string>& headers, const void* body, size_t size,
+               long& status, std::string& error);
+#endif

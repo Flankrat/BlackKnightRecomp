@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <csignal>
+#include <exception>
 #include <map>
 #include <mutex>
 #include <set>
@@ -175,11 +177,69 @@ static LONG CrashReport(EXCEPTION_POINTERS* ep)
     return 0;
 }
 
+// The program ending on its own, not by a hardware exception: abort() (a library giving up,
+// or the C++ runtime's default std::terminate) and an unhandled C++ exception. Neither
+// reaches the vectored handler, so without these the program just vanished with no report.
+static void StoppedReport(const std::string& what)
+{
+    static std::atomic<bool> once{ false };
+    if (once.exchange(true)) _exit(3);
+    LOG_ERROR("=== the program stopped: {} ===", what);
+    void* frames[62];
+    USHORT n = RtlCaptureStackBackTrace(0, 62, frames, nullptr);
+    for (USHORT i = 0; i < n; i++)
+    {
+        char mod[MAX_PATH] = "?";
+        HMODULE hm = nullptr;
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)frames[i], &hm))
+            GetModuleFileNameA(hm, mod, sizeof(mod));
+        const char* base = strrchr(mod, '\\') ? strrchr(mod, '\\') + 1 : mod;
+        LOG_ERROR("  host frame {:2}: {} ({}+{:x})", i, frames[i], base, hm ? (uintptr_t)frames[i] - (uintptr_t)hm : 0);
+    }
+    fflush(stdout);
+    std::filesystem::path report = CrashReport_Write("crash", "the program stopped: " + what);
+    CrashReport_SessionEnd();
+    extern bool g_noMessageBox;
+    std::string msg = report.empty() ? std::string("The program stopped unexpectedly. See ") + AppInfo::kName + ".log for details."
+                                     : "The program stopped unexpectedly. A crash report was saved in " + report.string() +
+                                           " (nothing in it is game data, so it can be shared).";
+    if (!g_noMessageBox) MessageBoxA(nullptr, msg.c_str(), AppInfo::kName, MB_ICONERROR);
+    _exit(3);
+}
+
+static void OnAbort(int) { StoppedReport("abort() was called"); }
+
+static void OnTerminate()
+{
+    std::string what = "std::terminate";
+    if (std::exception_ptr e = std::current_exception())
+    {
+        try
+        {
+            std::rethrow_exception(e);
+        }
+        catch (const std::exception& x)
+        {
+            what = std::string("an unhandled C++ exception: ") + x.what();
+        }
+        catch (...)
+        {
+            what = "an unhandled C++ exception";
+        }
+    }
+    StoppedReport(what);
+}
+
 void Crash_Init()
 {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     Crash_BuildMap();
     AddVectoredExceptionHandler(1, CrashHandler);
+    // abort(): by default the release C runtime hands it straight to Windows Error Reporting
+    // (a fail-fast nothing in the process sees); without _CALL_REPORTFAULT it raises SIGABRT
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    signal(SIGABRT, OnAbort);
+    std::set_terminate(OnTerminate);
 }
 
 // ---------------------------------------------------------------- guest thread sampling

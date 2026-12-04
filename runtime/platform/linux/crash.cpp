@@ -43,6 +43,7 @@ static const char* SignalName(int sig)
     case SIGBUS: return "SIGBUS";
     case SIGILL: return "SIGILL";
     case SIGFPE: return "SIGFPE";
+    case SIGABRT: return "SIGABRT (the program aborted: a library gave up, or an unhandled C++ exception)";
     default: return "signal";
     }
 }
@@ -116,7 +117,9 @@ void Crash_Init()
     sa.sa_sigaction = CrashHandler;
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
     sigemptyset(&sa.sa_mask);
-    for (int sig : { SIGSEGV, SIGBUS, SIGILL, SIGFPE }) sigaction(sig, &sa, nullptr);
+    // (SIGABRT too: abort() from a library, or std::terminate after an unhandled exception,
+    // otherwise ends the program without a report)
+    for (int sig : { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT }) sigaction(sig, &sa, nullptr);
     struct sigaction ss{};
     ss.sa_sigaction = SampleHandler;
     ss.sa_flags = SA_SIGINFO | SA_RESTART;

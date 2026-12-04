@@ -5,6 +5,7 @@
 #include "../platform.h"
 #include "../window.h"
 #include "sdl.h"
+#include "file_picker.h"
 #include "../../log.h"
 #include "../../install/releases.h"
 
@@ -150,11 +151,22 @@ bool PickFile(std::filesystem::path& out, const SDL_DialogFileFilter* filters, i
     SDL_DestroyProperties(props);
     if (!st.error.empty())
     {
-        LOG_WARN("file dialog: {}", st.error);
-        Platform_MessageBox(AppInfo::kTitle,
-                            "No file dialog is available (it needs the desktop portal, xdg-desktop-portal, or zenity).\n\n" +
-                                fallback,
-                            MsgButtons::Ok, MsgIcon::Error);
+        // no desktop file dialog (no xdg-desktop-portal, no zenity): the program's own picker,
+        // listing the first filter's extensions
+        LOG_INFO("file dialog: {}; using the built-in picker", st.error);
+        std::vector<std::string> exts;
+        if (filterCount > 0)
+            for (std::string p = filters[0].pattern; !p.empty();)
+            {
+                size_t semi = p.find(';');
+                exts.push_back(p.substr(0, semi));
+                p = semi == std::string::npos ? "" : p.substr(semi + 1);
+            }
+        bool noWindow = false;
+        if (FilePicker_Run(out, title, exts, folder, noWindow)) return true;
+        if (noWindow)   // not even a window of its own: what the player can do instead
+            Platform_MessageBox(AppInfo::kTitle, "No file dialog could be shown.\n\n" + fallback, MsgButtons::Ok,
+                                MsgIcon::Error);
         return false;
     }
     if (st.ok) out = st.path;

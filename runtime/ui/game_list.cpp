@@ -14,6 +14,14 @@
 #include <cctype>
 #include <cstring>
 
+// a file name as UTF-8 for the list (path::string() can throw on Windows for a name the
+// system's code page can't hold)
+static std::string Utf8Name(const std::filesystem::path& p)
+{
+    std::u8string u = p.u8string();
+    return std::string(u.begin(), u.end());
+}
+
 namespace fs = std::filesystem;
 
 namespace
@@ -144,7 +152,7 @@ std::vector<GameListEntry> GameList_Build(const std::vector<fs::path>& installs,
         e.id = Release_InstalledId(p);
         e.release = Release_Find(e.id);
         const GameInfo* g = e.release ? e.release->gameInfo : nullptr;
-        e.title = g ? g->title : p.filename().string();
+        e.title = g ? g->title : Utf8Name(p.filename());
         e.region = e.release && !g->experimental ? e.release->name : RegionOf(e.id);
         e.console = ConsoleName(g);
         e.experimental = g && g->experimental;
@@ -195,7 +203,7 @@ std::vector<GameListEntry> GameList_Build(const std::vector<fs::path>& installs,
         e.id = img.id;
         e.release = Release_Find(e.id);
         const GameInfo* g = e.release ? e.release->gameInfo : nullptr;
-        e.title = g ? g->title : !img.title.empty() ? img.title : img.path.stem().string();
+        e.title = g ? g->title : !img.title.empty() ? img.title : Utf8Name(img.path.stem());
         e.region = e.release ? e.release->name : RegionOf(e.id);
         e.console = g ? ConsoleName(g)
                       : e.id.size() == 6 ? (e.id[0] == 'R' || e.id[0] == 'S' ? "Wii" : "GameCube") : "";
