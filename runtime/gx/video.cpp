@@ -76,6 +76,13 @@ bool Video_Init()
 #ifdef _DEBUG
     flags |= D3D11_CREATE_DEVICE_DEBUG;
 #endif
+    // BKR_D3D_NO_DRIVER_THREADS=1: the driver does its work on the calling thread, so a fault
+    // in it shows which of our calls caused it (it is otherwise in a driver worker thread)
+    if (const char* v = getenv("BKR_D3D_NO_DRIVER_THREADS"); v && *v == '1')
+    {
+        flags |= D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+        LOG_INFO("D3D11: driver threading optimizations off (BKR_D3D_NO_DRIVER_THREADS)");
+    }
     D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
     HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, &fl, 1, D3D11_SDK_VERSION, &g_device, nullptr, &g_ctx);
     if (FAILED(hr))

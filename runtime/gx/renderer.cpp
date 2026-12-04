@@ -1681,6 +1681,18 @@ static void Flush()
     ID3D11ShaderResourceView* srvs[8];
     ID3D11SamplerState* samps[8];
     for (int i = 0; i < 8; i++) { srvs[i] = s_dummySRV; samps[i] = s_pointClamp; }
+    // Holds a reference on each texture until the draw has bound them (the context then has
+    // its own). A later map's GetTexture can release one an earlier map got: the same address
+    // read with another palette (one cache entry) remakes the entry, and an EFB copy read at
+    // two sizes remakes its padded texture.
+    // The draw then bound a freed view, and the NVIDIA driver crashed on it in a worker thread
+    // (Dragon Ball Z: Sagas, NFS Carbon, Teen Titans, Star Fox Assault).
+    struct SrvHold
+    {
+        ID3D11ShaderResourceView* p[8] = {};
+        void Keep(int i, ID3D11ShaderResourceView* v) { if (v) v->AddRef(); if (p[i]) p[i]->Release(); p[i] = v; }
+        ~SrvHold() { for (auto* v : p) if (v) v->Release(); }
+    } srvHold;
     uint32_t usedMaps = 0;
     for (uint32_t st = 0; st < pk.numTevStages; st++)
     {
@@ -1696,6 +1708,7 @@ static void Flush()
         bool mips;
         srvs[m] = GetTexture(m, &texW[m], &texH[m], &mips);
         if (!srvs[m]) srvs[m] = s_dummySRV;
+        srvHold.Keep(m, srvs[m]);
         samps[m] = GetSampler(TexReg(m, 0x80, 0xA0), TexReg(m, 0x84, 0xA4), mips);
     }
 
