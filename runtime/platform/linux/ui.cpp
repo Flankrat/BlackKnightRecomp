@@ -236,6 +236,12 @@ bool Dialog_PickZip(std::filesystem::path& out, const std::string& title)
                     "The README's Project+ section has the command that does the same.");
 }
 
+bool Dialog_PickKeyFile(std::filesystem::path& out, const std::string& title)
+{
+    static const SDL_DialogFileFilter filters[] = { { "Key files", "key;bin;txt" }, { "All files", "*" } };
+    return PickFile(out, filters, 2, title.c_str(), "Type the key into the launcher instead.");
+}
+
 // A small window with two lines of text, a progress bar and a Cancel button.
 namespace
 {

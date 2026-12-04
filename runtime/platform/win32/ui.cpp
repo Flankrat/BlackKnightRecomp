@@ -217,6 +217,12 @@ bool Dialog_PickZip(std::filesystem::path& out, const std::string& title)
     return PickFile(out, filters, 2, Widen(title));
 }
 
+bool Dialog_PickKeyFile(std::filesystem::path& out, const std::string& title)
+{
+    COMDLG_FILTERSPEC filters[] = { { L"Key files", L"*.key;*.bin;*.txt" }, { L"All files", L"*.*" } };
+    return PickFile(out, filters, 2, Widen(title));
+}
+
 struct ProgressImpl
 {
     ComScope com;

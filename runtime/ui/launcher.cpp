@@ -11,6 +11,7 @@
 #include "../external.h"
 #include "../gecko/gecko.h"
 #include "../install/verify.h"
+#include "../install/wii_key.h"
 #include "../log.h"
 #include "../platform/platform.h"
 #include "../platform/ui.h"
@@ -105,6 +106,9 @@ struct State
     std::string release;            // "USA (RENE8P)" once installed
     std::string releaseError;       // this build cannot play the installed release
     bool promptInstall = false;     // ask for the disc image after the window is shown
+    char wiiKeyText[96] = {};       // the Wii common key as typed (DrawWiiKey)
+    std::string wiiKeyMsg;          // what became of the last key given
+    int wiiKeyHave = -1;            // a checked key is stored (-1: not looked yet)
     std::thread verifyThread;
     VerifyProgress verify;
     std::atomic<bool> verifying{ false };
@@ -439,6 +443,55 @@ void DrawModSetup(State& st)
     }
 }
 
+// The Wii common key, which the player supplies (install/wii_key.h): Wii discs are encrypted
+// and RecompArch ships no console keys. Shown where Wii games can be installed. Only says that
+// Wii games need it: where it comes from is up to the player.
+void DrawWiiKey(State& st)
+{
+    const ImVec4 green(0.45f, 0.80f, 0.40f, 1), red(0.90f, 0.40f, 0.30f, 1);
+    if (st.wiiKeyHave < 0) st.wiiKeyHave = WiiKey_Have() ? 1 : 0;
+    ImGui::Spacing();
+    ImGui::SeparatorText("Wii common key");
+    ImGui::PushTextWrapPos(0);
+    if (st.wiiKeyHave)
+        ImGui::TextColored(green, "Set: Wii disc images can be installed.");
+    else
+        ImGui::TextDisabled("Wii games need the Wii common key to decrypt them. Choose a key file, or type the key "
+                            "(32 hex digits). GameCube games don't need it.");
+    auto take = [&](bool parsed, const uint8_t* key) {
+        std::string error;
+        if (!parsed) st.wiiKeyMsg = "That isn't a key: a key file holds 16 bytes, or type 32 hex digits.";
+        else if (!WiiKey_Save(key, error)) st.wiiKeyMsg = error;
+        else
+        {
+            st.wiiKeyMsg = "Saved.";
+            st.wiiKeyHave = 1;
+            st.wiiKeyText[0] = 0;
+        }
+    };
+    if (ImGui::Button("Choose key file..."))
+    {
+        fs::path file;
+        uint8_t key[16];
+        if (Dialog_PickKeyFile(file, "Select the Wii common key file")) take(WiiKey_ParseFile(file, key), key);
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
+    bool enter = ImGui::InputTextWithHint("##wiikey", "or type the key (32 hex digits)", st.wiiKeyText,
+                                          sizeof(st.wiiKeyText), ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!st.wiiKeyText[0]);
+    if (ImGui::Button("Save") || (enter && st.wiiKeyText[0]))
+    {
+        uint8_t key[16];
+        take(WiiKey_Parse(st.wiiKeyText, key), key);
+    }
+    ImGui::EndDisabled();
+    if (!st.wiiKeyMsg.empty())
+        ImGui::TextColored(st.wiiKeyMsg == "Saved." ? green : red, "%s", st.wiiKeyMsg.c_str());
+    ImGui::PopTextWrapPos();
+}
+
 // Reports for the developers (report_send.h): the newest crash report not sent or declined
 // yet, with what is in it and Send / Don't send; and "Report this game" for the game picked.
 // Nothing is sent unless the player presses Send.
@@ -670,6 +723,7 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     else
         ImGui::TextDisabled("Install reads your own disc image (%s); it is not needed afterwards.", formats.c_str());
     if (!external) ImGui::TextDisabled("The checks look at the installed files only; mods are loaded on top of them.");
+    if constexpr (AppInfo::kHasWii) DrawWiiKey(st);
 
     DrawReports(st);
 

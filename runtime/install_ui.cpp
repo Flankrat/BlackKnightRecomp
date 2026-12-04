@@ -5,6 +5,7 @@
 #include "game_folder.h"
 #include "install/local_games.h"
 #include "install/releases.h"
+#include "install/wii_key.h"
 #include "log.h"
 #include "platform/platform.h"
 #include "platform/ui.h"
@@ -103,6 +104,10 @@ bool InstallUI_Run(const fs::path& dest, const std::string& foundImage, const st
         if (r == InstallResult::Canceled) break;
         LOG_ERROR("install failed: {}", error);
         std::string msg = "Could not install the game data:\n\n" + error;
+        if (WiiKey_IsMissingError(error))
+            msg = "This is a Wii disc. Wii games need the Wii common key to decrypt them: add it in the "
+                  "launcher's \"Wii common key\" section (a key file, or the key as 32 hex digits), then "
+                  "install again.";
         if (r == InstallResult::WriteFailed)
         {
             Platform_MessageBox(kTitle, msg, MsgButtons::Ok, MsgIcon::Error);

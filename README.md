@@ -106,7 +106,10 @@ next start and is renamed to `<game ID>_A.raw.converted`.
 1. Start `RecompArch.exe`. On the first start its launcher asks for your disc image; pick it
    wherever it is, nothing needs copying (to add another game later: **Install from disc
    image...**):
-   * GameCube and Wii: ISO, RVZ, WIA, WBFS, CISO or GCZ.
+   * GameCube and Wii: ISO, RVZ, WIA, WBFS, CISO or GCZ. Wii discs are encrypted: Wii games
+     need the Wii common key to decrypt them, which you give the launcher once (its "Wii
+     common key" section: a key file, or the key as 32 hex digits). RecompArch comes with no
+     console keys. GameCube discs need no key.
    * Xbox and Xbox 360: an ISO of the disc (a full dump or an XISO), or the `default.xbe` /
      `default.xex` of an already extracted game folder.
 2. The launcher installs the game into its folder, `games/<game>/game/<game ID>/` (a minute

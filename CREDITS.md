@@ -47,7 +47,7 @@ next to the exe when it is built.
 
 | Library | Used for | Licence |
 |---|---|---|
-| [nod](https://github.com/encounter/nod) | reading disc images (ISO, RVZ, WBFS, ...) | MIT |
+| [nod](https://github.com/encounter/nod) (our build: [Flankrat/nod](https://github.com/Flankrat/nod), branch `user-keys`, without built-in console keys) | reading disc images (ISO, RVZ, WBFS, ...) | MIT |
 | [Dear ImGui](https://github.com/ocornut/imgui) | launcher and settings UI | MIT |
 | [libarchive](https://libarchive.org) | mod archives | BSD-2-Clause |
 | [zlib](https://zlib.net) | compression (libarchive) | zlib |

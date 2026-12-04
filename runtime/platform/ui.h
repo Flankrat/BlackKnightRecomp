@@ -33,6 +33,8 @@ void Shell_OpenFolder(const std::filesystem::path& dir);
 bool Dialog_PickDiscImage(std::filesystem::path& out);
 // Asks for a .zip file (a mod's download, e.g. Project+'s), with this title (false: canceled).
 bool Dialog_PickZip(std::filesystem::path& out, const std::string& title);
+// Asks for a key file (the Wii common key, install/wii_key.h), with this title (false: canceled).
+bool Dialog_PickKeyFile(std::filesystem::path& out, const std::string& title);
 
 // Progress of a long operation, with a way to cancel it.
 class ProgressDialog

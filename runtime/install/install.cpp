@@ -3,6 +3,7 @@
 #include "releases.h"
 #include "xbox_disc.h"
 #include "../platform/sha1.h"
+#include "wii_key.h"
 
 #include <nod.h>
 
@@ -38,6 +39,7 @@ std::string NodError()
 
 NodPtr OpenDisc(const fs::path& image, std::string& error)
 {
+    WiiKey_Apply();   // the player's Wii common key, if given (a Wii disc can't be read without it)
     NodDiscOptions opt{};
     opt.preloader_threads = 1;   // read ahead while files are written
     NodHandle* h = nullptr;
@@ -514,6 +516,7 @@ bool Install_DiffIso(const uint8_t* iso, uint64_t isoSize, const fs::path& insta
     MemImage image{ iso, isoSize };
     NodDiscStream stream{ &image, MemReadAt, MemLen, MemClose };
     NodHandle* h = nullptr;
+    WiiKey_Apply();
     if (nod_disc_open_stream(&stream, nullptr, &h) != NOD_RESULT_OK)
     {
         error = "the patched image is not a disc image: " + NodError();

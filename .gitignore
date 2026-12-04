@@ -7,3 +7,7 @@ __pycache__/
 nand/
 dist/
 build2/
+
+# console keys the player supplies (the Wii common key: runtime/install/wii_key.h); never in the repo
+keys/
+*.key

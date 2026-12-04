@@ -232,18 +232,21 @@ endif()
 
 # ---------------------------------------------------------------- disc image installer
 # nod (https://github.com/encounter/nod, MIT OR Apache-2.0, used under MIT) reads the
-# user's disc image; the prebuilt package is downloaded at configure time.
+# user's disc image; the prebuilt package is downloaded at configure time. It comes from our
+# fork, https://github.com/Flankrat/nod (branch user-keys), which is upstream v2.0.0-alpha.12
+# without the Wii common keys built in: the player supplies the key (runtime/install/wii_key.h)
+# and RecompArch ships no console keys.
 include(FetchContent)
-set(NOD_VERSION v2.0.0-alpha.12)
+set(NOD_VERSION v2.0.0-alpha.12.userkeys.1)
 if(WIN32)
     FetchContent_Declare(nod_prebuilt
-        URL https://github.com/encounter/nod/releases/download/${NOD_VERSION}/libnod-windows-x86_64.tar.gz
-        URL_HASH SHA256=c9dfecf8e52066a5222f3cb1cad18d0740c958ce65bf60cb84e780a3856ed881
+        URL https://github.com/Flankrat/nod/releases/download/${NOD_VERSION}/libnod-windows-x86_64.tar.gz
+        URL_HASH SHA256=384796ed53f474b0da8cbf7db1689ac9702868515f1e8cae0390717e5c6ae170
         DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
 elseif(LINUX)
     FetchContent_Declare(nod_prebuilt
-        URL https://github.com/encounter/nod/releases/download/${NOD_VERSION}/libnod-linux-x86_64.tar.gz
-        URL_HASH SHA256=920adb1d2386c8728e0521f8d52809057c04bd46913433a0000ee0931d08d69f
+        URL https://github.com/Flankrat/nod/releases/download/${NOD_VERSION}/libnod-linux-x86_64.tar.gz
+        URL_HASH SHA256=8243b6f7e17917cc6087c9f8571ca7da22f2509050c7e21837467100e2f5c6c0
         DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
 endif()
 if(WIN32 OR LINUX)
@@ -252,12 +255,14 @@ if(WIN32 OR LINUX)
 
     add_library(bkr_installer STATIC runtime/install/install.cpp runtime/install/verify.cpp runtime/install/releases.cpp
                               runtime/install/local_games.cpp runtime/install/xbox_disc.cpp
-                              ${GAME_REGISTRY})
+                              runtime/install/wii_key.cpp ${GAME_REGISTRY})
     target_include_directories(bkr_installer PUBLIC runtime)
     target_link_libraries(bkr_installer PUBLIC nod::nod_static)
     if(WIN32)
         target_compile_definitions(bkr_installer PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
         target_sources(bkr_installer PRIVATE runtime/platform/win32/sha1.cpp)
+        # (the Rust standard library nod is built with waits on addresses: WaitOnAddress)
+        target_link_libraries(bkr_installer PUBLIC synchronization)
     else()
         target_compile_options(bkr_installer PRIVATE -include ${CMAKE_SOURCE_DIR}/runtime/platform/compat.h)
         target_sources(bkr_installer PRIVATE runtime/platform/linux/sha1.cpp)
@@ -378,7 +383,7 @@ if(WIN32 OR LINUX)
                                  runtime/game_folder.cpp runtime/config.cpp
                                  runtime/mods/mod_install.cpp runtime/mods/gamebanana.cpp runtime/net/http.cpp
                                  runtime/mods/patch_apply.cpp runtime/mods/image_patch.cpp runtime/mods/file_map.cpp
-                                 runtime/install/install.cpp runtime/install/xbox_disc.cpp
+                                 runtime/install/install.cpp runtime/install/xbox_disc.cpp runtime/install/wii_key.cpp
                                  ${BKR_PLATFORM_DIR}/http.cpp ${BKR_PLATFORM_DIR}/image_decode.cpp
                                  ${BKR_PLATFORM_DIR}/sha1.cpp)
     # nod: --install --image applies a whole-image patch for real
@@ -386,7 +391,7 @@ if(WIN32 OR LINUX)
     target_include_directories(recomparch_mods_test PRIVATE runtime)
     target_compile_definitions(recomparch_mods_test PRIVATE BKR_MODS_TEST_DATA="${CMAKE_SOURCE_DIR}/tools/mods_test/data")
     if(WIN32)
-        target_link_libraries(recomparch_mods_test PRIVATE winhttp bcrypt shell32 windowscodecs ole32)
+        target_link_libraries(recomparch_mods_test PRIVATE winhttp bcrypt shell32 windowscodecs ole32 synchronization)
         target_compile_definitions(recomparch_mods_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
     else()
         target_link_libraries(recomparch_mods_test PRIVATE dl pthread m)   # as bkr_installer: nod needs them
