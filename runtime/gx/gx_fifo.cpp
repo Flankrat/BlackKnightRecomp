@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -194,6 +195,15 @@ static void GX_KickGPU();   // the GP may read on: process what it holds (GPU th
 static bool FeedGPFifo();   // the GP's FIFO is one the CPU filled in RAM: hand its commands over (true if any)
 static std::recursive_mutex s_breakMutex;
 static uint32_t s_gatherCount = 0;                // bytes in the current 32-byte burst
+// Bytes the GP was sent that never reached the FIFO in RAM: the start of a burst still in the
+// gather pipe when the CPU redirected it (GXRedirectWriteGatherPipe, a display list). Ours
+// sends bytes on as they come; the hardware's pipe holds them until 32 are there, and then
+// they go where the pipe points by then (the redirect's buffer: GXRedirectWriteGatherPipe's
+// GXFlush pads with 32 zero bytes, so what is left over after the burst to the FIFO goes
+// there). Each entry: where in the stream such bytes end, and how many. CP_ArmBreakpoint
+// leaves them out when it turns a distance in the FIFO into one in the stream.
+struct OrphanBytes { int64_t end; int64_t n; };
+static std::deque<OrphanBytes> s_orphans;
 static inline bool RecordingToRAM();              // the CPU's FIFO isn't the GP's (below)
 static bool GPFifoPending(uint32_t base);         // a FIFO the CPU filled, not handed to the GP yet
 // Where each FIFO's write pointer is in the GP's command stream, by its base address: set as
@@ -213,11 +223,51 @@ static const FifoStreamPos* FifoStreamPosOf(uint32_t base)
     return it == s_fifoStreamPos.end() ? nullptr : &it->second;
 }
 
+// How far the hardware GP would be behind the CPU: the bytes written past the breakpoint it
+// is held at (0 when it isn't held: ours reads everything as it comes). Only when the GP
+// reads the FIFO the CPU writes, where the stop is a position in the CPU's stream (a FIFO
+// handed over from RAM, Pokemon XD's, has positions of its own).
+static int64_t HeldDistance()
+{
+    int64_t stop = s_gpStopAt.load();
+    if (!s_breakHit.load() || stop < 0 || !(s_cpRegs[1] & 2)) return 0;
+    if ((s_cpFifoBase & 0x1FFFFFE0) != (PI_GetFifoBase() & 0x1FFFFFE0) || RecordingToRAM()) return 0;
+    return std::max<int64_t>(0, s_streamW.load() - (int64_t)s_gatherCount - stop);
+}
+
+// The FIFO's fill against its watermarks (CP status bits 0 and 1). On the hardware a CPU
+// that writes while the GP is held fills the FIFO: over the high watermark, the CP's
+// overflow interrupt (control bit 2) has the SDK suspend the writing thread
+// (__GXCPInterruptHandler), and under the low watermark again, the underflow interrupt
+// (bit 3) resumes it. Our GP takes any amount, so the CPU went on writing: Star Fox
+// Adventures' opening movie got over 200 KB past a frame-end breakpoint (its FIFO is 256
+// KB), and without the overflow stall it hung at the movie every time; with it, it plays
+// on into the game (as Dolphin: CommandProcessor.cpp, SetCPStatusFromGPU, from the
+// read/write distance).
+static bool CP_OverHighWatermark()
+{
+    return s_cpHiWM && HeldDistance() > (int64_t)s_cpHiWM;
+}
+static bool CP_UnderLowWatermark()
+{
+    return HeldDistance() < (int64_t)s_cpLoWM;
+}
+
 static void CP_UpdateInterrupts()
 {
     std::lock_guard lk(s_breakMutex);
     uint16_t ctrl = s_cpRegs[1];
-    PI_SetInterrupt(INT_CAUSE_CP, s_breakHit.load() && (ctrl & 0x22) == 0x22);
+    bool bp = s_breakHit.load() && (ctrl & 0x22) == 0x22;
+    // (the watermark interrupts only with GP reads on, as in Dolphin)
+    bool over = (ctrl & 5) == 5 && CP_OverHighWatermark();
+    bool under = (ctrl & 9) == 9 && CP_UnderLowWatermark();
+    PI_SetInterrupt(INT_CAUSE_CP, bp || over || under);
+}
+
+// The CPU wrote more while the GP is held: the watermarks may have been crossed
+static inline void CP_CheckWatermarks()
+{
+    if (s_gpStopAt.load(std::memory_order_relaxed) >= 0 && (s_cpRegs[1] & 0xC)) CP_UpdateInterrupts();
 }
 
 // The GP has executed up to s_streamDone: hit an armed breakpoint it has reached.
@@ -263,9 +313,21 @@ static void CP_ArmBreakpoint()
             wptr = gp->wptr;
             wptrPos = gp->pos;
         }
-        uint32_t size = end > base ? end - base : 0;
+        // the ring's size: the 32-byte line AT the end address is its last (FifoAddr,
+        // AdvanceWptr; the SDK sets the end to base + size - 4). Taken as end - base, a
+        // breakpoint the write pointer had wrapped past was put 32 bytes too far on: Star
+        // Fox Adventures' opening movie fills its 256 KB FIFO, and the GP ran on past the
+        // next frame's PE token, which follows its frame-end breakpoint by 25 bytes
+        uint32_t size = end > base ? end - base + 32 : 0;
         uint32_t behind = wptr >= brk ? wptr - brk : (size ? wptr + size - brk : 0);
         int64_t at = wptrPos - (int64_t)behind;
+        // the stream has bytes in between that the FIFO doesn't (s_orphans): further back by
+        // them. Star Fox Adventures redirects the pipe about 60 times between two frames of
+        // its loading screen, and with 38 such bytes left in, its frame-end breakpoint fell
+        // past the next frame's PE token: the GP showed two frames at once, the game's
+        // retrace callback (token == last shown + 1) never matched again, and it hung.
+        for (auto it = s_orphans.rbegin(); it != s_orphans.rend() && it->end > at; ++it)
+            if (it->end <= wptrPos) at -= it->n;
         // An address "behind" the write pointer by more than half the ring is really a little
         // ahead of it, where the CPU writes next (the distance is taken backwards around the
         // ring, which can't tell the two apart): the hardware GP, which reads right behind
@@ -369,7 +431,8 @@ uint16_t CP_Read16(uint32_t off)
         // breakpoint hit (bit 4): a game whose hang check sees "over the high watermark"
         // with a read pointer that never moves (ours equals the write pointer) decides
         // the GP has hung (Thousand-Year Door's DEMO library did, and its diagnosis
-        // overflowed a thread stack). Read idle stays set even with the GP held at a
+        // overflowed a thread stack; bit 0 is set now only with the GP held at a breakpoint
+        // and the CPU far past it: CP_OverHighWatermark). Read idle stays set even with the GP held at a
         // breakpoint (Dolphin would clear it while commands wait after it): Call of Duty 2
         // waits for read idle with the GP stopped at a breakpoint it armed ahead of it, and
         // went no further.
@@ -382,12 +445,11 @@ uint16_t CP_Read16(uint32_t off)
         // with a frame still queued in the old FIFO, whose breakpoint then never came.
         // (Only when the GP reads the FIFO the CPU writes: the stop is a position in the
         // CPU's stream then. A FIFO handed over from RAM, Pokemon XD's, has its own.)
+        // Bits 0 and 1: over the high / under the low watermark (CP_OverHighWatermark).
         {
-            int64_t stop = s_gpStopAt.load();
-            bool same = (s_cpFifoBase & 0x1FFFFFE0) == (PI_GetFifoBase() & 0x1FFFFFE0) && !RecordingToRAM();
-            bool held = same && s_breakHit.load() && stop >= 0 && (s_cpRegs[1] & 2) &&
-                        s_streamW.load() - (int64_t)s_gatherCount > stop + 32;
-            return 0x0002 | (held ? 0 : 0x0004) | 0x0008 | (s_breakHit.load() ? 0x0010 : 0);
+            bool held = HeldDistance() > 32;
+            return (CP_OverHighWatermark() ? 0x0001 : 0) | (CP_UnderLowWatermark() ? 0x0002 : 0) |
+                   (held ? 0 : 0x0004) | 0x0008 | (s_breakHit.load() ? 0x0010 : 0);
         }
     case 0x02: return s_cpRegs[1];
     case 0x20: return (uint16_t)s_cpFifoBase;
@@ -960,12 +1022,14 @@ static void ToStream(const uint8_t* b, size_t n)
             n -= part;
             s_streamW += (int64_t)part;   // stream position, for the FIFO breakpoint
         }
+        CP_CheckWatermarks();
     }
     else
     {
         s_fifo.insert(s_fifo.end(), b, b + n);
         s_fifoAppended += (int64_t)n;
         s_streamW += (int64_t)n;
+        CP_CheckWatermarks();
     }
 }
 
@@ -1025,6 +1089,12 @@ static inline void Gather(const uint8_t* b, int n)
     uint32_t dest = rec ? PI_GetFifoBase() | 1 : 0;   // (| 1: a redirect's base 0 is a destination too)
     if (dest != lastDest)
     {
+        // from the GP's FIFO to RAM with part of a burst sent on: those bytes aren't in it
+        if (!lastDest && s_gatherCount)
+        {
+            s_orphans.push_back({ s_streamW.load(), (int64_t)s_gatherCount });
+            if (s_orphans.size() > 4096) s_orphans.pop_front();
+        }
         lastDest = dest;
         s_gatherCount = 0;
         if (rec) LOG_DEBUG("GX: recording display list at {:08x}", dest);

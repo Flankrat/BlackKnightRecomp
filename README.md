@@ -59,6 +59,19 @@ recipe, so the game may not build, may not start, or may crash. If it does, the 
 offers to send the [crash report](#crash-reports), with the recipe in it, so the game can be
 added properly. Your other games built in the hub help it find what it needs.
 
+Games we have tried this way that start and get to their menus or further in our test runs
+(nobody has played them through yet, and how far each gets varies):
+
+* Star Wars Rogue Squadron II: Rogue Leader and III: Rebel Strike (Factor 5's games, which
+  run part of their code from virtual memory: see [How it works](#how-it-works-gamecube-and-wii))
+* Pokemon XD: Gale of Darkness, F-Zero GX, Star Fox Assault, Sonic Heroes, Spyro: Enter the
+  Dragonfly, Spider-Man 2, Need for Speed: Most Wanted, TimeSplitters: Future Perfect,
+  Star Wars: The Clone Wars, Enter the Matrix, Digimon Rumble Arena 2, Dragon Ball Z:
+  Sagas, Batman: Dark Tomorrow
+* Call of Duty 2: Big Red One runs, but at about 1 frame a second for now
+* Star Fox Adventures plays its opening movie and goes on into the game (its music,
+  streamed from the disc, isn't played yet)
+
 ## Playing
 
 Players get **one program, RecompArch**, for every GameCube and Wii game (made by
@@ -474,6 +487,12 @@ in [docs/adding-a-game.md](docs/adding-a-game.md).
 * **CPU and OS** (`runtime/cpu`, `runtime/kernel`): the game's own OS runs recompiled; only
   the CPU-level primitives are provided. Each guest thread is a host fiber, and exceptions
   are delivered at safe points.
+* **Games that use the MMU**: a game that turns on address translation gets its page table
+  walked (with a TLB) on its memory accesses, and a page fault goes to the game's own
+  handler, as on the console; an access that crosses into the next page is split in two. A
+  program kept inside `main.dol` (packed or not) that the game copies into virtual memory
+  and runs there, as Factor 5's Rogue Squadron games do, is found and recompiled at its
+  virtual address too.
 * **Hardware** (`runtime/hw`): VI, PI, CP/PE, DSP/AI, DI, EXI (RTC, SRAM, memory cards), SI and
   the Wii's IPC, modelled on Dolphin's behaviour.
 * **IOS** (`runtime/ios`): `/dev/di` served from the installed files, `/dev/fs` (NAND in
