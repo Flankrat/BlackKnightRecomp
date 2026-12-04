@@ -961,8 +961,10 @@ void DrawLibrary(State& st, bool& play)
     if (st.list.empty())
     {
         ImGui::TextDisabled(Library_Scanning() ? "Looking through your game folders..." : "No games yet.");
+        // (the Xbox hint only in a build with those cores)
         ImGui::TextWrapped("Add the folders your disc images are in with \"Game folders...\": every game in them shows up "
-                           "here. Or install one with \"Install a game...\" (Xbox games: the game's folder).");
+                           "here. Or install one with \"Install a game...\"%s",
+                           AppInfo::kHasXbox360 || AppInfo::kHasXbox ? " (Xbox games: the game's folder)." : ".");
         return;
     }
     // the chosen game: the installed one shown in the details, or a game folder's image

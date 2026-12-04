@@ -164,11 +164,13 @@ bool PickFile(std::filesystem::path& out, const SDL_DialogFileFilter* filters, i
 
 bool Dialog_PickDiscImage(std::filesystem::path& out)
 {
+    // (Xbox game folders only in a build with those cores)
     static const SDL_DialogFileFilter filters[] = {
-        { "Disc images and Xbox game folders", "iso;rvz;wia;wbfs;ciso;gcz;nfs;xiso;xex;xbe" },
+        { AppInfo::kHasXbox360 || AppInfo::kHasXbox ? "Disc images and Xbox game folders" : "GameCube and Wii disc images",
+          "iso;rvz;wia;wbfs;ciso;gcz;nfs;xiso;xex;xbe" },
         { "All files", "*" },
     };
-    return PickFile(out, filters, 2, "Select your disc image of a supported game",
+    return PickFile(out, filters, 2, "Select your disc image",
                     "Put your disc image in " + (Platform_UserDir() / "game").string() +
                         ", or set iso = <path of the image> in " + (Platform_UserDir() / "config.ini").string() +
                         ", and start the game again.");
