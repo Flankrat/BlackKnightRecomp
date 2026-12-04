@@ -1,12 +1,15 @@
 # Game address names the runtime can override that no recipe in this repository has.
 # CMakeLists.txt adds these to the runtime's list of names (the GA enum, runtime/game_addrs.h),
-# like the names of every recipes/<console>/<game>/game_addrs.txt. A game that has one gives
-# its address in its own (local) recipe's game_addrs.txt; for the others it is 0 and the
-# override is never called.
+# like the names of every recipes/<console>/<game>/game_addrs.txt. The Game* routines are
+# found by their code in every game (tools/code_patterns.py, through tools/game_addrs.py),
+# so no recipe needs them; a game without one has 0 and the override is never called.
 # Format: name   what it is (one per line; '#' starts a comment)
 
 GameFiberSwitch   a game's own coroutine switch: (to, from) pushes r14-r31/f14-f31/CR/LR on the stack, stores the stack pointer at from+4, then pops the same from to+4's stack and returns there (runtime/kernel/threads.cpp). Dragon Ball Z: Sagas (GZEE70) 80185E44
 GameFiberJump     its second half: (to) pops to+4's frame and returns there; the current stack is left for good. Dragon Ball Z: Sagas (GZEE70) 80185EEC
-GameSetjmp        a game's own setjmp(buf) that its task switch uses (buffer 8-aligned: r1, r2, r13-r31, LR, CR, f14-f31); tools/recomp.py puts a host setjmp at its calls. Hot Wheels World Race (GHRE78) 802325F8
-GameLongjmp       its longjmp(buf, val). Hot Wheels World Race (GHRE78) 802326B4
+GameSetjmp        setjmp(buf) (the C library's or a game's own); tools/recomp.py puts a host setjmp at its calls. Melee (GALE01) 803227CC (the C library's), Hot Wheels World Race (GHRE78) 802325F8 (its own task switch; buffer 8-aligned: r1, r2, r13-r31, LR, CR, f14-f31). Never the OS's OSSaveContext, which looks alike but saves the GQRs/paired singles
+GameLongjmp       its longjmp(buf, val). Melee 80322840, Hot Wheels World Race 802326B4
+GameSetjmp2       a second setjmp, for a game with two (the C library's and its own), in address order
+GameLongjmp2      its longjmp
+GameStackSwitch   not a game function: tools/recomp.py calls it at a task switch it finds by its code (r1 loaded from memory through another register, then blr/bctr: PPC_STACK_SWITCH, runtime/cpu/ppc_context.h)
 GameStackJump     not a game function: tools/recomp.py calls it at a hooks.json "stack_jumps" blr (a new task's stack and entry just loaded)

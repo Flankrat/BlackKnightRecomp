@@ -48,3 +48,5 @@ GAME_ADDR(PlayerObjPtr,             DATA, 0x80803E10, 0x80803D50, 0x80803ED0)   
 GAME_ADDR(KPADState,                DATA, 0x80781580, 0x807814C0, 0x80781640)   // KPAD per-channel state, 1472 bytes per channel; +2: u16 buttons
 GAME_ADDR(TimeScale,                DATA, 0x807FEEE4, 0x807FEE24, 0x807FEFA4)   // f32 per-step time scale (1.0)
 GAME_ADDR(CriFrameCounter,          DATA, 0x80753EFC, 0x80753E3C, 0x80753FBC)   // CRI middleware vsync frame counter
+GAME_ADDR(GameLongjmp,              FUNC, 0x80363514, 0x00000000, 0x00000000)   // found by its code (tools/code_patterns.py)
+GAME_ADDR(GameSetjmp,               FUNC, 0x80363410, 0x00000000, 0x00000000)   // found by its code (tools/code_patterns.py)

@@ -15,3 +15,5 @@ GAME_ADDR(PADRead,            FUNC, 0x8034DA00)   // the decomp's PADRead
 GAME_ADDR(PADReset,           FUNC, 0x8034D5E8)   // the decomp's PADReset
 GAME_ADDR(PADRecalibrate,     FUNC, 0x8034D6E8)   // the decomp's PADRecalibrate
 GAME_ADDR(PADControlMotor,    FUNC, 0x8034DEBC)   // the decomp's PADControlMotor
+GAME_ADDR(GameLongjmp,        FUNC, 0x80322840)   // found by its code (tools/code_patterns.py)
+GAME_ADDR(GameSetjmp,         FUNC, 0x803227CC)   // found by its code (tools/code_patterns.py)

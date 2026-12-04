@@ -263,6 +263,8 @@ void Threads_ProgramSwitched()
         }
     s_byContext.clear();
     s_parkedFibers.clear();
+    void Threads_StackSwitchReset();
+    Threads_StackSwitchReset();   // (the old program's parked tasks)
     if (g_curThread) g_curThread->osContext = 0;
     LOG_INFO("new program: {} of the old program's threads retired", n);
 }
@@ -421,14 +423,16 @@ static void LeaveGameFiber(PPCContext& ctx, void* target)
     GAME_LONGJMP(p.host);
 }
 
-// setjmp(buf): the game's own does the stores; this notes which fiber can return to it
-PPC_OVERRIDE(GameSetjmp)
+// setjmp(buf): the game's own does the stores (original); this notes which fiber can return
+// to it. A game can have two (the C library's and its own: tools/code_patterns.py), each
+// overridden with this.
+static void GameSetjmpImpl(PPCContext& ctx, uint8_t* base, GA original)
 {
     uint32_t buf = (ctx.r[3] + 7) & ~7u;
     // the recompiled call site's host jmp_buf, when it is one (tools/recomp.py FuncGen.call)
     void** host = ctx.r[0] == 0x534A4D50u ? (void**)(uintptr_t)ctx.f[0].u64 : nullptr;
     GameJmpBuf rec{ g_curThread->fiber, g_curThread, host, ctx };
-    PPC_ORIGINAL(GameSetjmp);
+    g_ppcOriginals[(uint32_t)original](ctx, base);
     static int logLeft = getenv("BKR_GAME_JMP_LOG") ? 200 : 0;
     if (logLeft > 0 && logLeft--)
         LOG_INFO("game setjmp {:08x} (lr {:08x}) on fiber {}: host {} [{} {} {}]", buf, ctx.lr, rec.fiber, (void*)host,
@@ -456,8 +460,12 @@ PPC_OVERRIDE(GameSetjmp)
     s_fiberJmpBufs[rec.fiber]++;
 }
 
-// longjmp(buf, val): setjmp(buf) returns again with val (1 for 0)
-PPC_OVERRIDE(GameLongjmp)
+PPC_OVERRIDE(GameSetjmp) { GameSetjmpImpl(ctx, base, GA::GameSetjmp); }
+PPC_OVERRIDE(GameSetjmp2) { GameSetjmpImpl(ctx, base, GA::GameSetjmp2); }
+
+// longjmp(buf, val): setjmp(buf) returns again with val (1 for 0); either pair's longjmp
+// (the buffer says which setjmp set it)
+static void GameLongjmpImpl(PPCContext& ctx)
 {
     uint32_t buf = (ctx.r[3] + 7) & ~7u;
     uint32_t val = ctx.r[4] ? ctx.r[4] : 1;
@@ -480,6 +488,9 @@ PPC_OVERRIDE(GameLongjmp)
     s_pendingLongjmps[rec.fiber] = PendingLongjmp{ rec.host, regs };
     LeaveGameFiber(ctx, rec.fiber);
 }
+
+PPC_OVERRIDE(GameLongjmp) { GameLongjmpImpl(ctx); }
+PPC_OVERRIDE(GameLongjmp2) { GameLongjmpImpl(ctx); }
 
 // A new task's fiber: runs its entry (the LR GameStackJump was reached with) on its stack
 static void StackJumpFiberProc(void* param)
@@ -510,6 +521,126 @@ PPC_OVERRIDE(GameStackJump)
     void* f = Fiber_Create(FIBER_STACK, StackJumpFiberProc, new PPCContext(ctx));
     if (!f) FATAL("cannot create a fiber for a game task (entry {:08x})", ctx.lr);
     LeaveGameFiber(ctx, f);
+}
+
+// ---- A game's own task switch, found by its code (tools/recomp.py FuncGen.switch_kind: r1
+// loaded from memory through another register, then blr or bctr): Pokemon Colosseum's
+// coroutines, Hot Wheels: World Race starting its tasks. Each guest stack is a host fiber.
+// The fiber that switches away is parked under the two places it can be resumed at: right
+// after the switch (its r1 before the load, the next instruction: a bctr's way back), and
+// returning from the function that switched (r1 and LR it was entered with: a yield called
+// like any function, which the other side resumes by jumping to the LR it saved). A switch to
+// (r1, target) resumes the fiber parked there, else starts a new one at target.
+namespace
+{
+struct SwitchPark
+{
+    void* fiber;
+    GuestThread* thread;
+    uint32_t sp1, pc1;    // after the switch (pc1 0: a blr, nothing after it)
+    uint32_t sp2, pc2;    // returning from the function
+    PPCStackSwitch* sw;   // its record, on that fiber's stack: `how` it was resumed
+};
+struct SwitchStart
+{
+    PPCContext regs;
+    uint32_t entry, lr;
+};
+}
+static std::vector<SwitchPark> s_switchParks;
+
+void Threads_StackSwitchReset() { s_switchParks.clear(); }
+
+static void* SwitchTarget(PPCContext& ctx, uint32_t target, uint32_t lr, bool create);
+
+// A new task's fiber from a switch: runs its entry; one that returns goes to whatever is
+// parked at (r1, the LR it started with), as its return would on the console
+static void StackSwitchFiberProc(void* param)
+{
+    SwitchStart* start = (SwitchStart*)param;
+    GuestThread* self = g_curThread;
+    PPCContext& c = self->ctx;
+    c = start->regs;
+    uint32_t entry = start->entry, lr = start->lr;
+    delete start;
+    FreeLeftFibers(self->fiber);
+    c.lr = lr;
+    ppc_call_indirect(c, g_base, entry);
+    // returned: to its LR on its stack (0: a task started by a blr, which never returns).
+    // A task parked there is resumed; else the code there runs on this stack, as the return
+    // would go on (Pokemon Colosseum: a finished coroutine returns into its exit routine,
+    // which switches back to the scheduler)
+    void* me = self->fiber;
+    void* to = lr ? SwitchTarget(c, lr, 0, false) : nullptr;
+    if (!to && lr)
+    {
+        c.lr = 0;   // (that code switches away; it has nothing to return to)
+        ppc_call_indirect(c, g_base, lr);
+        FATAL("game task's exit code at {:08x} returned (sp {:08x})", lr, c.r[1]);
+    }
+    if (!to) FATAL("game task (entry {:08x}) returned to {:08x} (sp {:08x}), where nothing waits", entry, lr, c.r[1]);
+    s_leftFibers.push_back(me);   // (finished: freed by the next switch)
+    self->fiber = to;
+    Fiber_Switch(to);
+    FATAL("finished game task fiber resumed");
+}
+
+// The fiber parked at (r1, target), taken out of the list (and told how it is resumed);
+// else, with `create`, a new one starting at target with LR `lr`; else null.
+static void* SwitchTarget(PPCContext& ctx, uint32_t target, uint32_t lr, bool create)
+{
+    uint32_t sp = ctx.r[1];
+    for (size_t i = s_switchParks.size(); i-- > 0;)
+    {
+        SwitchPark& p = s_switchParks[i];
+        if (p.thread != g_curThread) continue;
+        bool after = p.pc1 && p.sp1 == sp && p.pc1 == target, ret = p.sp2 == sp && p.pc2 == target;
+        if (!after && !ret) continue;
+        p.sw->how = after ? 0 : 1;
+        void* f = p.fiber;
+        s_switchParks.erase(s_switchParks.begin() + i);
+        return f;
+    }
+    if (!create) return nullptr;
+    void* f = Fiber_Create(FIBER_STACK, StackSwitchFiberProc, new SwitchStart{ ctx, target, lr });
+    if (!f) FATAL("cannot create a fiber for a game task (entry {:08x})", target);
+    return f;
+}
+
+PPC_OVERRIDE(GameStackSwitch)
+{
+    if (ctx.r[0] != PPC_STACK_SWITCH_MARK) FATAL("GameStackSwitch called without its record");
+    PPCStackSwitch* sw = (PPCStackSwitch*)(uintptr_t)ctx.f[0].u64;
+    ctx.r[0] = sw->r0;   // (the registers the call borrowed)
+    ctx.f[0].u64 = sw->f0;
+    static int logs = getenv("BKR_GAME_JMP_LOG") ? 200 : 1;
+    if (logs > 0 && logs--)
+        LOG_INFO("game task switch to {:08x} (sp {:08x}): its tasks run on host fibers", sw->target, ctx.r[1]);
+    GuestThread* self = g_curThread;
+    void* me = self->fiber;
+    // a bctr's target keeps the LR the game set (where that task returns to); a blr's target
+    // is the LR itself (a task started that way doesn't return: as GameStackJump)
+    void* to = SwitchTarget(ctx, sw->target, sw->nextPc ? ctx.lr : 0, true);
+    s_switchParks.push_back({ me, self, sw->oldSp, sw->nextPc, sw->entrySp, sw->entryLr, sw });
+    if (s_switchParks.size() > 4096)
+    {
+        // tasks that ended without being resumed: forget the oldest (its fiber stays)
+        s_switchParks.erase(s_switchParks.begin());
+    }
+    self->fiber = to;
+    Fiber_Switch(to);
+    // resumed: by a switch back here (SwitchTarget set sw->how), or a longjmp to a buffer
+    // this fiber set (as LeaveGameFiber)
+    FreeLeftFibers(me);
+    std::erase_if(s_switchParks, [&](const SwitchPark& p) { return p.fiber == me; });
+    auto it = s_pendingLongjmps.find(me);
+    if (it != s_pendingLongjmps.end())
+    {
+        PendingLongjmp p = it->second;
+        s_pendingLongjmps.erase(it);
+        ctx = p.regs;
+        GAME_LONGJMP(p.host);
+    }
 }
 
 // ------------------------------------------------------------- exceptions

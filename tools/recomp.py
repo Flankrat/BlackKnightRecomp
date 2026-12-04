@@ -89,9 +89,19 @@ def sets_page_table(region):
     Dolphin looks every access up in the page table anyway (Source/Core/Core/PowerPC/MMU.cpp:
     TranslateAddress tries the BATs, then TranslatePageAddress, in either mode). F-Zero GX maps
     its encrypted module's data at 0x23800000 this way; untranslated, those reads crashed.
-    (Not found from main.dol: nearly every game has an mtspr SDR1, the SDK's own.)"""
+    (Not found from an mtspr SDR1: nearly every game has one, the SDK's own.)
+    Known up front, without that first run: a game that links the SDK's virtual memory
+    library (VMInit / VMBASEInit, named by Dolphin's signature database in its
+    sdk_names.txt) pages its memory through it (Crash Tag Team Racing, NFS Most Wanted)."""
     try:
-        return os.path.exists(os.path.join(region.data_dir(), 'recomp_needs_mmu.txt'))
+        if os.path.exists(os.path.join(region.data_dir(), 'recomp_needs_mmu.txt')):
+            return True
+    except Exception:
+        pass
+    try:
+        from game_config import game_file
+        with open(game_file('sdk_names.txt'), encoding='utf-8') as fp:
+            return any(re.search(r'\b(VMBASEInit|__VMBASESetupVMRegisters)\b', line) for line in fp)
     except Exception:
         return False
 
@@ -234,7 +244,7 @@ class FuncGen:
 
     def call(self, target, ret_addr):
         self.calls.add(target)
-        if getattr(self.rc, 'overrides', {}).get(target) == 'GameSetjmp':
+        if getattr(self.rc, 'overrides', {}).get(target) in ('GameSetjmp', 'GameSetjmp2'):
             # A game's own setjmp, which its task switch uses (runtime/kernel/threads.cpp):
             # it returns again, with longjmp's value, when a longjmp names its buffer. Natively
             # that takes a host setjmp here, in this function's frame (alive until it returns):
@@ -258,11 +268,66 @@ class FuncGen:
         if i.op != 'bclr' or i.lk or (i.bo & 0x14) != 0x14:
             return False
         try:
-            w = [self.dol.read32(a - 12), self.dol.read32(a - 8), self.dol.read32(a - 4)]
+            w = [self.dol.read32(a - 4 * k) for k in range(8, 0, -1)]   # the 8 words before it
         except Exception:
             return False
-        return (w[0] == 0x7C0004AC and w[1] == 0x4C00012C and (w[2] & 0xFC1FFFFF) == 0x7C0803A6
-                and (w[2] >> 21) & 31 != 0)
+        w = [x if x is not None else 0 for x in w]   # (before the start of a section: none)
+        return (w[5] == 0x7C0004AC and w[6] == 0x4C00012C and (w[7] & 0xFC1FFFFF) == 0x7C0803A6
+                and (w[7] >> 21) & 31 != 0)
+
+    @staticmethod
+    def task_switch_kind(w, word):
+        """'blr' or 'bctr' for a task system's switch to another stack, else None: a plain blr
+        or bctr (word) after r1 was loaded from memory through a register other than r1
+        (lwz r1,d(rA): a task's stack, not this function's caller's), with the jump's register
+        set from a register in the 8 instructions before it (mtlr rN with N other than r0: an
+        epilogue puts LR back through r0; mtctr for a bctr), and nothing after the load setting
+        r1 from itself again. Hot Wheels: World Race starts its tasks with "lwz r1,0(r7); or
+        r1,r31,r1; lwz r5,0(r11); mtlr r5; blr"; Pokemon Colosseum's coroutines switch with a
+        bctr and yield with a blr. w: the 8 words before it. (A longjmp has the same shape; the
+        runtime overrides those, tools/code_patterns.py.)"""
+        if word == 0x4E800020:
+            kind = 'blr'
+        elif word == 0x4E800420:
+            kind = 'bctr'
+        else:
+            return None
+        # (only the straight run of code before it: not past an earlier blr, bctr or b)
+        for k in range(len(w) - 1, -1, -1):
+            if w[k] in (0x4E800020, 0x4E800420) or (w[k] >> 26 == 18 and not w[k] & 1):
+                w = w[k + 1:]
+                break
+        load_r1 = max((k for k, x in enumerate(w) if x >> 26 == 32 and (x >> 21) & 31 == 1 and (x >> 16) & 31 != 1),
+                      default=-1)
+        if load_r1 < 0:
+            return None
+        resets = any((x >> 26 in (14, 32) and (x >> 21) & 31 == 1 and (x >> 16) & 31 == 1) for x in w[load_r1 + 1:])
+        if resets:
+            return None
+        if kind == 'blr':
+            sets = any((x & 0xFC1FFFFF) == 0x7C0803A6 and (x >> 21) & 31 != 0 for x in w)
+        else:
+            sets = any((x & 0xFC1FFFFF) == 0x7C0903A6 for x in w)
+        return kind if sets else None
+
+    def find_switches(self):
+        """{address: 'blr' | 'bctr'} of the task switches in this function (task_switch_kind)."""
+        out = {}
+        if getattr(self.rc, 'reloc_k', None) is not None:
+            return out   # (not in modules recompiled for any load address)
+        for a in range(self.start, self.end, 4):
+            word = self.dol.read32(a)
+            if word not in (0x4E800020, 0x4E800420):
+                continue
+            try:
+                w = [self.dol.read32(a - 4 * k) for k in range(8, 0, -1)]
+            except Exception:
+                continue
+            w = [x if x is not None else 0 for x in w]
+            k = self.task_switch_kind(w, word)
+            if k:
+                out[a] = k
+        return out
 
     def tailcall(self, target):
         if self.rc.is_func(target):
@@ -412,6 +477,11 @@ class FuncGen:
                 self.labels.add(a + 4)
         # one entry per instruction, between the call count and the fall-through tail call
         entries = [f'\tPPC_COUNT_CALL({h(self.start)});']
+        # a task switch in here (find_switches): where this function was entered from, and
+        # r1 just before the stack is switched (PPC_STACK_SWITCH, runtime/cpu/ppc_context.h)
+        self.switches = self.find_switches()
+        if self.switches:
+            entries[0] += '\n\tconst uint32_t sw_lr_ = ctx.lr, sw_sp_ = ctx.r[1]; uint32_t sw_old_ = sw_sp_;'
         if self.ps:
             # where the function returns to: a hook at a patch site may return for it
             entries[0] += '\n\tconst uint32_t entry_lr_ = ctx.lr;'
@@ -524,6 +594,28 @@ class FuncGen:
                 raise ValueError(f'{a:08x}: a stack jump must be a plain blr, not {i.op}')
             self.emit('{ ovr_GameStackJump(ctx, base); return; }   // runs the code at LR on its own stack')
             return True
+        switches = getattr(self, 'switches', None)
+        if switches:
+            word = self.dol.read32(a)
+            if word >> 26 == 32 and (word >> 21) & 31 == 1 and (word >> 16) & 31 != 1:
+                self.emit('sw_old_ = ctx.r[1];   // (r1 before a task switch loads another stack)')
+            kind = switches.get(a)
+            if kind:
+                # a task switch (find_switches): the runtime parks this host fiber and goes on
+                # on the one of the stack r1 now holds (runtime/kernel/threads.cpp
+                # GameStackSwitch); when one comes back here, this returns (how 1) or goes on
+                # after the bctr (how 0)
+                s = f'sw_{a:X}'
+                if kind == 'blr':
+                    self.emit(f'{{ PPCStackSwitch {s}{{ ctx.lr, sw_old_, 0u, sw_sp_, sw_lr_, 1u, 0u, 0u }}; '
+                              f'PPC_STACK_SWITCH({s}); return; }}   // task switch (blr)')
+                    return True
+                self.emit(f'{{ PPCStackSwitch {s}{{ ctx.ctr, sw_old_, {self.pc(a + 4)}, sw_sp_, sw_lr_, 1u, 0u, 0u }}; '
+                          f'PPC_STACK_SWITCH({s}); if ({s}.how) return; }}   // task switch (bctr)')
+                if self.inside(a + 4):
+                    return False
+                self.emit(self.tailcall(a + 4))
+                return True
         kind = getattr(self.rc, 'dyn', {}).get(a)
         if kind:
             return self.dyn_insn(a, i, kind)
@@ -1874,8 +1966,9 @@ class Generator:
                '#include "ppc_context.h"\n\n']
         # the runtime's overrides (PPC_HOST_OVERRIDE: a call through the pointer
         # ppc_regions.cpp keeps, which the program fills in when it loads the library)
-        # (GameStackJump in every game: FuncGen.is_code_jump finds the SDK's Run() in all)
-        override_names = sorted({n for r in self.rels for n in r.overrides.values()} | {'GameStackJump'})
+        # (GameStackJump in every game: FuncGen.is_code_jump finds the SDK's Run() in all;
+        # GameStackSwitch for the task switches FuncGen.switch_kind finds)
+        override_names = sorted({n for r in self.rels for n in r.overrides.values()} | {'GameStackJump', 'GameStackSwitch'})
         for n in override_names:
             hdr.append(f'PPC_HOST_OVERRIDE(ovr_{n});\n')
         # code mods' hooks (their own files, compiled in below; runtime/cpu/recomp_hooks.h)

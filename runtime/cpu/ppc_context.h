@@ -54,6 +54,24 @@
 inline uint32_t ppc_rotl32(uint32_t v, int n) { n &= 31; return n ? (v << n) | (v >> (32 - n)) : v; }
 #endif
 
+// ------------------------------------------------------------------ stack switches
+// A game's own task switch that loads r1 with another task's stack and jumps there (blr or
+// bctr; tools/recomp.py FuncGen.find_switches). Each guest stack runs on a host fiber: the
+// runtime (runtime/kernel/threads.cpp GameStackSwitch) parks this one, to be resumed when
+// a switch comes back to its stack at one of the two places it can go on from (after the
+// bctr: oldSp/nextPc; or returning from this function: entrySp/entryLr), and goes to the
+// fiber parked at the target (r1, target) or starts a new one there. `how` says how this
+// one was resumed: 0 = go on after the switch, 1 = return from the function. The struct is
+// handed over through r0 (the marker) and f0 (its address), which the runtime puts back.
+struct PPCStackSwitch { uint32_t target, oldSp, nextPc, entrySp, entryLr, how, r0; uint64_t f0; };
+#define PPC_STACK_SWITCH_MARK 0x53535754u   // "SSWT"
+#define PPC_STACK_SWITCH(sw)                                                                    \
+    do {                                                                                        \
+        (sw).r0 = ctx.r[0]; (sw).f0 = ctx.f[0].u64;                                             \
+        ctx.r[0] = PPC_STACK_SWITCH_MARK; ctx.f[0].u64 = (uint64_t)(uintptr_t)&(sw);            \
+        ovr_GameStackSwitch(ctx, base);                                                         \
+    } while (0)
+
 // ------------------------------------------------------------------ host setjmp
 // A game's own setjmp/longjmp (its task switch: runtime/kernel/threads.cpp GameSetjmp): the
 // recompiled caller of the game's setjmp takes a host setjmp in its own frame, and the runtime

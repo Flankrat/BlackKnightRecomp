@@ -114,6 +114,36 @@ def exec_column(r, rows):
     return {name: found.get(name, 0) for name, *_ in rows}
 
 
+def pattern_column(r):
+    """The routines tools/code_patterns.py finds by their code in a release's (or other
+    program's) DOL, {name: address}; None when its DOL isn't here. Saved in
+    out/<id>/code_patterns.json with the DOL's SHA-1."""
+    import hashlib
+    import json
+    import code_patterns
+    if not r.data_dir():
+        return None
+    dol = r.dol()
+    if not os.path.exists(dol):
+        return None
+    data = open(dol, 'rb').read()
+    # (the analysis' function starts, so a routine's address is a function the recompiler has)
+    funcs_path = r.out('functions.json')
+    funcs = json.load(open(funcs_path)) if os.path.exists(funcs_path) else None
+    # (the detector's VERSION too, so a change to its patterns redoes the search)
+    sha = hashlib.sha1(data).hexdigest() + f':{len(funcs) if funcs else 0}:v{code_patterns.VERSION}'
+    cache = r.out('code_patterns.json')
+    if os.path.exists(cache):
+        saved = json.load(open(cache))
+        if saved.get('dol_sha1') == sha:
+            return {k: int(v, 16) for k, v in saved['addrs'].items()}
+    found = code_patterns.find(data, funcs)
+    os.makedirs(os.path.dirname(cache), exist_ok=True)
+    with open(cache, 'w') as fp:
+        json.dump({'dol_sha1': sha, 'addrs': {k: f'{v:08X}' for k, v in found.items()}}, fp, indent=1)
+    return found
+
+
 def main():
     rows = read_list()
     prev = read_previous()
@@ -140,6 +170,21 @@ def main():
             cols[r.game_id] = {name: prev.get(name, [0] * len(REGIONS))[i] for name, *_ in rows}
     if errors:
         sys.exit('\n'.join(errors))
+
+    # the runtime's routines found by their code (setjmp/longjmp, a task switch it knows):
+    # no recipe has to list them. A name the recipe lists keeps the recipe's address.
+    found = {r.game_id: pattern_column(r) for r in REGIONS}
+    listed = {name for name, *_ in rows}
+    extra = sorted({n for f in found.values() if f for n in f} - listed)
+    for name in extra:
+        for i, r in enumerate(REGIONS):
+            f = found[r.game_id]
+            a = f.get(name, 0) if f is not None else prev.get(name, [0] * len(REGIONS))[i]
+            # (a function the recipe already names under another name keeps that one only)
+            cols[r.game_id][name] = 0 if a in {cols[r.game_id].get(n) for n in listed} else a
+        rows.append((name, 'func', cols[REFERENCE.game_id][name], 'found by its code (tools/code_patterns.py)'))
+    if extra:
+        print(f'found by their code: {", ".join(extra)}')
 
     w = max((len(n) for n, *_ in rows), default=24)   # a game being added may have none yet
     lines = [
