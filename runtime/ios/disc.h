@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -21,3 +22,5 @@ uint64_t Disc_PartitionOffset();
 // fst.bin as the game sees it (with the mods' offsets and sizes)
 const std::vector<uint8_t>& Disc_Fst();
 bool Disc_ReadFileByPath(const std::string& discPath, std::string& out);
+// the last 16 disc files read (host paths), newest first
+std::vector<std::filesystem::path> Disc_RecentFiles();

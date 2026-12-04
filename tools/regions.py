@@ -150,9 +150,10 @@ class Executable(Region):
     Edition's games, each a DOL inside a .tgc file that the menu's exec loader starts;
     runtime/cpu/cpu.cpp). Recompiled like a release of its own, named
     "<release game ID>~<name>" (the runtime finds the file by that name in the install:
-    files/**/<name>.tgc or .dol), with its own column of game addresses
-    (tools/game_addrs.py finds its SDK functions with tools/sdk_find.py). Recipe release
-    entry "executables": ["zlj_f", ...] or [{"name": ..., "file": "files/zlj_f.tgc"}]."""
+    exec_name), with its own column of game addresses (tools/game_addrs.py finds its SDK
+    functions with tools/sdk_find.py). Every program on the disc is one (found_programs);
+    a recipe release entry "executables": ["zlj_f", ...] or [{"name": ..., "file":
+    "files/zlj_f.tgc"}] names one the search can't find."""
 
     def __init__(self, parent, name, file=None):
         super().__init__(f'{parent.game_id}~{name}', f'{parent.name} {name}',
@@ -173,18 +174,21 @@ class Executable(Region):
             return os.path.join(root, *self.exec_file.split('/'))
         for d, _, names in os.walk(os.path.join(root, 'files')):
             for n in names:
-                if os.path.splitext(n)[0] == self.exec_name and n.lower().endswith(('.tgc', '.dol')):
+                if os.path.splitext(n)[0] == self.exec_name and n.lower().endswith(PROGRAM_EXTS):
                     return os.path.join(d, n)
         return None
 
     def base_dol(self):
-        """The executable's DOL, extracted (from a .tgc: tools/tgc.py) to out/<id>/exec/main.dol."""
+        """The executable's DOL, extracted (from a .tgc, or made of an .elf: tools/tgc.py) to
+        out/<id>/exec/main.dol."""
         import tgc
         src = self.source_file()
         if not src:
-            raise FileNotFoundError(f'{self.game_id}: no {self.exec_name}.tgc or .dol in the install')
+            raise FileNotFoundError(f'{self.game_id}: no {self.exec_name}.tgc, .dol or .elf in the install')
         out = self.out('exec', 'main.dol')
-        data = tgc.dol_of(src)
+        data = tgc.program_of(src)
+        if data is None:
+            raise ValueError(f'{self.game_id}: {src} is not a program')
         if not os.path.exists(out) or open(out, 'rb').read() != data:
             os.makedirs(os.path.dirname(out), exist_ok=True)
             with open(out, 'wb') as fp:
@@ -204,9 +208,96 @@ class Executable(Region):
         return None
 
 
+PROGRAM_EXTS = ('.dol', '.tgc', '.elf')
+NOTED_EXECUTABLES = 'recomp_executables.txt'   # in the install: programs the runtime saw run
+
+
+def exec_name(rel, stems):
+    """The name a program file gets ("<release ID>~<name>"): its file name without the
+    extension when no other program file on the disc has that one, else its path under files/
+    with '/' as '+' (NFS Underground 2 has Speed.dol and Speed.elf). runtime/cpu/cpu.cpp finds
+    the file again by it: a name with '+' or '.' is a path, otherwise a file name."""
+    stem = os.path.splitext(os.path.basename(rel))[0]
+    if stems.get(stem.lower(), 0) == 1:
+        return stem
+    return rel[len('files/'):].replace('/', '+')
+
+
+def found_programs(parent):
+    """The disc's other programs, as [(name, path in the install)]: every .dol/.tgc/.elf
+    under files/ that is a program (tools/tgc.py is_program) and not a copy of main.dol or of
+    one found before it (same_program: many discs carry a leftover default.dol, Speed.dol or
+    debug .elf with main.dol's code), plus the ones the runtime noted it ran
+    (recomp_executables.txt in the install, runtime/cpu/cpu.cpp). Most of a game's code is
+    there to be run, so all of them are recompiled up front, not after a first slow run.
+    The work is cached in out/<id>/programs.json while the files stay the same."""
+    import tgc
+    root = parent.data_dir()
+    if not root or not os.path.isdir(os.path.join(root, 'files')):
+        return []
+    files = []
+    for d, dirs, names in os.walk(os.path.join(root, 'files')):
+        dirs.sort()
+        for n in sorted(names):
+            if os.path.splitext(n)[1].lower() in PROGRAM_EXTS:
+                files.append(os.path.relpath(os.path.join(d, n), root).replace('\\', '/'))
+    noted_path = os.path.join(root, NOTED_EXECUTABLES)
+    noted = []
+    if os.path.exists(noted_path):
+        with open(noted_path, encoding='utf-8') as fp:
+            for line in fp:
+                rel = line.strip().replace('\\', '/')
+                if rel and not rel.startswith('#') and os.path.isfile(os.path.join(root, rel)):
+                    noted.append(rel)
+                    if rel not in files:
+                        files.append(rel)
+    if not files:
+        return []
+    # the same files as last time: the same answer
+    def key(rel):
+        st = os.stat(os.path.join(root, rel))
+        return f'{rel}:{st.st_size}:{int(st.st_mtime)}'
+    # (with the noted ones: a program noted since must be looked at again)
+    sig = '|'.join([key('sys/main.dol')] + [key(r) for r in files] + ['noted:' + r for r in noted])
+    cache = parent.out('programs.json')
+    if os.path.exists(cache):
+        with open(cache, encoding='utf-8') as fp:
+            got = json.load(fp)
+        if got.get('sig') == sig:
+            return [tuple(p) for p in got['programs']]
+    kept = []   # (rel, dol)
+    main = tgc.program_of(os.path.join(root, 'sys', 'main.dol'))
+    for rel in files:
+        dol = tgc.program_of(os.path.join(root, rel))
+        if dol is None:
+            continue
+        if (main and tgc.same_program(dol, main)) or any(tgc.same_program(dol, k) for _, k in kept):
+            continue
+        kept.append((rel, dol))
+    stems = {}
+    for rel, _ in kept:
+        s = os.path.splitext(os.path.basename(rel))[0].lower()
+        stems[s] = stems.get(s, 0) + 1
+    programs = [(exec_name(rel, stems), rel) for rel, _ in kept]
+    os.makedirs(os.path.dirname(cache), exist_ok=True)
+    with open(cache, 'w', encoding='utf-8') as fp:
+        json.dump({'sig': sig, 'programs': programs}, fp, indent=1)
+    return programs
+
+
 def _executables(parent, entries):
-    return [Executable(parent, e) if isinstance(e, str) else Executable(parent, e['name'], e.get('file'))
-            for e in entries or []]
+    """The release's other programs: the recipe's "executables" (for a program the search
+    below can't find or name), then every program found on the disc (found_programs)."""
+    out = [Executable(parent, e) if isinstance(e, str) else Executable(parent, e['name'], e.get('file'))
+           for e in entries or []]
+    taken = {e.exec_name.lower() for e in out}
+    have = {os.path.normcase(f) for f in (e.source_file() for e in out) if f}
+    root = parent.data_dir()
+    for name, rel in found_programs(parent):
+        if name.lower() in taken or os.path.normcase(os.path.join(root, *rel.split('/'))) in have:
+            continue
+        out.append(Executable(parent, name, rel))
+    return out
 
 
 # The first release in recipe.json is the reference release (runtime addresses are written down for it).

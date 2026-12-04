@@ -244,6 +244,16 @@ bool Disc_Open(const std::string& dataDir, const std::string& isoPath, const std
     return true;
 }
 
+// The last disc files read (host paths), newest first: where a program the game loads in
+// main.dol's place came from (runtime/cpu/cpu.cpp, for one the build hasn't recompiled)
+static std::vector<std::filesystem::path> s_recent;
+
+std::vector<std::filesystem::path> Disc_RecentFiles()
+{
+    std::lock_guard<std::mutex> lk(s_mutex);
+    return s_recent;
+}
+
 bool Disc_ReadPartition(uint64_t offset, uint32_t length, uint8_t* out)
 {
     std::lock_guard<std::mutex> lk(s_mutex);
@@ -267,6 +277,13 @@ bool Disc_ReadPartition(uint64_t offset, uint32_t length, uint8_t* out)
         FILE* f = GetFile(it->path, it->host);
         if (!f) continue;
         if (s == it->offset) Tas_OnFileRead(it->path);
+        // the files read last, newest first (Disc_RecentFiles)
+        if (s_recent.empty() || s_recent.front() != it->host)
+        {
+            std::erase(s_recent, it->host);
+            s_recent.insert(s_recent.begin(), it->host);
+            if (s_recent.size() > 16) s_recent.pop_back();
+        }
         _fseeki64(f, (int64_t)(s - it->offset), SEEK_SET);
         fread(out + (s - offset), 1, (size_t)(e - s), f);
         any = true;

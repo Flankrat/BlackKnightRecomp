@@ -56,16 +56,23 @@ There is no default single game. Details:
 
 Some discs hold more than one program: Zelda: Collector's Edition's menu and the Ocarina of
 Time multi-pack load a game's DOL out of a `.tgc` file over their own code (an exec loader)
-and jump to it. A release entry lists such programs by file name, without the extension:
+and jump to it; Call of Duty 2: Big Red One keeps a `.dol` per level. Every `.dol`, `.tgc`
+and `.elf` under `files/` that is a program is recompiled up front, without a recipe entry
+(`tools/regions.py` `found_programs`): most of a game's code is there to be run. Copies are
+left out: a file with main.dol's code (many discs carry a leftover `default.dol`,
+`Speed.dol` or debug `.elf` of it) or with the code of one found before it
+(`tools/tgc.py` `same_program`, 98% of each one's code at the same addresses). The answer is
+cached in `out/<ID>/programs.json` while the files stay the same.
 
-```json
-{ "game_id": "D43E01", "name": "USA", "ns": "d43e01", "executables": ["zlj_f"] }
-```
-
-(or `{"name": "zlj_f", "file": "files/zlj_f.tgc"}` where the name alone doesn't find it).
-Each is recompiled like a release of its own, named `<game ID>~<name>` (`tools/regions.py`
-`Executable`; `tools/tgc.py` takes the DOL out of a `.tgc`), with its game addresses found
-by `tools/sdk_find.py` (`tools/game_addrs.py`). While playing, when the instruction cache is
+Each is recompiled like a release of its own, named `<game ID>~<name>`: the file name
+without its extension, or its path under `files/` with `+` for `/` when two program files
+share a name (`tools/regions.py` `Executable`; `tools/tgc.py` takes the DOL out of a `.tgc`
+or makes one of an `.elf`), with its game addresses found by `tools/sdk_find.py`
+(`tools/game_addrs.py`). A recipe release entry can still name one the search can't find,
+`"executables": ["zlj_f"]` or `[{"name": "zlj_f", "file": "files/zlj_f.tgc"}]`. And a
+program the game runs that no build has (kept under another file name) is found among the
+disc files read last and written to `recomp_executables.txt` in the install; the next build
+recompiles it too (until then it is interpreted). While playing, when the instruction cache is
 invalidated and most of the running program's code in memory differs from its build, the
 runtime looks for the program whose code is there (`runtime/cpu/cpu.cpp`): it switches to
 that program's functions and game addresses (`Region_UseCode`) and retires the old

@@ -14,6 +14,7 @@
 #include "../game_addrs.h"
 #include "../ios/disc.h"
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cstdio>
@@ -333,41 +334,84 @@ static size_t s_activeImage = 0;
 
 void Threads_ProgramSwitched();   // kernel/threads.cpp
 
-// The executable's text sections from its file on the disc: files/**/<name>.tgc (a TGC
-// file: magic AE0F38A2, the DOL at the offset in the header's word 0x1C) or <name>.dol.
-// The name is what follows "~" in the code's game ID.
+// A program file's code: the text sections of a .dol, of the DOL inside a .tgc (magic
+// AE0F38A2, the DOL at the offset in the header's word 0x1C) or of an .elf's executable
+// loadable segments (as tools/tgc.py turns one into a DOL); empty if the file isn't one.
+// (Only the start of the file is read for a .tgc: they run to hundreds of MB.)
+static CodeText ReadProgramText(const std::filesystem::path& path)
+{
+    CodeText text;
+    FILE* fp = fopen(path.string().c_str(), "rb");
+    if (!fp) return text;
+    auto readAt = [&](uint64_t off, size_t n) {
+        std::vector<uint8_t> b(n);
+        _fseeki64(fp, (int64_t)off, SEEK_SET);
+        b.resize(fread(b.data(), 1, n, fp));
+        return b;
+    };
+    auto be = [](const std::vector<uint8_t>& b, size_t o, int n) {
+        uint32_t v = 0;
+        for (int i = 0; i < n; i++) v = v << 8 | (o + i < b.size() ? b[o + i] : 0);
+        return v;
+    };
+    auto inRam = [](uint32_t a, uint32_t s) {
+        return (a >= 0x80000000 && a + (uint64_t)s <= 0x81800000) || (a >= 0x90000000 && a + (uint64_t)s <= 0x94000000);
+    };
+    std::vector<uint8_t> head = readAt(0, 0x100);
+    if (be(head, 0, 4) == 0x7F454C46)   // "\x7fELF": PT_LOAD segments with PF_X
+    {
+        uint32_t phoff = be(head, 0x1C, 4), phentsize = be(head, 0x2A, 2), phnum = be(head, 0x2C, 2);
+        std::vector<uint8_t> ph = readAt(phoff, (size_t)phentsize * phnum);
+        for (uint32_t i = 0; i < phnum; i++)
+        {
+            size_t o = (size_t)i * phentsize;
+            uint32_t type = be(ph, o, 4), off = be(ph, o + 4, 4), vaddr = be(ph, o + 8, 4), filesz = be(ph, o + 16, 4),
+                     flags = be(ph, o + 24, 4);
+            if (type == 1 && (flags & 1) && filesz && inRam(vaddr, filesz)) text.push_back({ vaddr, readAt(off, filesz) });
+        }
+    }
+    else
+    {
+        uint64_t dol = be(head, 0, 4) == 0xAE0F38A2 ? be(head, 0x1C, 4) : 0;   // a TGC's DOL
+        if (dol) head = readAt(dol, 0x100);
+        for (int i = 0; i < 7; i++)   // the text sections
+        {
+            uint32_t off = be(head, i * 4, 4), addr = be(head, 0x48 + i * 4, 4), size = be(head, 0x90 + i * 4, 4);
+            if (!size) continue;
+            if (off < 0x100 || !inRam(addr, size)) { text.clear(); break; }   // not a DOL
+            text.push_back({ addr, readAt(dol + off, size) });
+            if (text.back().second.size() != size) { text.clear(); break; }   // cut off
+        }
+    }
+    fclose(fp);
+    return text;
+}
+
+// The executable's text sections from its file on the disc. Its name is what follows "~"
+// in the code's game ID (tools/regions.py exec_name): a path under files/ ('+' for '/') when
+// it has a '+' or '.', else a file name without the extension (.tgc, .dol or .elf).
 static void LoadExecText(ExecImage& im)
 {
     im.loaded = true;
     namespace fs = std::filesystem;
     std::string id = im.code->gameId, name = id.substr(id.find('~') + 1);
+    fs::path files = fs::path(Disc_DataDir()) / "files", found;
     std::error_code ec;
-    fs::path found;
-    for (auto it = fs::recursive_directory_iterator(fs::path(Disc_DataDir()) / "files", ec);
-         it != fs::recursive_directory_iterator() && !ec; it.increment(ec))
+    if (name.find_first_of("+.") != std::string::npos)
     {
-        std::string stem = it->path().stem().string(), ext = it->path().extension().string();
-        for (char& c : ext) c = (char)tolower((unsigned char)c);
-        if (stem == name && (ext == ".tgc" || ext == ".dol")) { found = it->path(); break; }
+        std::string rel = name;
+        std::replace(rel.begin(), rel.end(), '+', '/');
+        if (fs::is_regular_file(files / rel, ec)) found = files / rel;
     }
+    else
+        for (auto it = fs::recursive_directory_iterator(files, ec); it != fs::recursive_directory_iterator() && !ec; it.increment(ec))
+        {
+            std::string stem = it->path().stem().string(), ext = it->path().extension().string();
+            for (char& c : ext) c = (char)tolower((unsigned char)c);
+            if (stem == name && (ext == ".tgc" || ext == ".dol" || ext == ".elf")) { found = it->path(); break; }
+        }
     if (found.empty()) { LOG_WARN("recompiled program {}: its file isn't on the disc", name); return; }
-    std::vector<uint8_t> f;
-    if (FILE* fp = fopen(found.string().c_str(), "rb"))
-    {
-        fseek(fp, 0, SEEK_END);
-        f.resize((size_t)ftell(fp));
-        fseek(fp, 0, SEEK_SET);
-        f.resize(fread(f.data(), 1, f.size(), fp));
-        fclose(fp);
-    }
-    auto be32 = [&](size_t o) { return o + 4 <= f.size() ? (uint32_t)f[o] << 24 | f[o + 1] << 16 | f[o + 2] << 8 | f[o + 3] : 0u; };
-    size_t dol = be32(0) == 0xAE0F38A2 ? be32(0x1C) : 0;   // a TGC's DOL
-    for (int i = 0; i < 7; i++)   // the text sections
-    {
-        uint32_t off = be32(dol + i * 4), addr = be32(dol + 0x48 + i * 4), size = be32(dol + 0x90 + i * 4);
-        if (size && dol + off + size <= f.size())
-            im.text.push_back({ addr, std::vector<uint8_t>(f.begin() + dol + off, f.begin() + dol + off + size) });
-    }
+    im.text = ReadProgramText(found);
     LOG_INFO("recompiled program {}: {} text sections from {}", name, im.text.size(), found.filename().string());
 }
 
@@ -386,6 +430,53 @@ static std::pair<uint32_t, uint32_t> TextDiffers(const CodeText& text)
 }
 
 static void UseCodeTable(const PPCRegionCode& code);
+
+// A program none of the builds matches is in main.dol's place: find which disc file it came
+// from (one of the files read last whose code is what memory holds) and note it in the
+// install's recomp_executables.txt, so the next build recompiles it too (tools/regions.py
+// found_programs; it already takes every .dol/.tgc/.elf, so this catches programs kept
+// under other names). Interpreted until then.
+static void NoteUnknownProgram()
+{
+    namespace fs = std::filesystem;
+    static std::unordered_set<std::string> checked;   // files that aren't programs, or were noted
+    static std::unordered_map<std::string, CodeText> texts;   // programs' code, read once
+    if (Disc_DataDir().empty()) return;
+    for (const fs::path& f : Disc_RecentFiles())
+    {
+        std::string key = f.string();
+        if (checked.count(key)) continue;
+        auto t = texts.find(key);
+        if (t == texts.end()) t = texts.emplace(key, ReadProgramText(f)).first;
+        const CodeText& text = t->second;
+        if (text.empty()) { checked.insert(key); texts.erase(t); continue; }
+        auto [d, n] = TextDiffers(text);
+        if (!n || d * 16 > n) continue;   // (not this one, or not loaded whole yet)
+        checked.insert(key);
+        std::error_code ec;
+        std::string rel = fs::relative(f, Disc_DataDir(), ec).generic_string();
+        if (ec || rel.empty() || rel.starts_with("..")) return;
+        fs::path list = fs::path(Disc_DataDir()) / "recomp_executables.txt";
+        std::string have;
+        if (FILE* in = fopen(list.string().c_str(), "rb"))
+        {
+            char buf[4096];
+            size_t got;
+            while ((got = fread(buf, 1, sizeof(buf), in)) > 0) have.append(buf, got);
+            fclose(in);
+        }
+        if (have.find(rel + "\n") == std::string::npos)
+            if (FILE* out = fopen(list.string().c_str(), "ab"))
+            {
+                if (have.empty()) fputs("# Programs the game ran in main.dol's place; the next build recompiles them\n", out);
+                fprintf(out, "%s\n", rel.c_str());
+                fclose(out);
+            }
+        LOG_WARN("the program in main.dol's place is {} ({} of {} sampled words differ), which this build didn't "
+                 "recompile: it is interpreted now, and noted for the next build", rel, d, n);
+        return;
+    }
+}
 
 static void CheckMainReplaced()
 {
@@ -417,6 +508,7 @@ static void CheckMainReplaced()
             return;
         }
     }
+    if (replaced) NoteUnknownProgram();
     if (replaced && !s_mainReplaced)
         LOG_INFO("another program is in main.dol's place ({} of {} sampled words differ): its code is interpreted", differ, sampled);
     else if (!replaced && s_mainReplaced)
