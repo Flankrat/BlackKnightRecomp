@@ -184,6 +184,11 @@ struct PPCContext
     uint32_t dar, dsisr, ear;
     uint32_t mmcr0, mmcr1, pmc[4], thrm[3], ictc;
     uint32_t reserve, reserve_addr;
+    // Set by the runtime's OSLoadContext when it returns because this thread was resumed (its
+    // context loaded again). On the hardware OSLoadContext never returns: the resumed thread
+    // goes on where its OSSaveContext returned, with 1. tools/recomp.py checks this right
+    // after a call to OSLoadContext and goes there (r3 = 1) in the same function.
+    uint32_t resumed;
 };
 
 typedef void (*PPCFunc)(PPCContext& __restrict ctx, uint8_t* __restrict base);

@@ -126,6 +126,7 @@ PPC_OVERRIDE(OSLoadContext)
 {
     uint32_t oc = ctx.r[3];
     GuestThread* self = g_curThread;
+    ctx.resumed = 0;   // set below only where this thread is resumed (ppc_context.h)
     if (self->irqDepth > 0 && oc == self->irqContext[self->irqDepth - 1])
     {
         // returning from the exception: the real OSLoadContext clears the context's
@@ -176,10 +177,37 @@ PPC_OVERRIDE(OSLoadContext)
             PPC_ORIGINAL(OSLoadContext);
             return;
         }
-        // Resuming our own saved context: the caller (SelectThread) simply returns.
+        // Resuming our own saved context: on the hardware its OSSaveContext returns again, with
+        // 1 (SelectThread then returns 0). The recompiled caller goes there (ctx.resumed).
+        ctx.resumed = 1;
         return;
     }
+    // A context that isn't the OS thread's own (the OS's switch makes the next thread current
+    // first, OSSetCurrentThread, then loads its context): a game's own coroutine on the same
+    // OS thread, with a fiber of its own here. The OS thread goes on in that fiber now, so
+    // when the OS resumes the thread later (its context, saved by an interrupt or the
+    // scheduler) that fiber must wake, not this one. Crash Tag Team Racing's loader coroutine
+    // (80450078) had the main OS thread's context bound to it from a reschedule while it ran;
+    // after it switched back to the main coroutine, the OS resumed the main thread in the
+    // loader's fiber, both coroutines then ran as one, and the loader never yielded again.
+    uint32_t osThread = Read32(0x800000E4);   // __OSCurrentThread (its context is at its start)
+    if (osThread && oc != osThread)
+    {
+        auto cur = s_byContext.find(osThread);
+        if (cur != s_byContext.end() && cur->second == self)
+        {
+            cur->second = target;
+            self->osContext = 0;
+            target->osContext = osThread;
+        }
+    }
     SwitchTo(target);
+    // This thread was resumed: someone loaded its context. The same: its OSSaveContext
+    // returns again with 1. A game's own thread switch can depend on it: Crash Tag Team
+    // Racing's (8024C870) disables interrupts, saves its context and loads the next one,
+    // and re-enables them only on the "returned 1" path. Going on after this call instead
+    // left the main thread with interrupts off, waiting in AXInit for a DSP interrupt forever.
+    ctx.resumed = 1;
 }
 
 // OSInitContext(OSContext*, pc, sp): a context is being (re)initialised for a new thread.

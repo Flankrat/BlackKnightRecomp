@@ -144,6 +144,7 @@ class FuncGen:
         self.out = []
         self.labels = set()
         self.calls = set()
+        self.save_rets = []   # return points of this function's calls to OSSaveContext (gen)
         # Gecko C2 codes hooking an instruction of this function: {address: [(cave, words,
         # name, guard), ...]} (Release.inserts). Their PowerPC is recompiled in place of that
         # instruction; their own branch targets are labels gk_<cave address> inside that
@@ -258,6 +259,15 @@ class FuncGen:
                       f'{self.rc.fname(target)}(ctx, base); ctx.r[0] = r0_; ctx.f[0].u64 = f0_; }}')
             return
         self.emit(f'ctx.lr = {self.pc(ret_addr)}; {self.rc.fname(target)}(ctx, base);')
+        if getattr(self.rc, 'overrides', {}).get(target) == 'OSLoadContext':
+            # On the hardware OSLoadContext never returns: the thread whose context it loads
+            # goes on where its OSSaveContext returned, now with 1. The runtime's returns when
+            # this thread is resumed and says so (ctx.resumed): go to that OSSaveContext's
+            # return point (the nearest one before here, gen() gave it a label) with r3 = 1.
+            before = [r for r in self.save_rets if r <= ret_addr]
+            to = max(before) if before else min(self.save_rets, default=None)
+            if to is not None:
+                self.emit(f'if (ctx.resumed) {{ ctx.resumed = 0; ctx.r[3] = 1; goto {self.lname(to)}; }}')
 
     def is_code_jump(self, a, i):
         """True for a blr that jumps to code just loaded instead of returning: "sync; isync;
@@ -450,6 +460,12 @@ class FuncGen:
                     self.labels.add(t)
             # a patch site: the code goes on after it once the patch has run
             if a in self.ps and self.inside(a + 4):
+                self.labels.add(a + 4)
+            # a call to OSSaveContext: a resumed thread goes on after it again (call())
+            ins = decode(self.dol.read32(a))
+            if (ins.op == 'b' and ins.lk and not ins.aa and self.inside(a + 4) and
+                    getattr(self.rc, 'overrides', {}).get((a + ins.li) & 0xFFFFFFFF) == 'OSSaveContext'):
+                self.save_rets.append(a + 4)
                 self.labels.add(a + 4)
         for a, codes in self.ins.items():
             for cave, words, *_ in codes:
