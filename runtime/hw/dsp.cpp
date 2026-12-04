@@ -283,7 +283,11 @@ static void AIDmaEvent(uint64_t, int64_t)
     if (!(s_aiDmaCtrl & 0x8000))
         return;
     // One full buffer has been played; hand it to the mixer and restart.
-    uint32_t len = (s_aiDmaCtrl & 0x7FFF) * 32;
+    // (the length of the buffer that was playing, latched when it started: the game may have
+    // written the next buffer's length since, as the Ocarina multi-pack's emulator does
+    // while one plays. Dolphin, HW/DSP.cpp: the registers are only "autoloaded" when the
+    // current transfer ends)
+    uint32_t len = s_aiDmaBlocksLeft * 32;
     {
         // diagnostics: a block identical to the previous one means the DSP did not
         // render new audio in time (the hardware would replay stale samples)
@@ -302,7 +306,8 @@ static void AIDmaEvent(uint64_t, int64_t)
     s_aiDmaBlocksLeft = s_aiDmaCtrl & 0x7FFF;
     s_control |= CTL_AID;
     UpdateInterrupts();
-    uint64_t ticks = (uint64_t)len / 4 * TB_FREQ / s_aiSampleRate;
+    // the next completion: when the buffer starting now (its own length) has played
+    uint64_t ticks = (uint64_t)s_aiDmaBlocksLeft * 32 / 4 * TB_FREQ / s_aiSampleRate;
     // Schedule against the previous deadline, not "now": event delivery latency
     // would otherwise accumulate and the game would produce audio ~6% slower than
     // it is played (constant underruns = stutter). Resync after long stalls.
