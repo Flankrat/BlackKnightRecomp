@@ -122,8 +122,9 @@ static void CheckRamXFB()
     static uint32_t lastEfbFrames = 0, ramFrames = 0, stale = 0;
     static uint64_t lastHash = 0;
     uint32_t efbFrames = g_framesPresented - ramFrames;   // frames that came from EFB copies
-    if (efbFrames != lastEfbFrames) { lastEfbFrames = efbFrames; stale = 0; return; }
-    if (++stale < 3) return;
+    bool efbFrame = efbFrames != lastEfbFrames;
+    if (efbFrame) { lastEfbFrames = efbFrames; stale = 0; }
+    else if (++stale < 3) return;
     uint32_t addr = VI_GetXFBAddrTop();
     uint32_t w = ((R(0x48) >> 8) & 0x7F) * 16;
     // interlaced (DCR NIN clear) usually shows one full frame, its bottom field (BFBL) one
@@ -137,8 +138,28 @@ static void CheckRamXFB()
     const uint32_t* p = (const uint32_t*)PhysPtr(addr);
     uint64_t hash = 1469598103934665603ull;
     for (uint32_t i = 0; i < w * h / 2; i += 64) hash = (hash ^ p[i]) * 1099511628211ull;
-    if (hash == lastHash) return;
+    // While EFB copies are coming, what each XFB the VI shows holds in RAM is only where to
+    // start from: ours go to the screen, not to RAM, so the hardware would show the copied
+    // picture there but our RAM still has whatever was in it before (often zero, which is
+    // green in YUV). Only a change after that is a frame the CPU wrote. Call of Duty 2 shows
+    // no frames for a moment while it loads before its memory card notice; the XFB it points
+    // at, never written in our RAM, flashed up green for one frame. (Per address: games
+    // swap between two or three XFBs.)
+    static uint32_t copyAddr[4] = {};
+    static uint64_t copyHash[4] = {};
+    static int copyNext = 0;
+    int slot = -1;
+    for (int i = 0; i < 4; i++) if (copyAddr[i] == addr) slot = i;
+    if (efbFrame)
+    {
+        if (slot < 0) { slot = copyNext; copyNext = (copyNext + 1) % 4; copyAddr[slot] = addr; }
+        copyHash[slot] = hash;
+        lastHash = hash;
+        return;
+    }
+    if (hash == lastHash || (slot >= 0 && hash == copyHash[slot])) return;
     lastHash = hash;
+    if (slot >= 0) copyAddr[slot] = 0;   // the CPU wrote it: from now on it's shown as it changes
     uint32_t before = g_framesPresented;
     Render_PresentRamXFB(addr, w, h);
     ramFrames += g_framesPresented - before;
