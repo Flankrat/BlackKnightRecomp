@@ -5,6 +5,7 @@
 // serial interface instead, which has the same controllers (runtime/hw/si.cpp).
 #include "pad_status.h"
 #include "../config.h"
+#include "../game.h"
 #include "../game_addrs.h"
 #include "../hw/hw.h"
 #include "../kernel/memory.h"
@@ -23,9 +24,13 @@ PadType Gamepad_Type(int index)
     if (t == 2) return PadType::WiiRemote;
     if (t == 3) return PadType::RealWiiRemote;
     if (t == 4) return PadType::None;
-    // auto: the game's own controller if it reads GameCube controllers at all; a GameCube
-    // game always does (through the PAD stand-ins below, or the serial interface, hw/si.cpp)
-    return (g_isGameCube || (g_gameAddrs && GameAddr(GA::PADRead))) ? PadType::GameCube : PadType::WiiRemote;
+    // auto: a GameCube game's controller (through the PAD stand-ins below, or the serial
+    // interface, hw/si.cpp); on a Wii game a Wii Remote, which every Wii game takes, unless
+    // its recipe says players use a GameCube controller (GameInfo::gameCubeController, Brawl).
+    // Linking PADRead says nothing: Metroid Prime 3 calls it but plays only with the remote,
+    // and showed "Communications with the Wii Remote have been interrupted" when Auto went by it.
+    const GameInfo* game = Game_Current();
+    return (g_isGameCube || (game && game->gameCubeController)) ? PadType::GameCube : PadType::WiiRemote;
 }
 
 // BOOL PADInit(void): nothing to set up

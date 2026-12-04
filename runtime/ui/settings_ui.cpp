@@ -236,8 +236,9 @@ void InputTab(SettingsHost host)
     int types[5], n = 0;
     const char* typeNames[5];
     auto offer = [&](int id, const char* name) { types[n] = id; typeNames[n++] = name; };
-    // Auto: what the game reads (a Wii game that reads a GameCube controller gets one)
-    bool autoGc = UiGameCube() || (g_gameAddrs && GameAddr(GA::PADRead));
+    // Auto: as Gamepad_Type (input/pad_hle.cpp): a Wii game's is a Wii Remote unless its
+    // recipe says players use a GameCube controller
+    bool autoGc = UiGameCube() || (UiWii() && UiGame() && UiGame()->gameCubeController);
     offer(0, autoGc ? "Auto (GameCube controller)" : "Auto (Wii Remote + Nunchuk)");
     if (gcPad) offer(1, "GameCube controller");
     if (wiiRemote)

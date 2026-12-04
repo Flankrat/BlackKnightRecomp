@@ -511,7 +511,11 @@ Where the picture comes from:
    (it got to the opening demo, `dmo.rel`) wrote all 29 entries, the same as the hand-made
    ones; after the rebuild the next probe found nothing missing.
 5. By hand, if wanted: game-specific addresses (frame-rate constant, probes for TAS scripts,
-   player pointers) with their `hooks.json` patches, `motion_profile` and `input_actions`.
+   player pointers) with their `hooks.json` patches, `motion_profile` and `input_actions`,
+   and for a Wii game most people play with a GameCube controller (Brawl, Zero Gravity)
+   `"controller": "gamecube"`, so a controller set to Auto is one. Without it Auto gives a
+   Wii game a Wii Remote: every Wii game takes one, and linking the GameCube pad library
+   (`PADRead`) doesn't mean a game plays with it (Metroid Prime 3 calls it but doesn't).
 
 Checked Dec 1 2026 on the four games with recipes, each found with only the other three as
 references: Thousand-Year Door, Super Paper Mario and Zero Gravity come out the same as their

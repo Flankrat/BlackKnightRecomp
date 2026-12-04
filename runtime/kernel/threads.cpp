@@ -911,6 +911,7 @@ static void TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc)
 void Threads_TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc) { TakeException(ctx, base, exc); }
 
 void Cpu_PauseIfRequested();
+void WPAD_PollConnections(PPCContext& ctx, uint8_t* base);   // input/wpad_hle.cpp
 std::atomic<uint64_t> g_lastIrqCheckTb{ 0 };   // last interrupt poll (BKR_IRQ_STALLS diagnostics)
 bool g_irqDeferred = false;   // an interrupt arrived while MSR[EE] was off
 extern "C" void ppc_check_irq(PPCContext& ctx, uint8_t* base)
@@ -957,6 +958,9 @@ extern "C" void ppc_check_irq(PPCContext& ctx, uint8_t* base)
             TakeException(ctx, base, EXC_DECREMENTER);
             continue;
         }
+        // Wii Remote connections reach the game from here, like the Bluetooth stack's alarm
+        // (input/wpad_hle.cpp; nothing to do before WPADInit or on a GameCube)
+        WPAD_PollConnections(ctx, base);
         return;
     }
 }

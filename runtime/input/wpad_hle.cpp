@@ -106,11 +106,11 @@ uint32_t DeviceType(int chan)
 }
 }   // namespace
 
-// Runs pending connection callbacks and feeds samples to KPAD's sampling callback.
-void WPAD_CheckRumble();
-void WPAD_Pump(PPCContext& ctx, uint8_t* base)
+namespace
 {
-    WPAD_CheckRumble();
+// Calls the game's connection and extension callbacks for remotes that came or went.
+void PumpConnections(PPCContext& ctx, uint8_t* base)
+{
     for (int c = 0; c < 4; c++)
     {
         Chan& ch = s_chan[c];
@@ -131,6 +131,39 @@ void WPAD_Pump(PPCContext& ctx, uint8_t* base)
             CallGuest(ctx, base, ch.extensionCb, c, ext);
         }
     }
+}
+}   // namespace
+
+// The connection callbacks at an interrupt point (ppc_check_irq, interrupts enabled), about
+// every 10 ms. A real remote's connection reaches the game from the Bluetooth stack's own
+// alarm, whether or not the game reads KPAD. WPAD_Pump only runs when the game reads KPAD,
+// and Metroid Prime 3 doesn't until its connect callback has said a remote is there (it
+// showed "Communications with the Wii Remote have been interrupted" forever). The callback
+// runs with interrupts off, as the stack's handler does, and never inside another one.
+void WPAD_PollConnections(PPCContext& ctx, uint8_t* base)
+{
+    static uint64_t next = 0;
+    static bool busy = false;
+    if (!s_wpadInit || busy) return;
+    uint64_t now = Timebase_Now();
+    if (now < next) return;
+    next = now + TB_FREQ / 100;
+    if (!std::any_of(std::begin(s_chan), std::end(s_chan), [](const Chan& ch) { return ch.connectCb || ch.extensionCb; }))
+        return;
+    busy = true;
+    uint32_t msr = ctx.msr;
+    ctx.msr &= ~0x8000u;   // MSR[EE]
+    PumpConnections(ctx, base);
+    ctx.msr = msr;
+    busy = false;
+}
+
+// Runs pending connection callbacks and feeds samples to KPAD's sampling callback.
+void WPAD_CheckRumble();
+void WPAD_Pump(PPCContext& ctx, uint8_t* base)
+{
+    WPAD_CheckRumble();
+    PumpConnections(ctx, base);
     while (!s_pending.empty())
     {
         PendingCb p = s_pending.front();
@@ -202,6 +235,7 @@ PPC_OVERRIDE(WPADSetConnectCallback)
     uint32_t old = s_chan[chan].connectCb;
     s_chan[chan].connectCb = ctx.r[4];
     s_chan[chan].reported = false;
+    if (ctx.r[4] && !old) LOG_INFO("WPAD: channel {} connect callback {:08x}", chan, ctx.r[4]);
     ctx.r[3] = old;
 }
 

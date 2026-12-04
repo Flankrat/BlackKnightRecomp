@@ -8,6 +8,8 @@
     "release_names": "USA",
     "gamebanana_id": 0,
     "motion_profile": "",
+    "_controller": "players mostly use a GameCube controller: a controller set to Auto is one (runtime/game.h gameCubeController)",
+    "controller": "gamecube",
     "symbol_file": null,
     "home_menu_rso": null,
     "releases": [

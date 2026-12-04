@@ -36,6 +36,11 @@ struct GameInfo
     // is made on their PC when its code is built (local_games.h). The launcher marks it
     // experimental. (Left out of the generated table's initializers: false there.)
     bool experimental;
+    // a Wii game most players play with a GameCube controller (recipe.json "controller":
+    // "gamecube", Brawl): a controller set to Auto is one (input/pad_hle.cpp Gamepad_Type).
+    // Otherwise Auto is a Wii Remote on a Wii game: every Wii game takes one, while some
+    // that link the GameCube pad library never let it play (Metroid Prime 3).
+    bool gameCubeController;
 };
 
 // A game this exe doesn't run itself: the launcher installs it and starts its program
