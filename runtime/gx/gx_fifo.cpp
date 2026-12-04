@@ -759,11 +759,14 @@ std::unique_lock<std::mutex> GX_SyncGPU()
 
 // Display list recording: GXBeginDisplayList points the CPU FIFO (PI registers) at a
 // RAM buffer while the GP keeps reading its own FIFO (CP registers). Gather-pipe data
-// then belongs in RAM, not in the command stream.
+// then belongs in RAM, not in the command stream. GXRedirectWriteGatherPipe does the same
+// with a PI base of 0 (end 0x04000000, the write pointer at the caller's buffer): Metroid
+// Prime builds data that way, and it went to the GP as commands (unknown opcodes after
+// the redirect's 32 bytes of padding).
 static inline bool RecordingToRAM()
 {
     uint32_t piBase = PI_GetFifoBase();
-    return piBase && s_cpFifoBase && piBase != (s_cpFifoBase & 0x1FFFFFE0);
+    return s_cpFifoBase && piBase != (s_cpFifoBase & 0x1FFFFFE0);
 }
 
 // Bytes for the GP's command stream (the CPU thread; in order with the gather pipe's).
@@ -831,7 +834,7 @@ static inline void Gather(const uint8_t* b, int n)
     // empty pipe: reset the 32-byte burst offset whenever the destination changes.
     static uint32_t lastDest = 0;
     bool rec = RecordingToRAM();
-    uint32_t dest = rec ? PI_GetFifoBase() : 0;
+    uint32_t dest = rec ? PI_GetFifoBase() | 1 : 0;   // (| 1: a redirect's base 0 is a destination too)
     if (dest != lastDest)
     {
         lastDest = dest;
@@ -840,7 +843,7 @@ static inline void Gather(const uint8_t* b, int n)
     }
     if (rec)
     {
-        s_writtenFifos.insert(dest & 0x1FFFFFE0);
+        if (dest & 0x1FFFFFE0) s_writtenFifos.insert(dest & 0x1FFFFFE0);   // (not a redirect: no FIFO)
         uint32_t w = PI_GetFifoWptr() + s_gatherCount;
         if (PhysRangeOk(w, n))   // (a display list buffer outside RAM: nothing to write to)
             for (int i = 0; i < n; i++) *PhysPtr(w + i) = b[i];
