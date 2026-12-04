@@ -22,6 +22,7 @@ WPADInit                 func 80218D00   same code as zerogravity; position as i
 WPADGetStatus            func 80218D68   same code as blackknight; position as in superpapermario, zerogravity
 WPADGetRadioSensitivity  func 80218D6C   signature; same code as blackknight, superpapermario, zerogravity; position as in superpapermario
 WPADGetAccGravityUnit    func 80219E64   signature; same code as blackknight, superpapermario, zerogravity; position hint from superpapermario
+WPADControlLed           func 8021A68C   from the decompilation's symbols (symbols/main.txt)
 # WPADDisconnect         func 80219F60   possible, not confirmed (optional; one of 80219F60, 80219F3C, 80219F5C; uncomment the right one): position as in blackknight
 WPADProbe                func 8021A024   signature; same code as blackknight, superpapermario, zerogravity; position as in blackknight, superpapermario
 WPADSetSamplingCallback  func 8021A0B0   same code as superpapermario, zerogravity; position as in blackknight

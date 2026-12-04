@@ -434,6 +434,17 @@ PPC_OVERRIDE(WPADControlDpd)
     ctx.r[3] = WPAD_ERR_NONE;
 }
 
+// s32 WPADControlLed(s32 chan, u8 pattern, WPADCallback cb): the player LEDs, a report to
+// the remote; acknowledged at once like the other controls. The original queues the report
+// in the WPAD library's channel state, which the HLE never sets up (WPADInit is replaced),
+// so it wrote through a garbage pointer: Sonic Colors crashed in memset at boot.
+PPC_OVERRIDE(WPADControlLed)
+{
+    uint32_t chan = ctx.r[3], cb = ctx.r[5];
+    if (cb) s_pending.push_back({ cb, chan, (uint32_t)WPAD_ERR_NONE });
+    ctx.r[3] = WPAD_ERR_NONE;
+}
+
 // s32 (WPAD control with callback, e.g. MotionPlus/BLC control) - acknowledge immediately
 PPC_OVERRIDE(WPADControlExtension)
 {

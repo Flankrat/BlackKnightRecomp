@@ -16,6 +16,7 @@ GAME_ADDR(WPADInit,                 FUNC, 0x80218D00, 0x80218D00)   // same code
 GAME_ADDR(WPADGetStatus,            FUNC, 0x80218D68, 0x80218D68)   // same code as blackknight; position as in superpapermario, zerogravity
 GAME_ADDR(WPADGetRadioSensitivity,  FUNC, 0x80218D6C, 0x80218D6C)   // signature; same code as blackknight, superpapermario, zerogravity; position as in superpapermario
 GAME_ADDR(WPADGetAccGravityUnit,    FUNC, 0x80219E64, 0x80219E64)   // signature; same code as blackknight, superpapermario, zerogravity; position hint from superpapermario
+GAME_ADDR(WPADControlLed,           FUNC, 0x8021A68C, 0x8021A68C)   // from the decompilation's symbols (symbols/main.txt)
 GAME_ADDR(WPADProbe,                FUNC, 0x8021A024, 0x8021A024)   // signature; same code as blackknight, superpapermario, zerogravity; position as in blackknight, superpapermario
 GAME_ADDR(WPADSetSamplingCallback,  FUNC, 0x8021A0B0, 0x8021A0B0)   // same code as superpapermario, zerogravity; position as in blackknight
 GAME_ADDR(WPADSetConnectCallback,   FUNC, 0x8021A118, 0x8021A118)   // same code as superpapermario, zerogravity; position as in blackknight
