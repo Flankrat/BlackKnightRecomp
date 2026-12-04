@@ -1,3 +1,10 @@
+// Copyright 2008 Dolphin Emulator Project
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Modified for RecompArch (used here under GPL-2.0-only; see CREDITS.md): ported from
+// Dolphin's Source/Core/Core/HW/DSPHLE/UCodes/AX.cpp and AXVoice.h, adapted to
+// RecompArch's DSP and audio output.
+//
 // AX (GameCube) DSP microcode HLE. Ported from Dolphin's AXUCode (AX.cpp) and AXVoice
 // (GPL-2.0-or-later). The GameCube version mixes 5 ms (160 samples at 32 kHz) per command
 // list in 1 ms steps, has fewer mix buses than the Wii's (no AUX C, no Wii Remote speakers),

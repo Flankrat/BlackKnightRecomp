@@ -1,3 +1,11 @@
+// Copyright 2008 Dolphin Emulator Project (GCMemcard.cpp)
+// Copyright 2014 Dolphin Emulator Project (GCMemcardDirectory.cpp)
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Modified for RecompArch (used here under GPL-2.0-only; see CREDITS.md): the card format
+// follows Dolphin's Source/Core/Core/HW/GCMemcard/GCMemcard.cpp and its GCI folder,
+// GCMemcardDirectory.cpp, adapted to RecompArch's EXI memory card.
+//
 // GameCube memory card saves as a folder of .gci files (see gci_folder.h). The card format
 // (directory, block allocation table, checksums) follows Dolphin's GCMemcard and its GCI
 // folder (GPL-2.0-or-later).

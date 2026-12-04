@@ -1,3 +1,10 @@
+// Copyright 2008 Dolphin Emulator Project
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Modified for RecompArch (used here under GPL-2.0-only; see CREDITS.md): the mail
+// protocol follows Dolphin's Source/Core/Core/HW/DSPHLE/UCodes/Zelda.cpp, adapted to
+// RecompArch's DSP.
+//
 // The DSP microcode Nintendo's own games use (JAudio's "DAC" ucode; Dolphin calls it Zelda):
 // Animal Crossing, Pikmin 1/2, Luigi's Mansion, Super Mario Sunshine, Wind Waker, Twilight
 // Princess, Four Swords Adventures, Mario Kart: Double Dash, Super Mario Galaxy... The

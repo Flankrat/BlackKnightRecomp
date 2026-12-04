@@ -1,3 +1,10 @@
+// Copyright 2008 Dolphin Emulator Project
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Modified for RecompArch (used here under GPL-2.0-only; see CREDITS.md): ported from
+// Dolphin's Source/Core/Core/HW/DSPHLE/UCodes/AXWii.cpp, AXVoice.h, AXStructs.h and
+// Source/Core/Core/DSP/DSPAccelerator.cpp, adapted to RecompArch's DSP and audio output.
+//
 // AX (Wii) DSP microcode HLE. Ported from Dolphin's AXWii/AXVoice/DSPAccelerator
 // (GPL-2.0-or-later). The parts shared with the GameCube version (ax_gc.cpp) are in
 // ax_voice.h; a GameCube game's command lists go to ax_gc.cpp.
