@@ -74,7 +74,50 @@ static inline bool NativeCall(PPCContext& ctx, uint8_t* base, uint32_t target)
     return true;
 }
 
+// The instruction cache, for interpreted code: instructions are fetched from a copy of their
+// 32-byte line taken when it was first run, until the game invalidates it (icbi, or the
+// whole cache through HID0: cpu.cpp). Code may overwrite itself and go on running from the
+// cache, as on the CPU: Zelda: Collector's Edition's exec loader clears memory with dcbz up
+// through its own code right before it jumps to the game it loaded. Direct-mapped, 256 KiB.
+namespace
+{
+struct ICacheLine
+{
+    uint32_t tag = 1;   // the line's address (1: empty; line addresses are 32-byte aligned)
+    uint32_t w[8];
+};
+}
+static ICacheLine s_icache[8192];
+
+void Interp_ICacheInvalidate(uint32_t ea)
+{
+    if (ea == ~0u)
+    {
+        for (ICacheLine& l : s_icache) l.tag = 1;
+        return;
+    }
+    ICacheLine& l = s_icache[(ea >> 5) & 8191];
+    if (l.tag == (ea & ~31u)) l.tag = 1;
+}
+
+static inline uint32_t ICacheFetch(uint8_t* base, uint32_t pc)
+{
+    uint32_t line = pc & ~31u;
+    ICacheLine& l = s_icache[(pc >> 5) & 8191];
+    if (l.tag != line)
+    {
+        for (int i = 0; i < 8; i++) l.w[i] = ld32n(base, line + 4 * i);
+        l.tag = line;
+    }
+    return l.w[(pc >> 2) & 7];
+}
+
 volatile uint32_t g_interpPC = 0;   // sampled by the profiler
+// Where interpreted code goes on after an interrupt taken now (the instruction not yet run, or
+// a taken branch's target): an exception handler that isn't recompiled ends with rfi there
+// (kernel/threads.cpp TakeException). 0 while recompiled code checks for interrupts.
+uint32_t g_irqInterpResume = 0;
+#define INTERP_CHECK_IRQ(at) do { g_irqInterpResume = (at); PPC_CHECK_IRQ(); g_irqInterpResume = 0; } while (0)
 
 // After a call run natively: on the CPU the callee returns to lr, which is the next
 // instruction unless the callee went elsewhere (a plugin "calls" the rest of a function it
@@ -102,14 +145,14 @@ static bool Interp_RunTo(PPCContext& ctx, uint8_t* base, uint32_t entry, uint32_
         if (pc == ret) break;
         if (pc == stop && stop) { stopped = true; break; }
         g_interpPC = pc;
-        uint32_t w = ld32n(base, pc);
+        uint32_t w = ICacheFetch(base, pc);
         uint32_t op = w >> 26;
         uint32_t rd = (w >> 21) & 31, ra = (w >> 16) & 31, rb = (w >> 11) & 31, rc_ = (w >> 6) & 31;
         bool rc = w & 1;
         uint32_t nxt = pc + 4;
         uint32_t ea;
         auto RA0 = [&]() -> uint32_t { return ra ? ctx.r[ra] : 0; };
-        if ((++steps & 0xFFF) == 0) PPC_CHECK_IRQ();
+        if ((++steps & 0xFFF) == 0) INTERP_CHECK_IRQ(pc);
         switch (op)
         {
         case 3: ppc_trap(ctx, base, pc, rd, ctx.r[ra], (uint32_t)SExt16(w)); break;
@@ -132,7 +175,7 @@ static bool Interp_RunTo(PPCContext& ctx, uint8_t* base, uint32_t entry, uint32_
                     ctx.lr = nxt;
                     if (NativeCall(ctx, base, t)) { AFTER_NATIVE_CALL(); break; }
                 }
-                if (t <= pc) PPC_CHECK_IRQ();
+                if (t <= pc) INTERP_CHECK_IRQ(t);
                 pc = t;
                 continue;
             }
@@ -160,7 +203,7 @@ static bool Interp_RunTo(PPCContext& ctx, uint8_t* base, uint32_t entry, uint32_
                 pc = sp && ctx.r[1] > sp ? ret : ctx.lr;
                 continue;
             }
-            if (t <= pc) PPC_CHECK_IRQ();
+            if (t <= pc) INTERP_CHECK_IRQ(t);
             pc = t;
             continue;
         }

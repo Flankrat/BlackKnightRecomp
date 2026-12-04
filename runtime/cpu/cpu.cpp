@@ -305,6 +305,37 @@ void Cpu_SetOriginalCode(uint32_t addr, const uint8_t* data, uint32_t size)
     s_origText.push_back({ addr, std::vector<uint8_t>(data, data + size) });
 }
 
+// ---- another program in main.dol's place. A disc can hold more than one program: Zelda:
+// Collector's Edition's menu loads an exec loader (execD.img) that reads a game's DOL out of
+// a .tgc file over the menu's own code and jumps to it. main.dol's recompiled functions
+// must not run for that code: once the instruction cache is invalidated (the loader and the
+// OS do that after loading code), main.dol's code in memory is compared with the build's,
+// a sample of its words; when most differ, another program is there and code in main.dol's
+// range is interpreted, until main.dol's own code is back.
+static bool s_mainCheck = false;      // check main.dol's code on the next lookup
+static bool s_mainReplaced = false;   // another program is in its place
+
+static void CheckMainReplaced()
+{
+    uint32_t sampled = 0, differ = 0;
+    for (auto& [s, d] : s_origText)
+        for (uint32_t off = 0; off + 4 <= d.size(); off += 64)
+        {
+            const uint8_t* p = d.data() + off;
+            uint32_t orig = (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
+            sampled++;
+            if (ld32n(g_base, s + off) != orig) differ++;
+        }
+    bool replaced = sampled && differ * 2 > sampled;
+    if (replaced && !s_mainReplaced)
+        LOG_INFO("another program is in main.dol's place ({} of {} sampled words differ): its code is interpreted", differ, sampled);
+    else if (!replaced && s_mainReplaced)
+        LOG_INFO("main.dol's own code is back ({} of {} sampled words differ): its recompiled code runs again", differ, sampled);
+    s_mainReplaced = replaced;
+}
+
+bool Cpu_MainReplaced() { return s_mainReplaced; }
+
 // A patch site this build checks already (PPCRegionCode::patchSites): "<address>" for
 // main.dol, "<module> <stand-in address>" for a module
 static bool CompiledPatchSite(const std::string& key)
@@ -331,6 +362,8 @@ static const uint8_t* OriginalWord(uint32_t a)
 extern "C" void ppc_icbi(uint8_t* base, uint32_t ea)
 {
     uint32_t line = ea & ~31u;
+    Interp_ICacheInvalidate(line);   // the interpreter's copy of the line (interpreter.cpp)
+    if (OriginalAt(line)) s_mainCheck = true;   // main.dol's code may have been replaced
     // main.dol: a word that is now a branch somewhere the build didn't put one. Only
     // branches: that's what hooks write, and the code engine's own writes (compiled in
     // already) aren't mistaken for one
@@ -572,7 +605,15 @@ extern "C" PPCFunc ppc_lookup(uint32_t addr)
         return SwapModuleLookup(addr);
     if (addr & 3) return nullptr;
     if (addr >= CODE_BEGIN && addr < CODE_END)
-        if (PPCFunc f = s_table[(addr - CODE_BEGIN) / 4]) return f;
+    {
+        if (s_mainCheck)
+        {
+            s_mainCheck = false;
+            CheckMainReplaced();
+        }
+        if (!s_mainReplaced)
+            if (PPCFunc f = s_table[(addr - CODE_BEGIN) / 4]) return f;
+    }
     // module code (wherever the game linked it)
     if (!s_rel.empty() && addr >= 0x80000000)
         return RelLookup(addr);
@@ -988,7 +1029,14 @@ extern "C" void ppc_mtspr(PPCContext& ctx, uint8_t* base, uint32_t spr, uint32_t
     case 952: case 936: ctx.mmcr0 = v; break;
     case 956: ctx.mmcr1 = v; break;
     case 953: case 954: case 957: case 958: break;
-    case 1008: s_spr.hid0 = v; break;
+    case 1008:
+        if (v & 0x00000800)   // ICFI: flash-invalidate the instruction cache
+        {
+            Interp_ICacheInvalidate(~0u);
+            s_mainCheck = true;   // (main.dol's code may have been replaced)
+        }
+        s_spr.hid0 = v & ~0x00000800u;                      // (the bit clears itself)
+        break;
     case 1009: s_spr.hid1 = v; break;
     case 1011: s_spr.hid4 = v; break;
     case 1017: s_spr.l2cr = v; break;

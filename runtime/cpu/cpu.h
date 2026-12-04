@@ -45,6 +45,11 @@ void Cpu_SetOriginalCode(uint32_t addr, const uint8_t* data, uint32_t size);
 bool Interp_RunPatch(PPCContext& ctx, uint8_t* base, uint32_t addr, uint32_t ret);
 // Runs a game-written exception vector until its rfi returns to lr (kernel/threads.cpp).
 void Interp_RunVector(PPCContext& ctx, uint8_t* base, uint32_t entry);
+// Drops the interpreter's copy of an instruction cache line (~0u: all of them); interpreter.cpp
+void Interp_ICacheInvalidate(uint32_t ea);
+// Another program (a disc's second executable) is in main.dol's place: main.dol's
+// recompiled code isn't used for it (cpu.cpp)
+bool Cpu_MainReplaced();
 
 void Timebase_Init();
 uint64_t Timebase_Now();

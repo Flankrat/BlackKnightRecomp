@@ -88,6 +88,9 @@ bool InMainText(uint32_t a)
 
 void Discovered_Note(uint32_t addr, uint32_t lr, DiscoveredKind kind)
 {
+    // another program in main.dol's place (cpu.cpp): its code isn't main.dol's, and its
+    // addresses would be function starts in the wrong program for the next build
+    if (Cpu_MainReplaced()) return;
     std::lock_guard<std::mutex> g(s_lock);
     if (!s_loaded) Load();
     if (!s_session.insert(addr).second) return;   // seen this session

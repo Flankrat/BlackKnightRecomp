@@ -249,6 +249,21 @@ class FuncGen:
             return
         self.emit(f'ctx.lr = {self.pc(ret_addr)}; {self.rc.fname(target)}(ctx, base);')
 
+    def is_code_jump(self, a, i):
+        """True for a blr that jumps to code just loaded instead of returning: "sync; isync;
+        mtlr rN; blr" with N other than r0 (the SDK's Run(), which hot reset and the DOL
+        loaders use, and Zelda: Collector's Edition's menu starting its exec loader). Its LR is
+        an entry point, not a return address, so it becomes a GameStackJump (the code runs,
+        usually interpreted, on a fresh host fiber) instead of a native return."""
+        if i.op != 'bclr' or i.lk or (i.bo & 0x14) != 0x14:
+            return False
+        try:
+            w = [self.dol.read32(a - 12), self.dol.read32(a - 8), self.dol.read32(a - 4)]
+        except Exception:
+            return False
+        return (w[0] == 0x7C0004AC and w[1] == 0x4C00012C and (w[2] & 0xFC1FFFFF) == 0x7C0803A6
+                and (w[2] >> 21) & 31 != 0)
+
     def tailcall(self, target):
         if self.rc.is_func(target):
             self.calls.add(target)
@@ -500,13 +515,14 @@ class FuncGen:
         if a in self.rc.patches:
             self.emit(self.rc.patches[a])
             return False
-        if a in getattr(self.rc, 'stack_jumps', ()):
+        if a in getattr(self.rc, 'stack_jumps', ()) or self.is_code_jump(a, i):
             # a game's own task switch (hooks.json "stack_jumps"): r1 and LR were just loaded
-            # with a new task's stack and entry. A native return can't get there: the runtime
-            # starts the task on a host fiber of its own (runtime/kernel/threads.cpp)
+            # with a new task's stack and entry; or a jump to code just loaded (is_code_jump).
+            # A native return can't get there: the runtime runs it on a host fiber of its own
+            # (runtime/kernel/threads.cpp)
             if i.op != 'bclr' or i.lk or (i.bo & 0x14) != 0x14:
                 raise ValueError(f'{a:08x}: a stack jump must be a plain blr, not {i.op}')
-            self.emit('{ ovr_GameStackJump(ctx, base); return; }   // starts a task on its own stack')
+            self.emit('{ ovr_GameStackJump(ctx, base); return; }   // runs the code at LR on its own stack')
             return True
         kind = getattr(self.rc, 'dyn', {}).get(a)
         if kind:
@@ -1852,8 +1868,8 @@ class Generator:
                '#include "ppc_context.h"\n\n']
         # the runtime's overrides (PPC_HOST_OVERRIDE: a call through the pointer
         # ppc_regions.cpp keeps, which the program fills in when it loads the library)
-        override_names = sorted({n for r in self.rels for n in r.overrides.values()} |
-                                ({'GameStackJump'} if any(r.stack_jumps for r in self.rels) else set()))
+        # (GameStackJump in every game: FuncGen.is_code_jump finds the SDK's Run() in all)
+        override_names = sorted({n for r in self.rels for n in r.overrides.values()} | {'GameStackJump'})
         for n in override_names:
             hdr.append(f'PPC_HOST_OVERRIDE(ovr_{n});\n')
         # code mods' hooks (their own files, compiled in below; runtime/cpu/recomp_hooks.h)

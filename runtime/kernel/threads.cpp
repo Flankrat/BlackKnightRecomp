@@ -654,6 +654,9 @@ static void TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc)
     // (which holds the disc ID: "GBVE" was taken for a handler table and the game crashed).
     uint32_t tableAddr = GameAddr(GA::OSExceptionTable);
     uint32_t table = tableAddr ? Read32(tableAddr) : 0x80003000;
+    // (once another program runs, its memory holds something else there: Zelda: Collector's
+    // Edition's exec loader; its own OS keeps the table at 0x80003000 too)
+    if (table - 0x80000000u >= MEM1_SIZE) table = 0x80003000;
     uint32_t handler = table ? Read32(table + 4 * exc) : 0;
     uint32_t context = Read32(ADDR_OS_CURRENT_CONTEXT);
     if (!handler || !context)
@@ -672,6 +675,11 @@ static void TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc)
         FATAL("exception nesting too deep");
 
     PPCContext saved = ctx;
+    // where the interrupted code goes on: its return address for recompiled code (it checks
+    // for interrupts between calls), the next instruction for interpreted code
+    extern uint32_t g_irqInterpResume;
+    uint32_t resume = g_irqInterpResume ? g_irqInterpResume : saved.lr;
+    g_irqInterpResume = 0;
     // the OS's current context is this thread's: a thread interrupted before it ever went
     // through OSSaveContext (a GameCube game's main thread can be) is bound to it here, so
     // a later OSLoadContext of it resumes this fiber instead of starting a new one
@@ -680,7 +688,7 @@ static void TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc)
         s_byContext[context] = t;
         t->osContext = context;
     }
-    SaveCtxToGuest(ctx, context, ctx.lr);
+    SaveCtxToGuest(ctx, context, resume);
     Write16(context + 0x1A2, Read16(context + 0x1A2) | 2);
 
     jmp_buf jb;
@@ -690,7 +698,7 @@ static void TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc)
     t->irqVecRet[depth] = 0;   // (the OS's handler returns through OSLoadContext)
     if (setjmp(jb) == 0)
     {
-        ctx.srr0 = saved.lr;
+        ctx.srr0 = resume;
         ctx.srr1 = saved.msr;
         ctx.msr &= ~(MSR_EE | 0x4000 /*PR*/ | 0x0400 /*SE*/ | 0x0100 /*FE1*/ | 0x0800 /*FE0*/);
         ctx.r[3] = exc;
@@ -701,8 +709,16 @@ static void TakeException(PPCContext& ctx, uint8_t* base, uint32_t exc)
         // OSSetErrorHandler) is entered one instruction past its start, which is a nop. Its
         // function starts at that nop, so run it from there.
         if (!f && Read32(handler - 4) == 0x60000000) f = ppc_lookup(handler - 4);
-        if (!f) FATAL("exception handler {:08x} unknown", handler);
-        f(ctx, base);
+        // A handler in code that isn't recompiled (Zelda: Collector's Edition's exec loader,
+        // execD.img, puts its own OS's handlers in the table) runs in the interpreter
+        // Its rfi back to the interrupted code ends the exception (Threads_VectorReturn), as
+        // with a game's own vector.
+        if (f) f(ctx, base);
+        else
+        {
+            t->irqVecRet[depth] = resume | 0x80000000;
+            ppc_call_indirect(ctx, base, handler);
+        }
     }
     g_curThread->irqDepth = depth;
     ctx = saved;
