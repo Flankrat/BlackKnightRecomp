@@ -680,8 +680,9 @@ endif()
 target_sources(RecompArch PRIVATE ${BKR_CODE_STAMPS_CPP})
 if(WIN32)
     # hid + setupapi: real Wii Remotes (runtime/platform/win32/hid.cpp); bthprops: connecting them
-    # (runtime/platform/win32/bluetooth.cpp); SDL3: non-XInput controllers
-    target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json bkr_xdelta winhttp windowscodecs bcrypt d3d11 dxgi d3dcompiler xinput SDL3::SDL3-static winmm ole32 uuid shell32 xaudio2 dbghelp hid setupapi bthprops)
+    # (runtime/platform/win32/bluetooth.cpp); SDL3: non-XInput controllers; ws2_32: the DSU
+    # motion client's UDP socket (runtime/platform/win32/net.cpp)
+    target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json bkr_xdelta winhttp windowscodecs bcrypt d3d11 dxgi d3dcompiler xinput SDL3::SDL3-static winmm ole32 uuid shell32 xaudio2 dbghelp hid setupapi bthprops ws2_32)
 else()
     target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json bkr_xdelta SDL3::SDL3 dxvk vkd3d_shader pthread dl)
 endif()

@@ -298,5 +298,7 @@ int main(int argc, char** argv)
     if (hubChild) { extern void HubLink_Start(); HubLink_Start(); }
     // the GameCube Controller Adapter for Wii U, if one is (or gets) plugged in (input/gc_adapter.h)
     { extern void GcAdapter_Start(); GcAdapter_Start(); }
+    // DSU motion servers, if on (input/dsu_client.h)
+    { void DsuClient_Configure(bool, const std::string&); DsuClient_Configure(g_config.dsuEnabled, g_config.dsuServers); }
     Platform_RunGame(RunGame);
 }

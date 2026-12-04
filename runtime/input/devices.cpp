@@ -1,5 +1,6 @@
 // Input devices for the controller mappings (devices.h).
 #include "devices.h"
+#include "dsu_client.h"
 #include "gamepad.h"
 #include "../platform/input.h"
 #include "../platform/window.h"
@@ -7,9 +8,11 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <mutex>
+#include <vector>
 
 namespace
 {
@@ -28,6 +31,78 @@ const char* const kPadAxes[] = { "Left X-", "Left X+", "Left Y-", "Left Y+", "Ri
 std::mutex s_mutex;
 PadState s_pad[4];
 bool s_padOn[4] = {};
+// DSU controllers (dsu_client.h): "DSU 1".. one per server slot, as read at Devices_Update
+std::vector<DsuPad> s_dsu;
+std::vector<bool> s_dsuOn;
+
+// A DSU controller's inputs, as Dolphin names them on its DSU devices: buttons (cemuhook's
+// two button bytes: 1 = Share L3 R3 Options Up Right Down Left, 2 = L2 R2 L1 R1 Triangle
+// Circle Cross Square), sticks, triggers, and the motion: acceleration in g and rotation in
+// degrees per second, each direction as its own input (signs as Dolphin's: "Accel Up" is
+// -y, so a controller lying still reads about 1 there)
+struct DsuButton { const char* name; int byte; uint8_t bit; };
+const DsuButton kDsuButtons[] = {
+    { "Cross", 2, 0x40 }, { "Circle", 2, 0x20 }, { "Square", 2, 0x80 }, { "Triangle", 2, 0x10 },
+    { "L1", 2, 0x04 }, { "R1", 2, 0x08 }, { "L3", 1, 0x02 }, { "R3", 1, 0x04 }, { "Share", 1, 0x01 },
+    { "Options", 1, 0x08 }, { "Up", 1, 0x10 }, { "Down", 1, 0x40 }, { "Left", 1, 0x80 }, { "Right", 1, 0x20 },
+    { "PS", 3, 1 }, { "Touch Button", 4, 1 },
+};
+const char* const kDsuAxes[] = { "Left X-", "Left X+", "Left Y-", "Left Y+", "Right X-", "Right X+", "Right Y-", "Right Y+",
+                                 "L2", "R2" };
+const char* const kDsuMotion[] = { "Accel Up", "Accel Down", "Accel Left", "Accel Right", "Accel Forward", "Accel Backward",
+                                   "Gyro Pitch Up", "Gyro Pitch Down", "Gyro Roll Left", "Gyro Roll Right",
+                                   "Gyro Yaw Left", "Gyro Yaw Right" };
+
+// "DSU 3" -> 2, else -1
+int DsuSlot(const std::string& device)
+{
+    if (device.compare(0, 4, "DSU ") != 0) return -1;
+    int n = atoi(device.c_str() + 4);
+    return n >= 1 ? n - 1 : -1;
+}
+
+float DsuValue(const DsuPad& p, const std::string& in)
+{
+    for (const DsuButton& b : kDsuButtons)
+        if (in == b.name)
+        {
+            uint8_t v = b.byte == 1 ? p.buttons1 : b.byte == 2 ? p.buttons2 : b.byte == 3 ? p.ps : p.touch;
+            return (v & b.bit) ? 1.0f : 0.0f;
+        }
+    auto half = [](uint8_t v, bool positive) {
+        float f = ((int)v - 128) / 127.0f;
+        return std::clamp(positive ? f : -f, 0.0f, 1.0f);
+    };
+    if (in == "Left X-") return half(p.lx, false);
+    if (in == "Left X+") return half(p.lx, true);
+    if (in == "Left Y-") return half(p.ly, false);
+    if (in == "Left Y+") return half(p.ly, true);
+    if (in == "Right X-") return half(p.rx, false);
+    if (in == "Right X+") return half(p.rx, true);
+    if (in == "Right Y-") return half(p.ry, false);
+    if (in == "Right Y+") return half(p.ry, true);
+    if (in == "L2") return p.l2 / 255.0f;
+    if (in == "R2") return p.r2 / 255.0f;
+    // motion: not limited to 0..1 (g and degrees per second)
+    auto pos = [](float v) { return std::max(0.0f, v); };
+    if (in == "Accel Up") return pos(-p.accel[1]);
+    if (in == "Accel Down") return pos(p.accel[1]);
+    if (in == "Accel Left") return pos(p.accel[0]);
+    if (in == "Accel Right") return pos(-p.accel[0]);
+    if (in == "Accel Forward") return pos(p.accel[2]);
+    if (in == "Accel Backward") return pos(-p.accel[2]);
+    if (in == "Gyro Pitch Up") return pos(p.gyro[0]);
+    if (in == "Gyro Pitch Down") return pos(-p.gyro[0]);
+    if (in == "Gyro Yaw Left") return pos(-p.gyro[1]);
+    if (in == "Gyro Yaw Right") return pos(p.gyro[1]);
+    if (in == "Gyro Roll Left") return pos(-p.gyro[2]);
+    if (in == "Gyro Roll Right") return pos(p.gyro[2]);
+    return 0.0f;
+}
+
+// motion inputs read something while the controller lies still (gravity), so "press an
+// input" leaves them out (they're bound with the Default button or typed in)
+bool IsMotionInput(const std::string& in) { return in.compare(0, 6, "Accel ") == 0 || in.compare(0, 5, "Gyro ") == 0; }
 std::atomic<bool> s_launcherFocused{ false };
 
 // "Pad 3" -> 2, else -1
@@ -97,6 +172,10 @@ void Devices_Update()
         s_padOn[i] = Pad_Read(i, st);
         s_pad[i] = s_padOn[i] ? st : PadState{};
     }
+    int slots = DsuClient_Slots();
+    s_dsu.assign(slots, DsuPad{});
+    s_dsuOn.assign(slots, false);
+    for (int i = 0; i < slots; i++) s_dsuOn[i] = DsuClient_Pad(i, s_dsu[i]);
 }
 
 std::vector<std::string> Devices_List()
@@ -106,6 +185,8 @@ std::vector<std::string> Devices_List()
     for (int i = 0; i < 4; i++)
         if (s_padOn[i]) out.push_back(std::format("Pad {}", i + 1));
     out.push_back("Keyboard");
+    for (size_t i = 0; i < s_dsuOn.size(); i++)
+        if (s_dsuOn[i]) out.push_back(std::format("DSU {}", i + 1));
     return out;
 }
 
@@ -119,6 +200,12 @@ std::vector<std::string> Devices_Inputs(const std::string& device)
     }
     else if (device == "Keyboard")
         out = KeyNames();
+    else if (DsuSlot(device) >= 0)
+    {
+        for (const DsuButton& b : kDsuButtons) out.push_back(b.name);
+        for (const char* a : kDsuAxes) out.push_back(a);
+        for (const char* m : kDsuMotion) out.push_back(m);
+    }
     return out;
 }
 
@@ -134,6 +221,12 @@ float Devices_Read(const std::string& device, const std::string& input)
     {
         int vk = Gamepad_KeyCode(input);
         return vk && Key_Down(vk) ? 1.0f : 0.0f;
+    }
+    int dsu = DsuSlot(device);
+    if (dsu >= 0)
+    {
+        std::lock_guard lk(s_mutex);
+        return dsu < (int)s_dsuOn.size() && s_dsuOn[dsu] ? DsuValue(s_dsu[dsu], input) : 0.0f;
     }
     return 0.0f;
 }
@@ -152,6 +245,13 @@ std::string Devices_Describe(const std::string& device)
         return device + (Pad_PlayStation(slot) ? ": PlayStation controller" : ": controller");
     }
     if (device == "Keyboard") return "Keyboard and mouse";
+    int dsu = DsuSlot(device);
+    if (dsu >= 0)
+    {
+        std::lock_guard lk(s_mutex);
+        bool on = dsu < (int)s_dsuOn.size() && s_dsuOn[dsu];
+        return device + (on ? ": motion controller (DSU)" : " (not connected)");
+    }
     return device;
 }
 
@@ -174,6 +274,7 @@ bool Devices_DetectPoll(std::vector<DetectedInput>& found)
     for (const std::string& d : s_detectDevices)
         for (const std::string& in : Devices_Inputs(d))
         {
+            if (IsMotionInput(in)) continue;
             float v = Devices_Read(d, in);
             any = std::max(any, v);
             if (!s_detectArmed || v < kDetectThreshold) continue;

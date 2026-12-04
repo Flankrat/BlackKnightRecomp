@@ -109,6 +109,16 @@ void Motion_Step(int chan, float dt)
         float speed = 0.9f * w.pointSpeed / 100.0f;
         s.ptrX = std::clamp(s.ptrX + w.pointX * dt * speed, 0.0f, 1.0f);
         s.ptrY = std::clamp(s.ptrY - w.pointY * dt * speed, 0.0f, 1.0f);
+        // real motion (a DSU controller in the IMU groups): its gyroscope aims the pointer, as
+        // Dolphin's IMU Point: turning the controller by imuRange degrees crosses the screen
+        // (vertically 3/4 of that, the screen's shape); Recenter puts it back in the middle
+        if (w.gyro && w.imuPoint)
+        {
+            float range = (float)std::max(10, w.imuRange);
+            s.ptrX = std::clamp(s.ptrX + w.gyroYaw * dt / range, 0.0f, 1.0f);
+            s.ptrY = std::clamp(s.ptrY - w.gyroPitch * dt / (range * 0.75f), 0.0f, 1.0f);
+        }
+        if (w.recenter) s.ptrX = s.ptrY = 0.5f;
     }
 
     // Sword gestures as acceleration pulses, for games with the "sword" motion profile
@@ -284,6 +294,14 @@ void Motion_FillStatus(int chan, uint32_t st, bool connected)
     int ax = (int)((gx + s.remote.ax * k) * G);
     int ay = (int)((gy + s.remote.ay * k) * G);
     int az = (int)((gz + s.remote.az * k) * G);
+    // a real accelerometer (a DSU controller in the remote's IMU Accelerometer group): what it
+    // reads, gravity and swings included, instead of the made-up tilt and pulses
+    if (s.mapped && s.wm.imu)
+    {
+        ax = (int)(s.wm.accelX * G);
+        ay = (int)(s.wm.accelY * G);
+        az = (int)(s.wm.accelZ * G);
+    }
     Write16(st + 0x02, (uint16_t)(int16_t)std::clamp(ax, -511, 511));
     Write16(st + 0x04, (uint16_t)(int16_t)std::clamp(ay, -511, 511));
     Write16(st + 0x06, (uint16_t)(int16_t)std::clamp(az, -511, 511));

@@ -4,6 +4,7 @@
 #include "log.h"
 #include "gx/video.h"
 #include "input/gamepad.h"
+#include "input/dsu_client.h"
 #include "input/gc_adapter.h"
 #include "input/hotkeys.h"
 #include "input/mapping.h"
@@ -64,6 +65,7 @@ void ReloadConfig()
     c.remoteSpeaker = n.remoteSpeaker;
     c.pauseOnFocusLoss = n.pauseOnFocusLoss;
     c.wiimoteScan = n.wiimoteScan;
+    DsuClient_Configure(n.dsuEnabled, n.dsuServers);   // (it keeps its own copy)
     for (int i = 0; i < 4; i++)
     {
         c.controllerType[i] = n.controllerType[i];

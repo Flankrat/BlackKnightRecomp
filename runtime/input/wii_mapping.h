@@ -21,6 +21,17 @@ struct WiiMapped
     float swingX = 0, swingY = 0, swingZ = 0;   // swing direction now: right, forward, up (-1..1)
     bool shake = false, nunShake = false;
     int pointSpeed = 100, tiltMax = 85;          // settings (percent, degrees)
+    // real motion (the IMU groups, from a DSU controller: dsu_client.h), as Dolphin's
+    // IMU Accelerometer / IMU Gyroscope: the remote's acceleration in g (WPAD axes: left,
+    // forward, up;
+    // imu: something reads there, so it replaces tilt, swing and shake) and its rotation in
+    // degrees per second (pitch up, yaw right; gyro: something reads there, which aims the
+    // pointer when imuPoint is on)
+    bool imu = false, gyro = false;
+    float accelX = 0, accelY = 0, accelZ = 0;
+    float gyroPitch = 0, gyroYaw = 0;
+    bool imuPoint = true, recenter = false;
+    int imuRange = 40;                           // degrees of turn across the screen
 };
 
 // A remote that has its own mapping: reads it into out and returns true; false: the

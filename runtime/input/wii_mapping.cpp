@@ -4,6 +4,8 @@
 #include "mapping.h"
 #include "devices.h"
 
+#include <string>
+
 namespace
 {
 // WPAD button bits (as motion.cpp)
@@ -18,10 +20,27 @@ enum : uint16_t
 // Back -, stick clicks 1 / 2, left stick = Nunchuk, right stick = pointer and tilt, Y shakes
 // the Nunchuk); the keyboard as Dolphin's keyboard defaults for an emulated Wii Remote
 // (clicks for A / B, 1 2, Q -, E +, Enter Home, arrows, WASD Nunchuk stick, Ctrl C, Shift Z)
-void Defaults(Mapping& m, int)
+void Defaults(Mapping& m, int port)
 {
     const ControllerKind& k = Wiimote_Kind();
     auto set = [&](const char* key, const char* input) { m.bind[Mapping_Control(k, key)] = { input }; };
+    // real motion from the DSU controller of the same number ("DSU 1" for Wii Remote 1), as
+    // Dolphin's DSU devices map onto its IMU groups; nothing reads there without a DSU server,
+    // and the remote then keeps the tilt / swing / shake controls
+    {
+        std::string dsu = "DSU " + std::to_string(port + 1) + ":";
+        auto imu = [&](const char* key, const char* input) { m.bind[Mapping_Control(k, key)] = { dsu + input }; };
+        imu("imu_accel_up", "Accel Up");
+        imu("imu_accel_down", "Accel Down");
+        imu("imu_accel_left", "Accel Left");
+        imu("imu_accel_right", "Accel Right");
+        imu("imu_accel_forward", "Accel Forward");
+        imu("imu_accel_backward", "Accel Backward");
+        imu("imu_gyro_pitch_up", "Gyro Pitch Up");
+        imu("imu_gyro_pitch_down", "Gyro Pitch Down");
+        imu("imu_gyro_yaw_left", "Gyro Yaw Left");
+        imu("imu_gyro_yaw_right", "Gyro Yaw Right");
+    }
     if (m.device == "Keyboard")
     {
         set("a", "MOUSE1");
@@ -97,6 +116,13 @@ const ControllerKind& Wiimote_Kind()
             { "Up", "nun_up", "Nunchuk Stick" }, { "Down", "nun_down", "Nunchuk Stick" },
             { "Left", "nun_left", "Nunchuk Stick" }, { "Right", "nun_right", "Nunchuk Stick" },
             { "C", "nun_c", "Nunchuk" }, { "Z", "nun_z", "Nunchuk" }, { "Shake", "nun_shake", "Nunchuk" },
+            // real motion, as Dolphin's IMU groups (bound to a DSU controller's Accel / Gyro inputs)
+            { "Up", "imu_accel_up", "IMU Accelerometer" }, { "Down", "imu_accel_down", "IMU Accelerometer" },
+            { "Left", "imu_accel_left", "IMU Accelerometer" }, { "Right", "imu_accel_right", "IMU Accelerometer" },
+            { "Forward", "imu_accel_forward", "IMU Accelerometer" }, { "Backward", "imu_accel_backward", "IMU Accelerometer" },
+            { "Pitch Up", "imu_gyro_pitch_up", "IMU Gyroscope" }, { "Pitch Down", "imu_gyro_pitch_down", "IMU Gyroscope" },
+            { "Yaw Left", "imu_gyro_yaw_left", "IMU Gyroscope" }, { "Yaw Right", "imu_gyro_yaw_right", "IMU Gyroscope" },
+            { "Recenter", "imu_recenter", "IMU Gyroscope" },
         },
         {
             { "point_speed", "Speed", 100, 20, 300, "Point", "%d%%" },
@@ -105,8 +131,12 @@ const ControllerKind& Wiimote_Kind()
             // what is plugged into the remote (classic_mapping.h WiiExtChoice); Auto: a Nunchuk,
             // or nothing in games played with the remote held sideways
             { "extension", "Extension", 0, 0, 3, "", "", "Auto (by game)\0Nunchuk\0Classic Controller\0None\0\0" },
+            // the gyroscope aims the pointer (Dolphin's "IMU Point"), this many degrees across
+            { "imu_point", "Aim with gyro", 1, 0, 1, "IMU Gyroscope", "", "Off\0On\0\0" },
+            { "imu_range", "Turn across", 40, 10, 120, "IMU Gyroscope", "%d deg" },
         },
-        { { "Buttons", "D-Pad", "Shake" }, { "Point", "Tilt" }, { "Swing", "Nunchuk Stick", "Nunchuk" } },
+        { { "Buttons", "D-Pad", "Shake" }, { "Point", "Tilt" }, { "Swing", "Nunchuk Stick", "Nunchuk" },
+          { "IMU Accelerometer", "IMU Gyroscope" } },
         Defaults,
     };
     return k;
@@ -139,5 +169,21 @@ bool WiiMapping_Read(int chan, WiiMapped& out)
     out.nunShake = v("nun_shake") > 0.5f;
     out.pointSpeed = Mapping_Setting(k, m, "point_speed");
     out.tiltMax = Mapping_Setting(k, m, "tilt_max");
+    // real motion: a real accelerometer always reads about 1 g (gravity), so anything well
+    // above nothing means one is there. In the remote's own axes: +X is its left side (a
+    // remote rolled to the right reads +X, as the built-in tilt makes it), +Y where it points,
+    // +Z out of its buttons (1 g lying still)
+    out.accelX = v("imu_accel_left") - v("imu_accel_right");
+    out.accelY = v("imu_accel_forward") - v("imu_accel_backward");
+    out.accelZ = v("imu_accel_up") - v("imu_accel_down");
+    out.imu = out.accelX * out.accelX + out.accelY * out.accelY + out.accelZ * out.accelZ > 0.3f * 0.3f;
+    out.gyroPitch = v("imu_gyro_pitch_up") - v("imu_gyro_pitch_down");
+    out.gyroYaw = v("imu_gyro_yaw_right") - v("imu_gyro_yaw_left");
+    // (a gyroscope reads 0 while it's still, so it can't tell it's there: it counts along with
+    // the accelerometer, which comes from the same controller)
+    out.gyro = out.imu;
+    out.imuPoint = Mapping_Setting(k, m, "imu_point") != 0;
+    out.imuRange = Mapping_Setting(k, m, "imu_range");
+    out.recenter = v("imu_recenter") > 0.5f;
     return true;
 }

@@ -11,6 +11,7 @@
 #include "hub_game.h"
 #include "../input/wiimote_real.h"
 #include "../input/gc_adapter.h"
+#include "../input/dsu_client.h"
 #include "../config.h"
 #include "../platform/bluetooth.h"
 #include "../platform/platform.h"
@@ -549,6 +550,50 @@ void WiiSection()
     ImGui::TextDisabled("A DolphinBar (mode 4) or a remote paired in the system's Bluetooth settings works too.");
     ImGui::PopID();
 }
+
+// Alternate input sources, as Dolphin's: the DSU client (input/dsu_client.h), for motion from
+// DS4Windows, BetterJoy, a phone app ... Its controllers show up as devices "DSU 1".. in the
+// mapping windows; a Wii Remote's IMU groups take their motion from "DSU <its number>" by
+// default.
+void DsuSection()
+{
+    ImGui::SeparatorText("Alternate Input Sources");
+    ImGui::PushID("dsu");
+    bool changed = ImGui::Checkbox("DSU client (motion)", &g_config.dsuEnabled);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Motion, buttons and sticks from a DSU (\"cemuhook\") server: DS4Windows, BetterJoy, "
+                          "SteamDeckGyroDSU, a phone app ...\nIts controllers are the devices DSU 1, DSU 2, ... in the "
+                          "mapping windows: a Wii Remote with its own mapping takes real motion from them (its IMU "
+                          "groups; Default binds DSU <remote number>).");
+    ImGui::SameLine();
+    static char servers[256] = {};
+    static bool loaded = false;
+    if (!loaded)
+    {
+        loaded = true;
+        snprintf(servers, sizeof(servers), "%s", g_config.dsuServers.c_str());
+    }
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+    ImGui::BeginDisabled(!g_config.dsuEnabled);
+    if (ImGui::InputText("Servers", servers, sizeof(servers), ImGuiInputTextFlags_EnterReturnsTrue) ||
+        ImGui::IsItemDeactivatedAfterEdit())
+    {
+        g_config.dsuServers = servers;
+        changed = true;
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("address:port of each server, ; between (the usual one on this PC: 127.0.0.1:26760; a phone: "
+                          "its address on the network)");
+    ImGui::EndDisabled();
+    if (changed)
+    {
+        Config_Save();
+        HubGame_SettingsChanged();   // (a playing game listens to the same servers)
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", DsuClient_Status().c_str());
+    ImGui::PopID();
+}
 }   // namespace
 
 void ControllersUI_OpenHotkeys()
@@ -573,6 +618,8 @@ void ControllersUI_Draw(bool* open)
     (void)once;
     // the keyboard counts as a device while these windows are up (the launcher is in front)
     Devices_SetLauncherFocused(*open || s_mapKind);
+    // the DSU servers' controllers are devices here too, while these windows are up
+    if (*open || s_mapKind) DsuClient_Configure(g_config.dsuEnabled, g_config.dsuServers);
     if (*open)
     {
         const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -585,6 +632,8 @@ void ControllersUI_Draw(bool* open)
             GameCubeSection();
             ImGui::Spacing();
             WiiSection();
+            ImGui::Spacing();
+            DsuSection();
         }
         ImGui::End();
     }

@@ -127,6 +127,8 @@ std::string Config_Text(const Config& c)
     s += std::format("remote_speaker = {}\n", Bool(c.remoteSpeaker));
     s += "; keep looking for real Wii Remotes in pairing mode while a player set to one has none\n";
     s += std::format("wiimote_scan = {}\n", Bool(c.wiimoteScan));
+    s += "; DSU (cemuhook) motion: listen to these servers, host:port with ; between\n";
+    s += std::format("dsu_enabled = {}\ndsu_servers = {}\n", Bool(c.dsuEnabled), c.dsuServers);
     s += "; what each controller is to the game: auto (GameCube controller where the game\n";
     s += "; supports one, else Wii Remote), gamecube, wiiremote (Wii Remote + Nunchuk emulated\n";
     s += "; from this controller), realwiiremote (a real Wii Remote: Bluetooth or DolphinBar), none,\n";
@@ -373,6 +375,8 @@ static void ParseFile(const std::string& path, Config& c)
             if (key == "rumble") c.rumble = ParseBool(val);
             if (key == "remote_speaker") c.remoteSpeaker = ParseBool(val);
             if (key == "wiimote_scan") c.wiimoteScan = ParseBool(val);
+            if (key == "dsu_enabled") c.dsuEnabled = ParseBool(val);
+            if (key == "dsu_servers") c.dsuServers = val;
             for (int i = 0; i < 4; i++)
                 if (key == std::format("controller{}", i + 1))
                     for (int t = 0; t < 6; t++)

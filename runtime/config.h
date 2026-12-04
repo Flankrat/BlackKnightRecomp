@@ -56,6 +56,10 @@ struct Config
     // look for real Wii Remotes in pairing mode every few seconds while a player set to Real
     // Wii Remote has none (Dolphin's "Continuous Scanning", input/wiimote_real.cpp)
     bool wiimoteScan = false;
+    // DSU client (input/dsu_client.h), as Dolphin's Alternate Input Sources: listen to these
+    // servers ("host:port", ';' between) for motion controllers
+    bool dsuEnabled = false;
+    std::string dsuServers = "127.0.0.1:26760";
     // what each PC controller (player 1-4) is to the game: 0 auto (a GameCube controller
     // in games that read one, else a Wii Remote + Nunchuk), 1 GameCube controller,
     // 2 Wii Remote + Nunchuk emulated from this controller, 3 a real Wii Remote

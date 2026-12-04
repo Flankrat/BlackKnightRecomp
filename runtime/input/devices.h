@@ -1,8 +1,11 @@
 // The input devices that controller mappings read, as Dolphin's ControllerInterface: each PC
 // controller in a player slot ("Pad 1" .. "Pad 4", platform/input.h), and the keyboard with
-// the mouse buttons ("Keyboard"). Every device has named inputs, each read as 0..1: a button,
-// one half of a stick axis ("Left X+", "Left X-"), a trigger. A mapping (input/gc_mapping.h)
-// says which of them drive each button and stick of an emulated controller.
+// the mouse buttons ("Keyboard"), and each controller a DSU server sends ("DSU 1".., with its
+// motion: input/dsu_client.h). Every device has named inputs, each read as 0..1: a button,
+// one half of a stick axis ("Left X+", "Left X-"), a trigger; a DSU controller's motion
+// inputs ("Accel Up", "Gyro Yaw Right", ...) read in g and degrees per second instead. A
+// mapping (input/gc_mapping.h) says which of them drive each button and stick of an emulated
+// controller.
 #pragma once
 
 #include <string>
