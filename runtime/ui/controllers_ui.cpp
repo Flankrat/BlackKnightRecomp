@@ -1,7 +1,11 @@
-// Options > Controllers and the GameCube controller mapping window (controllers_ui.h).
+// Options > Controllers and the controller mapping windows (controllers_ui.h). One window
+// draws any kind of controller (input/mapping.h): its groups in the kind's columns, a row per
+// control, a stick view for groups that are sticks and the kind's settings in their groups.
 #include "controllers_ui.h"
 #include "../input/devices.h"
 #include "../input/gc_mapping.h"
+#include "../input/mapping.h"
+#include "../input/wii_mapping.h"
 
 #include <imgui.h>
 
@@ -14,7 +18,8 @@
 
 namespace
 {
-int s_mapPort = -1;                  // the port whose mapping window is open (-1: none)
+const ControllerKind* s_mapKind = nullptr;   // the kind whose mapping window is open (nullptr: none)
+int s_mapPort = -1;                  // ... and its port
 int s_detect = -1;                   // the control waiting for "press an input" (-1: none)
 bool s_detectAdd = false;            // ... added to its bindings instead of replacing them
 double s_detectUntil = 0;            // when waiting gives up
@@ -22,7 +27,7 @@ char s_profileName[64] = {};         // the profile name box
 bool s_allDevices = false;           // detect on every device, not only the controller's (Dolphin's "All Devices")
 
 // Starts "press an input" for a control: on the controller's device, or every device
-void StartDetect(const GcMapping& m, int control, bool add)
+void StartDetect(const Mapping& m, int control, bool add)
 {
     s_detect = control;
     s_detectAdd = add;
@@ -31,80 +36,136 @@ void StartDetect(const GcMapping& m, int control, bool add)
 }
 
 // A control's bindings as one line ("Pad 1:A | Keyboard:SPACE"), or a dash when unbound
-std::string BindText(const GcMapping& m, GcControl c)
+std::string BindText(const Mapping& m, int c)
 {
     std::string s;
-    for (const std::string& b : m.bind[(int)c]) s += (s.empty() ? "" : " | ") + b;
+    for (const std::string& b : m.bind[c]) s += (s.empty() ? "" : " | ") + b;
     return s.empty() ? "-" : s;
 }
 
 // One control's row: its name, its bindings (click: press a new input; right-click: clear,
 // add another), and a bar with its value now
-void ControlRow(int port, GcMapping& m, GcControl c)
+void ControlRow(const ControllerKind& k, int port, Mapping& m, int c)
 {
-    ImGui::PushID((int)c);
-    ImGui::TextUnformatted(GcControl_Name(c));
+    ImGui::PushID(c);
+    ImGui::TextUnformatted(k.controls[c].name);
     ImGui::SameLine(ImGui::GetFontSize() * 5);
-    bool waiting = s_detect == (int)c;
+    bool waiting = s_detect == c;
     std::string label = waiting ? std::format("Press an input... ({:.0f})", std::max(0.0, s_detectUntil - ImGui::GetTime())) : BindText(m, c);
     if (ImGui::Button((label + "###bind").c_str(), ImVec2(ImGui::GetFontSize() * 9, 0)) && !waiting)
-        StartDetect(m, (int)c, false);
+        StartDetect(m, c, false);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s\nClick, then press the button or move the stick for it (hold several together for a "
                           "combination).\nRight-click: add another input or clear.", BindText(m, c).c_str());
     if (ImGui::BeginPopupContextItem("bindmenu"))
     {
-        if (ImGui::MenuItem("Add another input")) StartDetect(m, (int)c, true);
+        if (ImGui::MenuItem("Add another input")) StartDetect(m, c, true);
         if (ImGui::MenuItem("Clear"))
         {
-            m.bind[(int)c].clear();
-            GcMapping_Save(port);
+            m.bind[c].clear();
+            Mapping_Save(k, port);
         }
         ImGui::EndPopup();
     }
     ImGui::SameLine();
     // how far it is pressed now
-    float v = GcMapping_Value(m, c);
-    ImGui::ProgressBar(v, ImVec2(ImGui::GetFontSize() * 3, ImGui::GetFontSize() * 0.6f), "");
+    ImGui::ProgressBar(Mapping_Value(m, c), ImVec2(ImGui::GetFontSize() * 3, ImGui::GetFontSize() * 0.6f), "");
     ImGui::PopID();
 }
 
-// A stick as the game would get it: a circle with the dead zone and a dot at the position
-void StickView(const GcMapping& m, bool cStick)
+// Whether a group gets a stick view: it moves like a stick (Left and Right controls: a stick,
+// tilt, the pointer) and has a setting (dead zone, speed, most tilt) to see it against. The
+// D-pad has no settings, so it is shown as buttons.
+bool IsStick(const ControllerKind& k, const char* group)
 {
+    bool l = false, r = false, set = false;
+    for (const MapControl& c : k.controls)
+        if (!strcmp(c.group, group)) { l |= !strcmp(c.name, "Left"); r |= !strcmp(c.name, "Right"); }
+    for (const MapSetting& st : k.settings) set |= !strcmp(st.group, group);
+    return l && r && set;
+}
+
+// A group's dead zone setting ("" when it has none)
+const char* DeadZoneKey(const ControllerKind& k, const char* group)
+{
+    for (const MapSetting& s : k.settings)
+        if (!strcmp(s.group, group) && strstr(s.key, "dead_zone")) return s.key;
+    return "";
+}
+
+// A stick as the game would get it: a circle with the dead zone and a dot at the position
+void StickView(const ControllerKind& k, const Mapping& m, const char* group)
+{
+    const char* dzKey = DeadZoneKey(k, group);
+    int dz = *dzKey ? Mapping_Setting(k, m, dzKey) : 0;
     float x, y;
-    GcMapping_Stick(m, cStick, x, y);
+    Mapping_Stick(k, m, group, dz, x, y);
     float size = ImGui::GetFontSize() * 4;
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImVec2 c(p.x + size * 0.5f, p.y + size * 0.5f);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float r = size * 0.45f;
     dl->AddCircleFilled(c, r, ImGui::GetColorU32(ImGuiCol_FrameBg), 32);
-    dl->AddCircle(c, r * (cStick ? m.cDeadZone : m.mainDeadZone) / 100.0f, ImGui::GetColorU32(ImGuiCol_TextDisabled), 24);
+    if (dz > 0) dl->AddCircle(c, r * dz / 100.0f, ImGui::GetColorU32(ImGuiCol_TextDisabled), 24);
     dl->AddCircleFilled(ImVec2(c.x + x * r, c.y - y * r), size * 0.06f, ImGui::GetColorU32(ImGuiCol_CheckMark), 12);
     ImGui::Dummy(ImVec2(size, size));
 }
 
-// A group of controls under its name
-void Group(int port, GcMapping& m, const char* group)
+// A group's settings as sliders
+void GroupSettings(const ControllerKind& k, int port, Mapping& m, const char* group)
+{
+    for (const MapSetting& s : k.settings)
+    {
+        if (strcmp(s.group, group)) continue;
+        ImGui::TextDisabled("%s", s.label);
+        int v = Mapping_Setting(k, m, s.key);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
+        if (ImGui::SliderInt((std::string("##") + s.key).c_str(), &v, s.min, s.max, s.format))
+        {
+            m.setting[s.key] = v;
+            Mapping_Save(k, port);
+        }
+    }
+}
+
+// A group of controls under its name; a stick group with its view and settings beside it
+void Group(const ControllerKind& k, int port, Mapping& m, const char* group)
 {
     ImGui::SeparatorText(group);
-    for (int i = 0; i < (int)GcControl::Count; i++)
-        if (!strcmp(GcControl_Group((GcControl)i), group)) ControlRow(port, m, (GcControl)i);
+    for (int i = 0; i < (int)k.controls.size(); i++)
+        if (!strcmp(k.controls[i].group, group)) ControlRow(k, port, m, i);
+    if (IsStick(k, group))
+    {
+        StickView(k, m, group);
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+        GroupSettings(k, port, m, group);
+        ImGui::EndGroup();
+    }
+    else
+        GroupSettings(k, port, m, group);
+}
+
+void CloseMapping()
+{
+    s_mapKind = nullptr;
+    s_mapPort = -1;
+    s_detect = -1;
 }
 
 // The mapping window of one port
 void MappingWindow()
 {
-    if (s_mapPort < 0) return;
+    if (!s_mapKind) return;
+    const ControllerKind& k = *s_mapKind;
     int port = s_mapPort;
-    GcMapping& m = GcMapping_Port(port);
+    Mapping& m = Mapping_Port(k, port);
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing,
                             ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowBgAlpha(1.0f);
     bool open = true;
-    std::string title = std::format("GameCube Controller {}###gcmap", port + 1);
+    std::string title = std::format("{} {}###ctlmap", k.title, port + 1);
     // sized to what it holds (no scroll bar), with rows a little tighter than elsewhere so the
     // whole controller fits on a small screen too (1280x800, Steam Deck)
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 2.0f));
@@ -131,7 +192,7 @@ void MappingWindow()
                 if (!s_detectAdd) b.clear();
                 if (std::find(b.begin(), b.end(), alt) == b.end()) b.push_back(alt);
                 m.custom = true;
-                GcMapping_Save(port);
+                Mapping_Save(k, port);
                 s_detect = -1;
             }
         }
@@ -149,7 +210,7 @@ void MappingWindow()
                 if (ImGui::Selectable(Devices_Describe(d).c_str(), d == m.device) && d != m.device)
                 {
                     m.device = d;
-                    GcMapping_Save(port);
+                    Mapping_Save(k, port);
                 }
             ImGui::EndCombo();
         }
@@ -163,7 +224,7 @@ void MappingWindow()
         if (ImGui::Checkbox("Use this mapping", &custom))
         {
             m.custom = custom;
-            GcMapping_Save(port);
+            Mapping_Save(k, port);
         }
         ImGui::SameLine();
         ImGui::TextDisabled(custom ? "(the game reads this controller through the mapping below)"
@@ -171,108 +232,100 @@ void MappingWindow()
         ImGui::SameLine();
         if (ImGui::Button("Default"))
         {
-            GcMapping d = GcMapping_Default(port, m.device);
+            Mapping d = Mapping_Default(k, port, m.device);
             d.custom = m.custom;
             m = d;
-            GcMapping_Save(port);
+            Mapping_Save(k, port);
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The device's default layout: a controller as a GameCube controller, or Dolphin's keyboard keys.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The device's default layout: a controller's buttons and sticks, or Dolphin's keyboard keys.");
         ImGui::SameLine();
         if (ImGui::Button("Clear all"))
         {
             for (auto& b : m.bind) b.clear();
-            GcMapping_Save(port);
+            Mapping_Save(k, port);
         }
         // profiles: saved copies of a mapping
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
         ImGui::InputTextWithHint("##profile", "Profile name", s_profileName, sizeof(s_profileName));
         ImGui::SameLine();
-        if (ImGui::Button("Save profile")) GcMapping_SaveProfile(port, s_profileName);
+        if (ImGui::Button("Save profile")) Mapping_SaveProfile(k, port, s_profileName);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
         if (ImGui::BeginCombo("##load", "Load profile"))
         {
-            for (const std::string& p : GcMapping_Profiles())
+            for (const std::string& p : Mapping_Profiles(k))
                 if (ImGui::Selectable(p.c_str()))
                 {
-                    GcMapping_LoadProfile(port, p);
+                    Mapping_LoadProfile(k, port, p);
                     snprintf(s_profileName, sizeof(s_profileName), "%s", p.c_str());
                 }
             ImGui::EndCombo();
         }
         ImGui::Separator();
-        // the groups in two columns (buttons, D-pad and triggers; the two sticks), so the window
-        // fits a small screen without scrolling
-        if (ImGui::BeginTable("groups", 2, ImGuiTableFlags_SizingFixedFit))
+        // the groups in the kind's columns, so the window fits a small screen without scrolling
+        if (ImGui::BeginTable("groups", (int)k.columns.size(), ImGuiTableFlags_SizingFixedFit))
         {
-            ImGui::TableNextColumn();
-            Group(port, m, "Buttons");
-            Group(port, m, "D-Pad");
-            Group(port, m, "Triggers");
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
-            if (ImGui::SliderInt("L/R click at", &m.triggerClick, 50, 100, "%d%%")) GcMapping_Save(port);
-            ImGui::TableNextColumn();
-            Group(port, m, "Main Stick");
-            StickView(m, false);
-            ImGui::SameLine();
-            ImGui::BeginGroup();
-            ImGui::TextDisabled("Dead zone");
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
-            if (ImGui::SliderInt("##deadmain", &m.mainDeadZone, 0, 50, "%d%%")) GcMapping_Save(port);
-            ImGui::EndGroup();
-            Group(port, m, "C-Stick");
-            StickView(m, true);
-            ImGui::SameLine();
-            ImGui::BeginGroup();
-            ImGui::TextDisabled("Dead zone");
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
-            if (ImGui::SliderInt("##deadc", &m.cDeadZone, 0, 50, "%d%%")) GcMapping_Save(port);
-            ImGui::EndGroup();
+            for (const auto& col : k.columns)
+            {
+                ImGui::TableNextColumn();
+                for (const char* g : col) Group(k, port, m, g);
+            }
             ImGui::EndTable();
         }
     }
     ImGui::End();
     ImGui::PopStyleVar(2);
-    if (!open)
+    if (!open) CloseMapping();
+}
+
+// One section of the Controllers window: four ports of a kind, each with its Configure button
+void PortSection(const char* heading, const ControllerKind& k, const char* name, const char* port)
+{
+    ImGui::SeparatorText(heading);
+    ImGui::PushID(k.id);
+    for (int i = 0; i < 4; i++)
     {
-        s_mapPort = -1;
-        s_detect = -1;
+        ImGui::PushID(i);
+        const Mapping& m = Mapping_Port(k, i);
+        ImGui::Text("%s %d", port, i + 1);
+        ImGui::SameLine(ImGui::GetFontSize() * 6);
+        ImGui::TextDisabled("%s (%s)", name, m.custom ? "own mapping" : "built-in mapping");
+        ImGui::SameLine(ImGui::GetFontSize() * 25);
+        if (ImGui::Button("Configure"))
+        {
+            CloseMapping();
+            s_mapKind = &k;
+            s_mapPort = i;
+        }
+        ImGui::PopID();
     }
+    ImGui::PopID();
 }
 }   // namespace
 
 void ControllersUI_Draw(bool* open)
 {
-    // test aid: BKR_UI_GCMAP=<port 1-4> opens that port's mapping window
+    // test aids: BKR_UI_GCMAP / BKR_UI_WIIMAP=<1-4> open that port's mapping window
     static bool once = [] {
-        if (const char* v = getenv("BKR_UI_GCMAP")) s_mapPort = std::clamp(atoi(v), 1, 4) - 1;
+        if (const char* v = getenv("BKR_UI_GCMAP")) { s_mapKind = &GcPad_Kind(); s_mapPort = std::clamp(atoi(v), 1, 4) - 1; }
+        if (const char* v = getenv("BKR_UI_WIIMAP")) { s_mapKind = &Wiimote_Kind(); s_mapPort = std::clamp(atoi(v), 1, 4) - 1; }
         return true;
     }();
     (void)once;
     // the keyboard counts as a device while these windows are up (the launcher is in front)
-    Devices_SetLauncherFocused(*open || s_mapPort >= 0);
+    Devices_SetLauncherFocused(*open || s_mapKind);
     if (*open)
     {
         const ImGuiViewport* vp = ImGui::GetMainViewport();
-        ImGui::SetNextWindowSize(ImVec2(vp->Size.x * 0.5f, 0), ImGuiCond_Appearing);
         ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.3f), ImGuiCond_Appearing,
                                 ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowBgAlpha(1.0f);
         if (ImGui::Begin("Controllers", open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse |
                                                   ImGuiWindowFlags_AlwaysAutoResize))
         {
-            ImGui::SeparatorText("GameCube Controllers");
-            for (int port = 0; port < 4; port++)
-            {
-                ImGui::PushID(port);
-                const GcMapping& m = GcMapping_Port(port);
-                ImGui::Text("Port %d", port + 1);
-                ImGui::SameLine(ImGui::GetFontSize() * 4);
-                ImGui::TextDisabled("%s", m.custom ? "Standard Controller (own mapping)" : "Standard Controller (built-in mapping)");
-                ImGui::SameLine(ImGui::GetFontSize() * 20);
-                if (ImGui::Button("Configure")) s_mapPort = port;
-                ImGui::PopID();
-            }
+            PortSection("GameCube Controllers", GcPad_Kind(), "Standard Controller", "Port");
+            ImGui::Spacing();
+            PortSection("Wii Remotes", Wiimote_Kind(), "Emulated Wii Remote", "Wii Remote");
             ImGui::Spacing();
             ImGui::TextDisabled("What each player's controller is to a game (GameCube controller, Wii Remote, ...) "
                                 "is set in the settings' Input tab.");

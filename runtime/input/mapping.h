@@ -1,0 +1,70 @@
+// Controller mappings, as Dolphin's emulated controller configurations: for each port of a
+// kind of controller (GameCube controller, Wii Remote, ...), which device inputs (devices.h)
+// drive each of its controls. The kinds are described by tables (gc_mapping.cpp,
+// wii_mapping.cpp); this file keeps, loads and saves mappings and reads them.
+//
+// Bindings work as Dolphin's expressions, in a simple form: a control has one or more
+// alternatives (any of them drives it); an alternative is one input or several joined with
+// " & " (all held: a combination); an input is "Input" on the mapping's device or
+// "Device:Input" on another one ("A", "Left X+", "Keyboard:SPACE", "LB & A").
+// Kept in <hub>/controllers/<Kind><N>.ini; named profiles in <hub>/profiles/<Kind>/<name>.ini.
+#pragma once
+
+#include <map>
+#include <string>
+#include <vector>
+
+struct Mapping;
+
+// One control: its name in the window, its key in the file, its group ("Buttons", "D-Pad",
+// "Main Stick", ...). A group whose controls are Up / Down / Left / Right is a stick.
+struct MapControl { const char* name; const char* key; const char* group; };
+// One number setting (a stick's dead zone, ...), shown in its group
+struct MapSetting { const char* key; const char* label; int def, min, max; const char* group; const char* format; };
+
+struct ControllerKind
+{
+    const char* id;                      // file names: "GCPad", "Wiimote"
+    const char* title;                   // window titles: "GameCube Controller", "Wii Remote"
+    std::vector<MapControl> controls;
+    std::vector<MapSetting> settings;
+    // the mapping window's columns, each a list of groups
+    std::vector<std::vector<const char*>> columns;
+    // fills the bindings of a new mapping for its device (m.device): the "Default" button
+    void (*defaults)(Mapping& m, int port);
+};
+
+struct Mapping
+{
+    bool custom = false;                          // this port uses this mapping
+    std::string device;                           // the controller's device ("Pad 1", "Keyboard")
+    std::vector<std::vector<std::string>> bind;   // per control: its alternatives
+    std::map<std::string, int> setting;           // by MapSetting key
+};
+
+// A port's mapping (port 0-3), loaded from its file the first time
+Mapping& Mapping_Port(const ControllerKind& k, int port);
+bool Mapping_Save(const ControllerKind& k, int port);
+// A new mapping for a device ("": the port's own controller, "Pad <port+1>"), with the
+// kind's defaults for that device
+Mapping Mapping_Default(const ControllerKind& k, int port, const std::string& device = "");
+
+// Profiles: saved copies of a mapping, by name
+std::vector<std::string> Mapping_Profiles(const ControllerKind& k);
+bool Mapping_SaveProfile(const ControllerKind& k, int port, const std::string& name);
+bool Mapping_LoadProfile(const ControllerKind& k, int port, const std::string& name);
+
+// A control's index by its file key (-1: none)
+int Mapping_Control(const ControllerKind& k, const char* key);
+// The live value of a control (0..1), by index or by key
+float Mapping_Value(const Mapping& m, int control);
+float Mapping_Value(const ControllerKind& k, const Mapping& m, const char* key);
+// A setting's value (its default when the file doesn't have it)
+int Mapping_Setting(const ControllerKind& k, const Mapping& m, const char* key);
+// A stick group (its Up/Down/Left/Right controls) as -1..1 axes, with a round dead zone in
+// percent (as Dolphin's: what is past it is stretched back to the full range)
+void Mapping_Stick(const ControllerKind& k, const Mapping& m, const char* group, int deadZone, float& x, float& y);
+
+// Whether the game reads mapped controllers now: not while input is scripted (TAS, input
+// scripts keep the built-in controls, reproducible) or the settings overlay has the controller
+bool Mapping_InputActive();

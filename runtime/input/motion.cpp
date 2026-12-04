@@ -6,6 +6,7 @@
 #include "motion.h"
 #include "../game.h"
 #include "gamepad.h"
+#include "wii_mapping.h"
 #include "../kernel/memory.h"
 #include "../platform/window.h"
 
@@ -44,6 +45,10 @@ struct State
     float ptrX = 0.5f, ptrY = 0.5f;   // pointer position 0..1 (right stick / mouse)
     int lastMouseX = -1, lastMouseY = -1;
     float pitch = 0.0f, roll = 0.0f;   // Remote tilt (radians, forward / right), follows the right stick
+    // a remote the player mapped (Options > Controllers, wii_mapping.h): what it does now,
+    // and whether a swing / shake was already under way last step (a new one starts a pulse)
+    bool mapped = false;
+    WiiMapped wm, prevWm;
 };
 
 State s_state[4];
@@ -74,10 +79,41 @@ void Motion_Step(int chan, float dt)
     Gamepad_Poll(chan, s.pad);
     const GamepadState& p = s.pad;
 
+    // a mapped remote: its swing, shake, tilt and pointer come from its mapping (the built-in
+    // sword gestures and right-stick tilt below are for remotes without one)
+    s.prevWm = s.wm;
+    s.mapped = WiiMapping_Read(chan, s.wm);
+    if (s.mapped)
+    {
+        const WiiMapped& w = s.wm;
+        // a swing: an acceleration pulse in the direction held, when it starts
+        float sw = std::sqrt(w.swingX * w.swingX + w.swingY * w.swingY + w.swingZ * w.swingZ);
+        float prevSw = std::sqrt(s.prevWm.swingX * s.prevWm.swingX + s.prevWm.swingY * s.prevWm.swingY +
+                                 s.prevWm.swingZ * s.prevWm.swingZ);
+        if (sw > 0.5f && prevSw <= 0.5f)
+            StartPulse(s.remote, w.swingX * 3.5f / sw, w.swingY * 3.5f / sw, w.swingZ * 3.5f / sw, 0.18f);
+        // a shake: side to side pulses while it is held (one every 0.2 s)
+        if (w.shake && s.remote.t < 0.0f)
+        {
+            s.lastSlashDir = -s.lastSlashDir;
+            StartPulse(s.remote, 3.0f * s.lastSlashDir, 0.0f, 1.5f, 0.2f);
+        }
+        if (w.nunShake && s.nunchuk.t < 0.0f) StartPulse(s.nunchuk, 3.0f, 0.0f, 3.0f, 0.2f);
+        // tilt towards what is held, eased as the built-in tilt
+        float maxTilt = w.tiltMax * 3.14159265f / 180.0f;
+        float ease = 1.0f - std::exp(-dt / 0.05f);
+        s.pitch += (w.tiltY * maxTilt - s.pitch) * ease;
+        s.roll += (w.tiltX * maxTilt - s.roll) * ease;
+        // the pointer moves with the Point controls (the mouse below still takes over)
+        float speed = 0.9f * w.pointSpeed / 100.0f;
+        s.ptrX = std::clamp(s.ptrX + w.pointX * dt * speed, 0.0f, 1.0f);
+        s.ptrY = std::clamp(s.ptrY - w.pointY * dt * speed, 0.0f, 1.0f);
+    }
+
     // Sword gestures as acceleration pulses, for games with the "sword" motion profile
     // (recipes/<console>/<game>/recipe.json, Black Knight); other games get only tilt and the pointer
     const GameInfo* game = Game_Current();
-    if (game && strcmp(game->motionProfile, "sword") == 0)
+    if (!s.mapped && game && strcmp(game->motionProfile, "sword") == 0)
     {
         // X: slash, alternating direction, or follow the right stick if it is held
         bool xPressed = (p.buttons & PAD_X) && !(s.prevPad.buttons & PAD_X);
@@ -122,14 +158,17 @@ void Motion_Step(int chan, float dt)
     // Right stick held: tilt the Remote (like Dolphin's Tilt input: up to 85 degrees,
     // eased towards the stick so it does not snap); levels out when released.
     // Same directions as the usual Dolphin profile: stick down tilts forward.
-    constexpr float kMaxTilt = 85.0f * 3.14159265f / 180.0f;
-    float ease = 1.0f - std::exp(-dt / 0.05f);
-    s.pitch += (-p.ry * kMaxTilt - s.pitch) * ease;
-    s.roll += (p.rx * kMaxTilt - s.roll) * ease;
+    if (!s.mapped)
+    {
+        constexpr float kMaxTilt = 85.0f * 3.14159265f / 180.0f;
+        float ease = 1.0f - std::exp(-dt / 0.05f);
+        s.pitch += (-p.ry * kMaxTilt - s.pitch) * ease;
+        s.roll += (p.rx * kMaxTilt - s.roll) * ease;
 
-    // Pointer: the right stick moves it; moving the mouse inside the window takes over.
-    s.ptrX = std::clamp(s.ptrX + p.rx * dt * 0.9f, 0.0f, 1.0f);
-    s.ptrY = std::clamp(s.ptrY - p.ry * dt * 0.9f, 0.0f, 1.0f);
+        // Pointer: the right stick moves it; moving the mouse inside the window takes over.
+        s.ptrX = std::clamp(s.ptrX + p.rx * dt * 0.9f, 0.0f, 1.0f);
+        s.ptrY = std::clamp(s.ptrY - p.ry * dt * 0.9f, 0.0f, 1.0f);
+    }
     if (chan == 0)
     {
         int mx, my;
@@ -215,6 +254,9 @@ void Motion_FillStatus(int chan, uint32_t st, bool connected)
     if (p.buttons & PAD_DPAD_RIGHT) b |= WPB_RIGHT;
     bool sideways = Motion_Sideways();
     if (sideways) b = SidewaysButtons(p);
+    // a mapped remote: its own buttons (already the remote's: a sideways game's D-pad is the
+    // remote's D-pad, as on Dolphin)
+    if (s.mapped) b = s.wm.buttons;
     Write16(st + 0x00, b);
 
     // gravity as seen by the tilted Remote (as Dolphin computes it): forward tilt moves
@@ -259,6 +301,7 @@ void Motion_FillStatus(int chan, uint32_t st, bool connected)
     Write16(st + 0x2A, (uint16_t)(int16_t)(int)(s.nunchuk.ax * nk * G));
     Write16(st + 0x2C, (uint16_t)(int16_t)0);
     Write16(st + 0x2E, (uint16_t)(int16_t)(G + (int)(s.nunchuk.az * nk * G)));
-    Write8(st + 0x30, (uint8_t)(int8_t)std::clamp((int)std::lround(p.lx * 100.0f), -127, 127));
-    Write8(st + 0x31, (uint8_t)(int8_t)std::clamp((int)std::lround(p.ly * 100.0f), -127, 127));
+    float nx = s.mapped ? s.wm.nunX : p.lx, ny = s.mapped ? s.wm.nunY : p.ly;
+    Write8(st + 0x30, (uint8_t)(int8_t)std::clamp((int)std::lround(nx * 100.0f), -127, 127));
+    Write8(st + 0x31, (uint8_t)(int8_t)std::clamp((int)std::lround(ny * 100.0f), -127, 127));
 }
