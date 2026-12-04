@@ -264,13 +264,19 @@ GameListAction GameList_Draw(const std::vector<GameListEntry>& entries, int curr
         return act;
     }
 
-    // grid: tiles sorted by title, as many per row as fit
+    // grid, like Dolphin's: the picture with the title under it, tiles sorted by title. As many
+    // tiles per row as fit at their smallest width, then widened so the row fills the space.
     std::stable_sort(shown.begin(), shown.end(), [&](int a, int b) { return entries[a].title < entries[b].title; });
     ImGui::BeginChild("grid", ImVec2(width, height), ImGuiChildFlags_NavFlattened);
     const float fs = ImGui::GetFontSize();
-    const ImVec2 tile(fs * 17, fs * 6.5f);
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    int perRow = std::max(1, (int)((ImGui::GetContentRegionAvail().x + spacing) / (tile.x + spacing)));
+    const float minW = fs * 9.0f;
+    float avail = ImGui::GetContentRegionAvail().x;
+    int perRow = std::max(1, (int)((avail + spacing) / (minW + spacing)));
+    float tileW = std::max(minW, (avail - spacing * (perRow - 1)) / perRow);
+    const float pad = fs * 0.35f;
+    const float picH = (tileW - 2 * pad) * 0.5f;   // a 2:1 box: banners (3:1) and channel icons (4:3) both fit
+    const float tileH = pad + picH + pad + fs * 2.3f + fs * 1.1f + pad;   // picture, 2 title lines, status line
     for (int n = 0; n < (int)shown.size(); n++)
     {
         int i = shown[n];
@@ -278,7 +284,7 @@ GameListAction GameList_Draw(const std::vector<GameListEntry>& entries, int curr
         ImGui::PushID(i);
         if (n % perRow) ImGui::SameLine();
         ImVec2 pos = ImGui::GetCursorScreenPos();
-        if (ImGui::Selectable("##tile", i == current, ImGuiSelectableFlags_AllowDoubleClick, tile))
+        if (ImGui::Selectable("##tile", i == current, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(tileW, tileH)))
         {
             act.selected = i;
             if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) act.activated = i;
@@ -286,27 +292,46 @@ GameListAction GameList_Draw(const std::vector<GameListEntry>& entries, int curr
         if (i == current && focusCurrent) ImGui::SetKeyboardFocusHere(-1);
         if (ImGui::IsItemFocused() && i != current && act.selected < 0 && ImGui::GetIO().NavVisible) act.selected = i;
         ContextMenu(i, act);
-        // the tile's text, drawn over the selectable: title (wrapped), then console and region
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddRect(pos, ImVec2(pos.x + tile.x, pos.y + tile.y), ImGui::GetColorU32(ImGuiCol_Border), 4.0f);
-        float pad = fs * 0.5f;
-        float pic = tile.y - 2 * pad;   // the picture: a square on the left
+        // the picture, centred in its box (a dim box when there is none yet)
+        ImVec2 box0(pos.x + pad, pos.y + pad), box1(pos.x + tileW - pad, pos.y + pad + picH);
         ImVec2 picSize;
         if (ImTextureID tex = e.icon.empty() ? ImTextureID{} : UiImage_Get(e.icon, &picSize))
         {
-            ImVec2 a, b;
-            FitRect(ImVec2(pos.x + pad, pos.y + pad), pic, picSize, a, b);
-            dl->AddImage(tex, a, b);
+            float s = std::min((box1.x - box0.x) / picSize.x, (box1.y - box0.y) / picSize.y);
+            ImVec2 d(picSize.x * s, picSize.y * s);
+            ImVec2 a(box0.x + (box1.x - box0.x - d.x) * 0.5f, box0.y + (box1.y - box0.y - d.y) * 0.5f);
+            dl->AddImage(tex, a, ImVec2(a.x + d.x, a.y + d.y));
         }
         else
-            dl->AddRectFilled(ImVec2(pos.x + pad, pos.y + pad), ImVec2(pos.x + pad + pic, pos.y + pad + pic),
-                              ImGui::GetColorU32(ImGuiCol_FrameBg), 4.0f);
-        float tx = pos.x + 2 * pad + pic;
-        dl->AddText(nullptr, 0, ImVec2(tx, pos.y + pad), ImGui::GetColorU32(ImGuiCol_Text), e.title.c_str(), nullptr,
-                    pos.x + tile.x - pad - tx);
-        dl->AddText(ImVec2(tx, pos.y + tile.y - fs * 2.6f), ImGui::GetColorU32(ConsoleColor(e.console)),
-                    (e.console + "  " + e.region).c_str());
-        dl->AddText(ImVec2(tx, pos.y + tile.y - fs * 1.4f), ImGui::GetColorU32(StatusColor(e)), e.status.c_str());
+        {
+            dl->AddRectFilled(box0, box1, ImGui::GetColorU32(ImGuiCol_FrameBg), 4.0f);
+            // the console's name in its colour, so a picture-less tile still says what it is
+            ImVec2 ts = ImGui::CalcTextSize(e.console.c_str());
+            dl->AddText(ImVec2((box0.x + box1.x - ts.x) * 0.5f, (box0.y + box1.y - ts.y) * 0.5f),
+                        ImGui::GetColorU32(ConsoleColor(e.console)), e.console.c_str());
+        }
+        // the title under it: up to two lines, centred, cut at the tile's edge
+        float textW = tileW - 2 * pad;
+        float ty = box1.y + pad;
+        ImGui::PushClipRect(ImVec2(pos.x, ty), ImVec2(pos.x + tileW, ty + fs * 2.3f), true);
+        const char* t = e.title.c_str();
+        const char* end = t + e.title.size();
+        ImFont* font = ImGui::GetFont();
+        for (int line = 0; line < 2 && t < end; line++)
+        {
+            const char* lineEnd = font->CalcWordWrapPosition(fs, t, end, textW);
+            if (lineEnd == t) lineEnd = t + 1;
+            ImVec2 ls = ImGui::CalcTextSize(t, lineEnd);
+            dl->AddText(ImVec2(pos.x + (tileW - ls.x) * 0.5f, ty + line * fs * 1.15f), ImGui::GetColorU32(ImGuiCol_Text), t, lineEnd);
+            t = lineEnd;
+            while (t < end && *t == ' ') t++;
+        }
+        ImGui::PopClipRect();
+        // its status, small and coloured (console colour dot first)
+        float sy = ty + fs * 2.3f;
+        dl->AddCircleFilled(ImVec2(pos.x + pad + fs * 0.3f, sy + fs * 0.5f), fs * 0.25f, ImGui::GetColorU32(ConsoleColor(e.console)));
+        dl->AddText(ImVec2(pos.x + pad + fs * 0.8f, sy), ImGui::GetColorU32(StatusColor(e)), e.status.c_str());
         ImGui::PopID();
     }
     if (shown.empty()) ImGui::TextDisabled("No games match.");

@@ -1197,7 +1197,8 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
             // Dolphin's layout: toolbar, the game list, and the chosen game's details beside it
             DrawToolbar(st, play, isoPath);
             float h = ImGui::GetContentRegionAvail().y - bottom;
-            float listW = ImGui::GetContentRegionAvail().x * 0.52f;
+            // (the grid gets more of the width: several tiles per row, as in Dolphin's)
+            float listW = ImGui::GetContentRegionAvail().x * (st.view == GameListView::Grid ? 0.64f : 0.52f);
             ImGui::BeginChild("library", ImVec2(listW, h), ImGuiChildFlags_NavFlattened);
             DrawLibrary(st, play);
             ImGui::EndChild();

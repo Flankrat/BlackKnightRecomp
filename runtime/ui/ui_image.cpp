@@ -14,6 +14,8 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+#include <algorithm>
+#include <cstring>
 
 namespace
 {
@@ -33,6 +35,26 @@ std::map<std::string, std::shared_ptr<Image>> s_images;
 std::deque<std::string> s_queue;
 bool s_worker = false;
 ID3D11Device* s_device = nullptr;   // UI thread only
+
+// Cuts the fully (nearly) transparent rows and columns around a picture's content
+void TrimTransparent(uint32_t& w, uint32_t& h, std::vector<uint8_t>& rgba)
+{
+    uint32_t x0 = w, y0 = h, x1 = 0, y1 = 0;
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = 0; x < w; x++)
+            if (rgba[((size_t)y * w + x) * 4 + 3] > 8)
+            {
+                x0 = std::min(x0, x); x1 = std::max(x1, x + 1);
+                y0 = std::min(y0, y); y1 = std::max(y1, y + 1);
+            }
+    if (x0 >= x1 || y0 >= y1 || (x0 == 0 && y0 == 0 && x1 == w && y1 == h)) return;   // empty or nothing to cut
+    std::vector<uint8_t> out((size_t)(x1 - x0) * (y1 - y0) * 4);
+    for (uint32_t y = y0; y < y1; y++)
+        memcpy(&out[(size_t)(y - y0) * (x1 - x0) * 4], &rgba[((size_t)y * w + x0) * 4], (size_t)(x1 - x0) * 4);
+    w = x1 - x0;
+    h = y1 - y0;
+    rgba = std::move(out);
+}
 
 void Worker()
 {
@@ -80,6 +102,9 @@ void Worker()
         else
             got = Http_Get(url, body, error);
         bool ok = got && (raw || Image_Decode(body.data(), body.size(), w, h, rgba));
+        // a picture on this PC (the game list's): fully transparent borders cut off, so it fills
+        // its box (tools/game_icon.py centres banners in a square with transparent sides)
+        if (ok && url.rfind("file:", 0) == 0) TrimTransparent(w, h, rgba);
         if (!ok) LOG_DEBUG("ui image {}: {}", url, error.empty() ? "cannot decode" : error);
         std::lock_guard lk(s_mutex);
         img->rgba = std::move(rgba);
