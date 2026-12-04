@@ -73,17 +73,6 @@ const char* RegionOf(const std::string& id)
     }
 }
 
-// Where a picture of size `size` goes in a box at pos (box x box), keeping its proportions
-// (GameCube banners are 3:1, built games' icons square)
-void FitRect(ImVec2 pos, float box, ImVec2 size, ImVec2& a, ImVec2& b)
-{
-    float s = (size.x > 0 && size.y > 0) ? std::min(box / size.x, box / size.y) : 1.0f;
-    ImVec2 d(size.x * s, size.y * s);
-    if (size.x <= 0 || size.y <= 0) d = ImVec2(box, box);
-    a = ImVec2(pos.x + (box - d.x) * 0.5f, pos.y + (box - d.y) * 0.5f);
-    b = ImVec2(a.x + d.x, a.y + d.y);
-}
-
 // The right-click menu of a game (both views)
 void ContextMenu(int index, GameListAction& act)
 {
@@ -184,8 +173,10 @@ GameListAction GameList_Draw(const std::vector<GameListEntry>& entries, int curr
         ImGui::TableSetupScrollFreeze(0, 1);
         // the title takes what the fixed-width columns leave
         auto fixed = [](const char* widest) { return ImGui::CalcTextSize(widest).x + ImGui::GetStyle().CellPadding.x * 2; };
-        const float iconSize = ImGui::GetFontSize() * 2.2f;
-        ImGui::TableSetupColumn("##icon", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort, iconSize);
+        // the banner column, as Dolphin's list: 3:1, the GameCube banner's shape
+        const float iconSize = ImGui::GetFontSize() * 2.0f;   // row height
+        const float iconW = iconSize * 3.0f;
+        ImGui::TableSetupColumn("##icon", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort, iconW);
         ImGui::TableSetupColumn("Title", ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Console", ImGuiTableColumnFlags_WidthFixed, fixed("Xbox 360 "));
         ImGui::TableSetupColumn("Region", ImGuiTableColumnFlags_WidthFixed, fixed("Project+ "));
@@ -238,11 +229,14 @@ GameListAction GameList_Draw(const std::vector<GameListEntry>& entries, int curr
             ImVec2 picSize;
             if (ImTextureID tex = e.icon.empty() ? ImTextureID{} : UiImage_Get(e.icon, &picSize))
             {
-                ImVec2 a, b;
-                FitRect(ImGui::GetCursorScreenPos(), iconSize, picSize, a, b);
-                ImGui::GetWindowDrawList()->AddImage(tex, a, b);
+                // fitted into the 3:1 cell, centred, a little inset
+                ImVec2 c = ImGui::GetCursorScreenPos();
+                float inset = iconSize * 0.06f, bw = iconW - 2 * inset, bh = iconSize - 2 * inset;
+                float k = std::min(bw / picSize.x, bh / picSize.y);
+                ImVec2 a(c.x + inset + (bw - picSize.x * k) * 0.5f, c.y + inset + (bh - picSize.y * k) * 0.5f);
+                ImGui::GetWindowDrawList()->AddImage(tex, a, ImVec2(a.x + picSize.x * k, a.y + picSize.y * k));
             }
-            ImGui::Dummy(ImVec2(iconSize, iconSize));
+            ImGui::Dummy(ImVec2(iconW, iconSize));
             auto midText = [&](auto&& draw) {
                 // text centred on the taller row
                 ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (iconSize - ImGui::GetTextLineHeight()) * 0.5f);
