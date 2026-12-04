@@ -113,7 +113,9 @@ foreach ($k in "vs_keys.bin", "ps_keys.bin") {
     }
     [IO.File]::WriteAllBytes((Join-Path $dstCache $k), $bytes)   # de-duplicated by the precompile step
 }
-& $exe --precompile-shaders $dstCache
+# (piped: the program is a windowed one, which PowerShell only waits for when its output goes
+# somewhere)
+& $exe --precompile-shaders $dstCache | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "shader precompilation failed" }
 # where the player's games go: the hub (no recipe of its own: several games) gives each game a
 # folder, games\<game>\ (runtime/game_folder.h); a one-game program uses game\<game ID>\

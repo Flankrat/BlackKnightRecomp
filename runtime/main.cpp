@@ -87,6 +87,10 @@ static void RunGame()
 int main(int argc, char** argv)
 {
     Platform_Init(argc, argv);
+    // --console: the log in a console too (the program is a windowed one without a command
+    // prompt; developers who want to watch it live ask for one)
+    for (int i = 1; i < argc; i++)
+        if (std::string(argv[i]) == "--console") Platform_OpenConsole();
     // packaging: fill the shader cache that ships with the exe (no window, no game data)
     if (argc == 3 && std::string(argv[1]) == "--precompile-shaders")
     {
@@ -224,7 +228,13 @@ int main(int argc, char** argv)
     if (!Tas_Active() && !skipLauncher)
     {
         extern bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const std::filesystem::path& installDest);
-        if (!Launcher_Run(dataDir, isoPath, installDest)) return 0;
+        if (!Launcher_Run(dataDir, isoPath, installDest))
+        {
+            // the hub was closed: a clean exit (without this its session marker stayed, and the
+            // next start reported every normal close as "ended without a clean exit")
+            CrashReport_SessionEnd();
+            return 0;
+        }
     }
 
     if (dataDir.empty())

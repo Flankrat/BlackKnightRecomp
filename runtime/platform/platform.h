@@ -19,6 +19,10 @@ void Platform_LogHost();
 // Ends the process at once, without running any cleanup (other threads may be in the
 // middle of something).
 [[noreturn]] void Platform_Terminate(int code);
+// --console: shows the program's output in a console (Windows: the program is a windowed one
+// with none, so players never see a command prompt; the terminal it was started from, else a
+// new one). Elsewhere it does nothing (the output goes where it always did).
+void Platform_OpenConsole();
 // Ends the process the normal way (Windows: ExitProcess).
 [[noreturn]] void Platform_ExitProcess(int code);
 // Starts the game again with the same command line (plus --skip-launcher when asked),

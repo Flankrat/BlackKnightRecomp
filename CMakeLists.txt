@@ -751,7 +751,11 @@ if(MSVC_FRONTEND)
                            $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:RelWithDebInfo>>:/Ob2>)
     target_compile_options(RecompArch PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wno-unused-function>
                            $<$<COMPILE_LANGUAGE:CXX>:-Wno-unused-variable>)
-    target_link_options(RecompArch PRIVATE /STACK:268435456 /SUBSYSTEM:CONSOLE)
+    # a windowed program: no command prompt window opens with it (players don't need one; the
+    # log is in RecompArch.log / RecompArch-hub.log). main() stays the entry point. --console
+    # shows the log in a console again (Platform_OpenConsole); output redirected by whoever
+    # starts it (the hub's game, test scripts) still arrives.
+    target_link_options(RecompArch PRIVATE /STACK:268435456 /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
 endif()
 if(LINUX)
     # MSVC runtime names (compat.h) everywhere; type punning as with MSVC

@@ -60,6 +60,17 @@ void Platform_Terminate(int code)
     for (;;) {}
 }
 
+void Platform_OpenConsole()
+{
+    // the terminal it was started from, else a console of its own; stdout / stderr go there
+    // (unless whoever started it redirected them: then they already go somewhere)
+    if (GetStdHandle(STD_OUTPUT_HANDLE) && GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_UNKNOWN) return;
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) AllocConsole();
+    FILE* f = nullptr;
+    freopen_s(&f, "CONOUT$", "w", stdout);
+    freopen_s(&f, "CONOUT$", "w", stderr);
+}
+
 void Platform_ExitProcess(int code)
 {
     CrashReport_SessionEnd();

@@ -835,7 +835,6 @@ void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
 {
     if (!ImGui::BeginMenuBar()) return;
     bool busy = st.verifying || Building(st);
-    bool ready = st.status == DataStatus::Ok && st.releaseError.empty() && !busy && st.chosenImage.empty();
     if (ImGui::BeginMenu("File"))
     {
         if (ImGui::MenuItem(hub ? "Install a game..." : "Install from disc image...", nullptr, false, !busy))
@@ -874,20 +873,9 @@ void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
         if (ImGui::MenuItem("Open game folder", nullptr, false, st.status != DataStatus::Missing)) Shell_OpenFolder(st.data);
         ImGui::EndMenu();
     }
-    // Dolphin's Emulation menu: the game the hub plays (hub_game.h)
-    if (ImGui::BeginMenu("Emulation"))
-    {
-        bool running = HubGame_Running();
-        if (ImGui::MenuItem("Play", "Enter", false, ready && !running)) play = true;
-        if (ImGui::MenuItem(HubGame_Paused() ? "Resume" : "Pause", nullptr, false, running))
-            HubGame_Send(HubGame_Paused() ? "resume" : "pause");
-        if (ImGui::MenuItem("Stop", nullptr, false, running)) HubGame_Stop();
-        if (ImGui::MenuItem("Reset", nullptr, false, running)) HubGame_Reset();
-        ImGui::Separator();
-        if (ImGui::MenuItem("Toggle Fullscreen", nullptr, false, running)) ToggleGameFullscreen();
-        if (ImGui::MenuItem("Take Screenshot", nullptr, false, running)) HubGame_Send("screenshot");
-        ImGui::EndMenu();
-    }
+    // (no Emulation menu: the toolbar's Play / Pause / Stop / Reset / Fullscreen / Screenshot
+    // buttons and the hotkeys do all of it)
+    (void)play;
     if (hub && ImGui::BeginMenu("Options"))
     {
         // the global settings (a game's Properties > Settings changes it alone)
@@ -926,12 +914,15 @@ void DrawToolbar(State& st, bool& play, const std::string& isoPath)
     }
     else
     {
-        // Dolphin's toolbar: Play, or while a game plays Pause / Stop / Fullscreen / Screenshot
+        // Dolphin's toolbar: Play, or while a game plays Pause / Stop / Reset / Fullscreen /
+        // Screenshot (the hub has no Emulation menu: these are it)
         if (HubGame_Running())
         {
             if (ImGui::Button(HubGame_Paused() ? "Resume" : "Pause")) HubGame_Send(HubGame_Paused() ? "resume" : "pause");
             ImGui::SameLine();
             if (ImGui::Button("Stop")) HubGame_Stop();
+            ImGui::SameLine();
+            if (ImGui::Button("Reset")) HubGame_Reset();
             ImGui::SameLine();
             if (ImGui::Button("Fullscreen")) ToggleGameFullscreen();
             ImGui::SameLine();

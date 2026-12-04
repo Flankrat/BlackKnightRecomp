@@ -96,6 +96,8 @@ void Platform_Terminate(int code)
 
 void Platform_ExitProcess(int code) { Platform_Terminate(code); }
 
+void Platform_OpenConsole() {}   // (output goes to the terminal it was started from already)
+
 void Platform_Restart(bool skipLauncher, bool)
 {
     // Replace the process image (same PID): a child would outlive us, and an AppImage is
