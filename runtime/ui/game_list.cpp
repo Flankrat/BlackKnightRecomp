@@ -167,6 +167,9 @@ std::vector<GameListEntry> GameList_Build(const std::vector<fs::path>& installs,
             // Experimental (a disc nobody has tried yet)
             if (e.experimental && TestedFunctional(e.id)) e.experimental = false;
             e.status = !e.ready ? "Not built yet" : e.experimental ? "Experimental" : "Functional";
+            // played through from start to end: Sonic and the Black Knight, which this project
+            // started from (it was fully playable there already)
+            if (e.ready && g->id && !strcmp(g->id, "blackknight")) e.status = "Playable";
         }
         // its picture: the disc banner / channel icon / title image tools/game_icon.py made
         // when its code or program was built (next to the library, as the window icon uses)

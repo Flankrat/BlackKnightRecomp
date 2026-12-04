@@ -34,9 +34,12 @@ program; see [Playing](#playing)).
 
 ## Games
 
+**Playable**: plays through from start to end. **Functional**: builds, starts and runs in our
+tests (menus, gameplay), but nobody has played it through yet.
+
 | Game | Console | Releases | Status |
 |---|---|---|---|
-| Sonic and the Black Knight | Wii | USA `RENE8P`, Europe `RENP8P`, Japan `RENJ8P` | **Functional**: plays from boot to the end, with a normal controller instead of motion controls |
+| Sonic and the Black Knight | Wii | USA `RENE8P`, Europe `RENP8P`, Japan `RENJ8P` | **Playable** from boot to the end, with a normal controller instead of motion controls |
 | Sonic Riders: Zero Gravity | Wii | USA `RS9E8P` | **Functional**: story races with a controller; Wii Remote and GameCube controller input |
 | Super Paper Mario | Wii | USA `R8PE01` | **Functional**: runs fully recompiled at 60 fps through the opening cutscenes; play-testing in progress |
 | Paper Mario: The Thousand-Year Door | GameCube | USA `G8ME01` | **Functional**: plays from a new file into Rogueport: cutscenes, the stage curtains, the boat flipping around and battles work; play-testing in progress |
