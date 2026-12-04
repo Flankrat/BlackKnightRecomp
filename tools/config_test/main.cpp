@@ -157,6 +157,12 @@ int main()
         std::string text2((std::istreambuf_iterator<char>(f2)), {});
         CHECK(text2.find("frame_rate") == std::string::npos);
         f2.close();
+        // a text setting (a button binding) of the game's own, and back to the global one
+        g_config.bind[0] = "B";
+        CHECK(Config_IsGameOverride(&g_config.bind[0]));
+        CHECK(!Config_IsGameOverride(&g_config.bind[1]));
+        Config_ResetToGlobal(&g_config.bind[0]);
+        CHECK(g_config.bind[0] == Config_Global().bind[0] && !Config_IsGameOverride(&g_config.bind[0]));
         Config_Switch((hub / "config.ini").string());
     }
 

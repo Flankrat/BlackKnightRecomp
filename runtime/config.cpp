@@ -398,3 +398,18 @@ void Config_ResetToGlobal(void* member, size_t size)
     memcpy((char*)&g_config + off, (const char*)&s_global + off, size);
     Config_Save();
 }
+
+bool Config_IsGameOverride(const std::string* member)
+{
+    size_t off;
+    if (!s_layered || !MemberOffset(member, sizeof(std::string), off)) return false;
+    return *member != *(const std::string*)((const char*)&s_global + off);
+}
+
+void Config_ResetToGlobal(std::string* member)
+{
+    size_t off;
+    if (!s_layered || !MemberOffset(member, sizeof(std::string), off)) return;
+    *member = *(const std::string*)((const char*)&s_global + off);
+    Config_Save();
+}

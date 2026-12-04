@@ -90,4 +90,7 @@ const Config& Config_Global();
 bool Config_IsGameOverride(const void* member, size_t size);
 // Puts that setting back to the global value (and saves)
 void Config_ResetToGlobal(void* member, size_t size);
+// The same for a text setting (a button or key binding: a std::string member of g_config)
+bool Config_IsGameOverride(const std::string* member);
+void Config_ResetToGlobal(std::string* member);
 std::string Config_Text(const Config& c);

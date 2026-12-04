@@ -89,6 +89,25 @@ bool GameMark(SettingsHost host, void* member, size_t size, bool needsRestart)
     return reset;
 }
 
+// The same for a text setting (a button or key binding)
+bool GameMarkStr(SettingsHost host, std::string* member)
+{
+    if (!Config_IsGameOverride(member)) return false;
+    ImGui::SameLine();
+    ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "(this game)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Set for this game only; the global setting is in Options > Configuration.");
+    ImGui::SameLine();
+    ImGui::PushID(member);
+    bool reset = ImGui::SmallButton("Use global");
+    ImGui::PopID();
+    if (reset)
+    {
+        Config_ResetToGlobal(member);
+        Changed(host, false);
+    }
+    return reset;
+}
+
 bool Check(SettingsHost host, const char* label, bool& v, bool needsRestart, const char* help)
 {
     std::string l = std::string(label) + RestartTag(host, needsRestart);
@@ -122,7 +141,13 @@ bool Combo(SettingsHost host, const char* label, T& value, const T* values, cons
     Help(help);
     // (a plain value member of the settings: a game's own setting can be marked)
     if constexpr (std::is_arithmetic_v<T> || std::is_enum_v<T>)
+    {
         if (!changed && GameMark(host, &value, sizeof(value), needsRestart)) return false;
+    }
+    else if constexpr (std::is_same_v<T, std::string>)
+    {
+        if (!changed && GameMarkStr(host, &value)) return false;
+    }
     return changed;   // the caller saves (Changed) once the new value is in g_config
 }
 
@@ -390,6 +415,7 @@ void InputTab(SettingsHost host)
                 if (ImGui::Button("Clear")) { c.keys[i] = "NONE"; Changed(host, false); }
                 ImGui::SameLine();
                 ImGui::TextUnformatted(c.keys[i].c_str());
+                GameMarkStr(host, &c.keys[i]);   // (a game's own key binding)
             }
             ImGui::PopID();
         }
