@@ -25,8 +25,12 @@ void Devices_Update();
 // (Window_Focused), or the launcher's while it shows the mapping window (set by the launcher)
 void Devices_SetLauncherFocused(bool focused);
 
-// Detecting an input for a binding (the mapping window's "press a button"): Start, then Poll
-// every frame until it returns true with the first input pressed past halfway after every
-// input had been let go (so the click or button that started it doesn't count)
-void Devices_DetectStart();
-bool Devices_DetectPoll(std::string& device, std::string& input);
+// Detecting inputs for a binding (the mapping window's "press a button"), as Dolphin's
+// ControllerInterface::InputDetector: Start with the devices to listen to (the controller's
+// device, or all of them), then Poll every frame. Every input has to be let go first (so the
+// click or button that started it doesn't count). Inputs pressed past Dolphin's threshold
+// (0.55) are collected until they are all let go again (or 1 s after the first), so several
+// held together come back together, for a combination binding ("A & B").
+struct DetectedInput { std::string device, input; };
+void Devices_DetectStart(const std::vector<std::string>& devices);
+bool Devices_DetectPoll(std::vector<DetectedInput>& found);

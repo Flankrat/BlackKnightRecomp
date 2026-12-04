@@ -19,6 +19,16 @@ int s_detect = -1;                   // the control waiting for "press an input"
 bool s_detectAdd = false;            // ... added to its bindings instead of replacing them
 double s_detectUntil = 0;            // when waiting gives up
 char s_profileName[64] = {};         // the profile name box
+bool s_allDevices = false;           // detect on every device, not only the controller's (Dolphin's "All Devices")
+
+// Starts "press an input" for a control: on the controller's device, or every device
+void StartDetect(const GcMapping& m, int control, bool add)
+{
+    s_detect = control;
+    s_detectAdd = add;
+    s_detectUntil = ImGui::GetTime() + 3.0;   // Dolphin's default input detection time
+    Devices_DetectStart(s_allDevices ? Devices_List() : std::vector<std::string>{ m.device });
+}
 
 // A control's bindings as one line ("Pad 1:A | Keyboard:SPACE"), or a dash when unbound
 std::string BindText(const GcMapping& m, GcControl c)
@@ -38,22 +48,13 @@ void ControlRow(int port, GcMapping& m, GcControl c)
     bool waiting = s_detect == (int)c;
     std::string label = waiting ? std::format("Press an input... ({:.0f})", std::max(0.0, s_detectUntil - ImGui::GetTime())) : BindText(m, c);
     if (ImGui::Button((label + "###bind").c_str(), ImVec2(ImGui::GetFontSize() * 9, 0)) && !waiting)
-    {
-        s_detect = (int)c;
-        s_detectAdd = false;
-        s_detectUntil = ImGui::GetTime() + 4.0;
-        Devices_DetectStart();
-    }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nClick, then press the button or move the stick for it.\nRight-click: add another input or clear.", BindText(m, c).c_str());
+        StartDetect(m, (int)c, false);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s\nClick, then press the button or move the stick for it (hold several together for a "
+                          "combination).\nRight-click: add another input or clear.", BindText(m, c).c_str());
     if (ImGui::BeginPopupContextItem("bindmenu"))
     {
-        if (ImGui::MenuItem("Add another input"))
-        {
-            s_detect = (int)c;
-            s_detectAdd = true;
-            s_detectUntil = ImGui::GetTime() + 4.0;
-            Devices_DetectStart();
-        }
+        if (ImGui::MenuItem("Add another input")) StartDetect(m, (int)c, true);
         if (ImGui::MenuItem("Clear"))
         {
             m.bind[(int)c].clear();
@@ -113,23 +114,50 @@ void MappingWindow()
     if (shown)
     {
         Devices_Update();
-        // waiting for an input: the first one pressed is the new binding (Escape cancels)
+        // waiting for an input: what is pressed is the new binding; inputs held together
+        // make a combination ("LB & A"). Inputs of the controller's own device are written
+        // without it, others as "Device:Input", as Dolphin's expressions. Escape cancels.
         if (s_detect >= 0)
         {
-            std::string dev, in;
+            std::vector<DetectedInput> found;
             if (ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::GetTime() > s_detectUntil)
                 s_detect = -1;
-            else if (Devices_DetectPoll(dev, in))
+            else if (Devices_DetectPoll(found))
             {
+                std::string alt;
+                for (const DetectedInput& x : found)
+                    alt += (alt.empty() ? "" : " & ") + (x.device == m.device ? x.input : x.device + ":" + x.input);
                 auto& b = m.bind[s_detect];
-                std::string one = dev + ":" + in;
                 if (!s_detectAdd) b.clear();
-                if (std::find(b.begin(), b.end(), one) == b.end()) b.push_back(one);
+                if (std::find(b.begin(), b.end(), alt) == b.end()) b.push_back(alt);
                 m.custom = true;
                 GcMapping_Save(port);
                 s_detect = -1;
             }
         }
+        // the controller's device, as Dolphin's "Device" box: bindings without a device name
+        // are its inputs, and detecting listens to it (or to every device)
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Device");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+        if (ImGui::BeginCombo("##device", Devices_Describe(m.device).c_str()))
+        {
+            std::vector<std::string> list = Devices_List();
+            if (std::find(list.begin(), list.end(), m.device) == list.end()) list.insert(list.begin(), m.device);   // (not connected now)
+            for (const std::string& d : list)
+                if (ImGui::Selectable(Devices_Describe(d).c_str(), d == m.device) && d != m.device)
+                {
+                    m.device = d;
+                    GcMapping_Save(port);
+                }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Refresh")) Devices_Update();
+        ImGui::SameLine();
+        ImGui::Checkbox("All devices", &s_allDevices);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Detect inputs on every device, not only this controller's.");
         // the port: its own mapping or the built-in one
         bool custom = m.custom;
         if (ImGui::Checkbox("Use this mapping", &custom))
@@ -143,12 +171,12 @@ void MappingWindow()
         ImGui::SameLine();
         if (ImGui::Button("Default"))
         {
-            GcMapping d = GcMapping_Default(port);
+            GcMapping d = GcMapping_Default(port, m.device);
             d.custom = m.custom;
             m = d;
             GcMapping_Save(port);
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("This port's PC controller laid out like a GameCube controller.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The device's default layout: a controller as a GameCube controller, or Dolphin's keyboard keys.");
         ImGui::SameLine();
         if (ImGui::Button("Clear all"))
         {
@@ -172,9 +200,6 @@ void MappingWindow()
                 }
             ImGui::EndCombo();
         }
-        std::string devs;
-        for (const std::string& d : Devices_List()) devs += (devs.empty() ? "" : ", ") + Devices_Describe(d);
-        ImGui::TextDisabled("Devices: %s", devs.c_str());
         ImGui::Separator();
         // the groups in two columns (buttons, D-pad and triggers; the two sticks), so the window
         // fits a small screen without scrolling

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <format>
 #include <mutex>
@@ -78,8 +79,13 @@ const std::vector<std::string>& KeyNames()
     return names;
 }
 
-// detection: the values when every input had been let go, and whether that happened yet
+// detection (Devices_DetectStart / Poll): the devices listened to, whether everything has been
+// let go yet, what has been pressed so far and when the first press came
+std::vector<std::string> s_detectDevices;
 bool s_detectArmed = false;
+std::vector<DetectedInput> s_detected;
+double s_detectFirst = 0;
+constexpr float kDetectThreshold = 0.55f;   // Dolphin's INPUT_DETECT_THRESHOLD
 }   // namespace
 
 void Devices_Update()
@@ -135,27 +141,50 @@ float Devices_Read(const std::string& device, const std::string& input)
 std::string Devices_Describe(const std::string& device)
 {
     int slot = PadSlot(device);
-    if (slot >= 0) return device + (Pad_PlayStation(slot) ? ": PlayStation controller" : ": controller");
+    if (slot >= 0)
+    {
+        bool on;
+        {
+            std::lock_guard lk(s_mutex);
+            on = s_padOn[slot];
+        }
+        if (!on) return device + " (not connected)";
+        return device + (Pad_PlayStation(slot) ? ": PlayStation controller" : ": controller");
+    }
     if (device == "Keyboard") return "Keyboard and mouse";
     return device;
 }
 
 void Devices_SetLauncherFocused(bool focused) { s_launcherFocused = focused; }
 
-void Devices_DetectStart() { s_detectArmed = false; }
+void Devices_DetectStart(const std::vector<std::string>& devices)
+{
+    s_detectDevices = devices;
+    s_detectArmed = false;
+    s_detected.clear();
+    s_detectFirst = 0;
+}
 
-bool Devices_DetectPoll(std::string& device, std::string& input)
+bool Devices_DetectPoll(std::vector<DetectedInput>& found)
 {
     Devices_Update();
-    // the strongest input now (sticks resting a little off centre don't count: past halfway)
-    std::string bestDev, bestIn;
-    float best = 0.0f, any = 0.0f;
-    for (const std::string& d : Devices_List())
+    double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    float any = 0.0f;
+    bool heldDetected = false;
+    for (const std::string& d : s_detectDevices)
         for (const std::string& in : Devices_Inputs(d))
         {
             float v = Devices_Read(d, in);
             any = std::max(any, v);
-            if (v > best) { best = v; bestDev = d; bestIn = in; }
+            if (!s_detectArmed || v < kDetectThreshold) continue;
+            bool known = std::any_of(s_detected.begin(), s_detected.end(),
+                                     [&](const DetectedInput& x) { return x.device == d && x.input == in; });
+            if (!known)
+            {
+                if (s_detected.empty()) s_detectFirst = now;
+                s_detected.push_back({ d, in });
+            }
+            heldDetected = true;
         }
     // first everything has to be let go (the button or click that started detecting)
     if (!s_detectArmed)
@@ -163,8 +192,12 @@ bool Devices_DetectPoll(std::string& device, std::string& input)
         s_detectArmed = any < 0.3f;
         return false;
     }
-    if (best < 0.5f) return false;
-    device = bestDev;
-    input = bestIn;
+    if (s_detected.empty()) return false;
+    // done when what was pressed is let go again, or a second after the first press (a held
+    // stick or trigger)
+    for (const DetectedInput& x : s_detected)
+        if (Devices_Read(x.device, x.input) >= 0.3f) heldDetected = true;
+    if (heldDetected && now - s_detectFirst < 1.0) return false;
+    found = s_detected;
     return true;
 }

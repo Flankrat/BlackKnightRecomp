@@ -74,10 +74,11 @@ std::string JoinBinds(const std::vector<std::string>& b)
 
 std::string Text(const GcMapping& m, const char* title)
 {
-    std::string s = std::format("; {} (Options > Controllers). Each control: Device:Input, several\n"
-                                "; separated by | (any of them drives it). Devices: Pad 1-4, Keyboard.\n", title);
-    s += std::format("custom = {}\nmain_dead_zone = {}\nc_dead_zone = {}\ntrigger_click = {}\n", m.custom ? "true" : "false",
-                     m.mainDeadZone, m.cDeadZone, m.triggerClick);
+    std::string s = std::format("; {} (Options > Controllers). Each control: inputs of the device below\n"
+                                "; (or Device:Input of another one: Pad 1-4, Keyboard), alternatives separated by |,\n"
+                                "; inputs held together joined with &.\n", title);
+    s += std::format("custom = {}\ndevice = {}\nmain_dead_zone = {}\nc_dead_zone = {}\ntrigger_click = {}\n",
+                     m.custom ? "true" : "false", m.device, m.mainDeadZone, m.cDeadZone, m.triggerClick);
     for (int i = 0; i < (int)GcControl::Count; i++) s += std::format("{} = {}\n", kControls[i].key, JoinBinds(m.bind[i]));
     return s;
 }
@@ -95,6 +96,7 @@ bool Parse(const fs::path& file, GcMapping& m)
         if (eq == std::string::npos) continue;
         std::string key = Trim(line.substr(0, eq)), val = Trim(line.substr(eq + 1));
         if (key == "custom") m.custom = val == "true" || val == "1";
+        else if (key == "device") m.device = val;
         else if (key == "main_dead_zone") m.mainDeadZone = std::clamp(atoi(val.c_str()), 0, 90);
         else if (key == "c_dead_zone") m.cDeadZone = std::clamp(atoi(val.c_str()), 0, 90);
         else if (key == "trigger_click") m.triggerClick = std::clamp(atoi(val.c_str()), 10, 100);
@@ -153,11 +155,36 @@ void StickXY(const GcMapping& m, GcControl up, GcControl down, GcControl left, G
 const char* GcControl_Name(GcControl c) { return kControls[(int)c].name; }
 const char* GcControl_Group(GcControl c) { return kControls[(int)c].group; }
 
-GcMapping GcMapping_Default(int port)
+GcMapping GcMapping_Default(int port, const std::string& device)
 {
     GcMapping m;
-    std::string pad = std::format("Pad {}:", port + 1);
-    auto set = [&](GcControl c, const char* input) { m.bind[(int)c] = { pad + input }; };
+    m.device = device.empty() ? std::format("Pad {}", port + 1) : device;
+    auto set = [&](GcControl c, const char* input) { m.bind[(int)c] = { input }; };
+    if (m.device == "Keyboard")
+    {
+        // Dolphin's keyboard defaults for a GameCube controller (GCPadEmu LoadDefaults)
+        set(GcControl::A, "X");
+        set(GcControl::B, "Z");
+        set(GcControl::X, "C");
+        set(GcControl::Y, "S");
+        set(GcControl::Z, "D");
+        set(GcControl::Start, "ENTER");
+        set(GcControl::Up, "T");
+        set(GcControl::Down, "G");
+        set(GcControl::Left, "F");
+        set(GcControl::Right, "H");
+        set(GcControl::MainUp, "UP");
+        set(GcControl::MainDown, "DOWN");
+        set(GcControl::MainLeft, "LEFT");
+        set(GcControl::MainRight, "RIGHT");
+        set(GcControl::CUp, "I");
+        set(GcControl::CDown, "K");
+        set(GcControl::CLeft, "J");
+        set(GcControl::CRight, "L");
+        set(GcControl::L, "Q");
+        set(GcControl::R, "W");
+        return m;
+    }
     set(GcControl::A, "A");
     set(GcControl::B, "B");
     set(GcControl::X, "X");
@@ -190,7 +217,9 @@ GcMapping& GcMapping_Port(int port)
     {
         s_loaded[port] = true;
         GcMapping m = GcMapping_Default(port);
-        if (Parse(PortFile(port), m)) LOG_INFO("controllers: GameCube controller {} {}", port + 1, m.custom ? "has its own mapping" : "uses the built-in mapping");
+        Parse(PortFile(port), m);
+        if (m.device.empty()) m.device = std::format("Pad {}", port + 1);   // (a file without a device line)
+        LOG_INFO("controllers: GameCube controller {} {}", port + 1, m.custom ? "has its own mapping" : "uses the built-in mapping");
         s_port[port] = m;
     }
     return s_port[port];
@@ -229,14 +258,30 @@ bool GcMapping_LoadProfile(int port, const std::string& name)
     return GcMapping_Save(port);
 }
 
+// One input of a binding: "Input" on the controller's device, or "Device:Input"
+static float InputValue(const GcMapping& m, const std::string& one)
+{
+    size_t colon = one.find(':');
+    if (colon == std::string::npos) return Devices_Read(m.device, one);
+    return Devices_Read(Trim(one.substr(0, colon)), Trim(one.substr(colon + 1)));
+}
+
 float GcMapping_Value(const GcMapping& m, GcControl c)
 {
+    // the strongest alternative; a combination ("LB & A") counts as its weakest input
     float v = 0.0f;
-    for (const std::string& b : m.bind[(int)c])
+    for (const std::string& alt : m.bind[(int)c])
     {
-        size_t colon = b.find(':');
-        if (colon == std::string::npos) continue;
-        v = std::max(v, Devices_Read(b.substr(0, colon), b.substr(colon + 1)));
+        float combo = 1.0f;
+        size_t start = 0;
+        while (true)
+        {
+            size_t amp = alt.find('&', start);
+            combo = std::min(combo, InputValue(m, Trim(alt.substr(start, amp == std::string::npos ? std::string::npos : amp - start))));
+            if (amp == std::string::npos) break;
+            start = amp + 1;
+        }
+        v = std::max(v, combo);
     }
     return v;
 }

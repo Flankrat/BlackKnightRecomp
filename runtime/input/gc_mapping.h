@@ -20,10 +20,15 @@ enum class GcControl : int
     Count
 };
 
+// Bindings work as Dolphin's expressions, in a simple form: a control has one or more
+// alternatives (any of them drives it); an alternative is one input or several joined with
+// " & " (all held: a combination); an input is "Input" on the controller's device or
+// "Device:Input" on another one ("A", "Left X+", "Keyboard:SPACE", "LB & A").
 struct GcMapping
 {
     bool custom = false;                                // this port uses this mapping
-    std::vector<std::string> bind[(int)GcControl::Count];   // "Device:Input" each, any of them drives it
+    std::string device;                                 // the controller's device ("Pad 1", "Keyboard")
+    std::vector<std::string> bind[(int)GcControl::Count];   // the alternatives of each control
     int mainDeadZone = 15, cDeadZone = 15;              // percent of the stick's travel
     int triggerClick = 90;                              // analog L/R past this percent also press L/R
 };
@@ -35,9 +40,11 @@ const char* GcControl_Group(GcControl c);   // "Buttons", "D-Pad", "Main Stick",
 GcMapping& GcMapping_Port(int port);
 // Saves a port's mapping to its file
 bool GcMapping_Save(int port);
-// The default mapping for a port: its own PC controller ("Pad <port+1>") laid out as the
-// built-in one (A/B/X/Y, Start, RB = Z, sticks, triggers, D-pad), keyboard unbound
-GcMapping GcMapping_Default(int port);
+// The default mapping of a device, as Dolphin's "Default" button: a controller ("Pad <n>")
+// laid out as the built-in one (A/B/X/Y, Start, RB = Z, sticks, triggers, D-pad); the
+// keyboard as Dolphin's keyboard defaults (X Z C S D Enter, arrows, IJKL, Q W, TFGH).
+// Without a device: the port's own controller ("Pad <port+1>").
+GcMapping GcMapping_Default(int port, const std::string& device = "");
 
 // Profiles: saved copies of a mapping, by name
 std::vector<std::string> GcMapping_Profiles();
