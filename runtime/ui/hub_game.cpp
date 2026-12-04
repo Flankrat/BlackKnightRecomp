@@ -4,6 +4,7 @@
 #include "../log.h"
 #include "../platform/platform.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <format>
@@ -13,6 +14,9 @@ namespace
 PlatformChild* s_child = nullptr;
 std::filesystem::path s_data;
 bool s_paused = false, s_stopping = false;
+void* s_parent = nullptr;     // the window it renders in (nullptr: its own)
+void* s_window = nullptr;     // its window, inside s_parent
+int s_fullscreenRequest = -1;
 std::string s_status, s_scan, s_lastEnd;
 
 // One line the game wrote: its status lines, and the log's frame rate line
@@ -25,6 +29,8 @@ void Handle(const std::string& line)
         if (rest == "state paused") s_paused = true;
         else if (rest == "state running") s_paused = false;
         else if (rest.rfind("scan ", 0) == 0) s_scan = rest.substr(5);
+        else if (rest.rfind("window ", 0) == 0) s_window = (void*)(uintptr_t)strtoull(rest.c_str() + 7, nullptr, 10);
+        else if (rest == "fullscreen 1" || rest == "fullscreen 0") s_fullscreenRequest = rest.back() == '1';
         else if (rest.rfind("wiimote ", 0) == 0)
         {
             int c = 0, battery = -1, ext = 0;
@@ -41,12 +47,16 @@ void Handle(const std::string& line)
 }
 }   // namespace
 
-bool HubGame_Start(const std::filesystem::path& data, std::string& error)
+bool HubGame_Start(const std::filesystem::path& data, void* parentWindow, std::string& error)
 {
     if (s_child) return false;
     // this program again, straight into the game, for the hub (its saves, settings, mods are
     // the game's folder's, as when it was started on its own)
     std::vector<std::string> args = { "--hub-child", "--data", data.string() };
+    if (parentWindow) args.insert(args.end(), { "--parent", std::to_string((uintptr_t)parentWindow) });
+    s_parent = parentWindow;
+    s_window = nullptr;
+    s_fullscreenRequest = -1;
     s_child = Platform_StartChildPiped(Platform_ExePath(), args, Platform_ExeDir(), error);
     if (!s_child) return false;
     s_data = data;
@@ -68,6 +78,7 @@ void HubGame_Poll()
     if (Platform_ChildDone(s_child, code))
     {
         s_child = nullptr;
+        s_window = nullptr;
         s_lastEnd = s_stopping || code == 0 ? "stopped" : std::format("ended with code {}", code);
         LOG_INFO("hub: the game {}", s_lastEnd);
         for (int c = 0; c < 4; c++) WiimoteReal_SetReported(c, -1, 0);
@@ -105,9 +116,10 @@ void HubGame_Reset()
 {
     if (!s_child) return;
     std::filesystem::path data = s_data;
+    void* parent = s_parent;
     HubGame_Stop();
     std::string error;
-    if (!HubGame_Start(data, error)) LOG_WARN("hub: cannot start the game again: {}", error);
+    if (!HubGame_Start(data, parent, error)) LOG_WARN("hub: cannot start the game again: {}", error);
 }
 
 bool HubGame_Paused() { return s_paused; }
@@ -115,6 +127,16 @@ const std::filesystem::path& HubGame_Data() { return s_data; }
 const std::string& HubGame_StatusLine() { return s_status; }
 const std::string& HubGame_ScanMessage() { return s_scan; }
 const std::string& HubGame_LastEnd() { return s_lastEnd; }
+
+bool HubGame_Embedded() { return s_child && s_parent; }
+void* HubGame_Window() { return s_child ? s_window : nullptr; }
+
+int HubGame_TakeFullscreenRequest()
+{
+    int r = s_fullscreenRequest;
+    s_fullscreenRequest = -1;
+    return r;
+}
 
 void HubGame_SettingsChanged() { HubGame_Send("reload-config"); }
 void HubGame_ControllersChanged() { HubGame_Send("reload-controllers"); }

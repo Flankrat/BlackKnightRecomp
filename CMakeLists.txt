@@ -487,12 +487,14 @@ if(LINUX)
     target_link_libraries(vkd3d_shader INTERFACE ${BINARY_DIR}/.libs/libvkd3d-shader.a m pthread)
 endif()
 
-# ---------------------------------------------------------------- Dear ImGui (launcher, settings overlay)
-# https://github.com/ocornut/imgui (MIT), downloaded at configure time
+# ---------------------------------------------------------------- Dear ImGui (launcher / hub, in-game notices)
+# https://github.com/ocornut/imgui (MIT), downloaded at configure time. The docking build (the
+# same release with multi-viewports): while a game renders in the hub's window, the hub's
+# dialogs and menus open as windows of their own over it (ui/launcher.cpp).
 if(WIN32 OR LINUX)
     FetchContent_Declare(imgui
-        URL https://github.com/ocornut/imgui/archive/refs/tags/v1.92.9b.tar.gz
-        URL_HASH SHA256=21d8a0a565e85dce943e375db00812c2f3f0ab21f3f0f7964e364a63422d7f99
+        URL https://github.com/ocornut/imgui/archive/refs/tags/v1.92.9b-docking.tar.gz
+        URL_HASH SHA256=90ded916bd57db2e0e171b6b098940a47c6f5042725dcdc67fb19940ca8bfdcc
         DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
     FetchContent_MakeAvailable(imgui)
     add_library(imgui STATIC ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp

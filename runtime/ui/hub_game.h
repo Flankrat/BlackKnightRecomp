@@ -7,8 +7,9 @@
 #include <filesystem>
 #include <string>
 
-// Starts the game in this install folder (false with error when it can't)
-bool HubGame_Start(const std::filesystem::path& data, std::string& error);
+// Starts the game in this install folder (false with error when it can't). parentWindow: render
+// inside that window (Display > Render to the main window; Windows), else in its own.
+bool HubGame_Start(const std::filesystem::path& data, void* parentWindow, std::string& error);
 bool HubGame_Running();
 // Once per hub frame: reads what the game said, notices when it has ended
 void HubGame_Poll();
@@ -26,6 +27,13 @@ const std::string& HubGame_ScanMessage();
 // How the last game ended ("" while one plays or before the first): e.g. "stopped", "ended
 // with code 3"
 const std::string& HubGame_LastEnd();
+// Rendering inside the hub's window: the game's window once it exists (nullptr before, or when
+// it has a window of its own); the hub places it (UiWindow_PlaceChild)
+bool HubGame_Embedded();
+void* HubGame_Window();
+// The game asked for fullscreen on (1) or off (0) since the last call (-1: no), when inside
+// the hub's window (its F11 / Alt+Enter / the setting: the hub's window goes fullscreen)
+int HubGame_TakeFullscreenRequest();
 
 // The hub saved settings / a controller mapping: a playing game takes them over
 void HubGame_SettingsChanged();

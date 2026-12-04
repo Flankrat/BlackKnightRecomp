@@ -5,6 +5,7 @@
 #include "../../config.h"
 #include "../../cpu/game_dll.h"
 #include "../../log.h"
+#include "../platform.h"
 
 #include <atomic>
 #include <thread>
@@ -12,6 +13,10 @@
 
 
 static HWND s_hwnd = nullptr;
+// rendering inside the hub's window (Window_SetParent): the hub's window, and whether ours has
+// the keyboard focus (a child window is never the foreground window itself)
+static HWND s_parent = nullptr;
+static std::atomic<bool> s_childFocus{ false };
 static std::atomic<bool> s_resized{ false };
 static bool s_fullscreen = false;   // window thread only
 constexpr UINT WM_APP_FULLSCREEN = WM_APP + 1;   // wParam: 1 fullscreen, 0 windowed
@@ -21,6 +26,14 @@ constexpr UINT WM_APP_WINDOWSIZE = WM_APP + 2;   // wParam: width, lParam: heigh
 static void SetFullscreen(HWND hwnd, bool on)
 {
     static RECT saved;
+    if (s_parent)
+    {
+        // inside the hub: the hub's whole window goes fullscreen with the game in it (the hub
+        // keeps g_config.fullscreen in step: hub_link.cpp "fullscreen-is")
+        g_config.fullscreen = on;
+        Platform_ParentSend(on ? "@@hub fullscreen 1" : "@@hub fullscreen 0");
+        return;
+    }
     if (on == s_fullscreen) return;
     s_fullscreen = on;
     if (on)
@@ -55,6 +68,23 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SIZE:
         s_resized = true;
         return 0;
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+        if (s_parent)
+        {
+            // inside the hub the game's window gets no WM_ACTIVATEAPP: keyboard focus it is
+            s_childFocus = msg == WM_SETFOCUS;
+            if (g_config.pauseOnFocusLoss)
+            {
+                extern std::atomic<bool> g_pauseRequested;
+                g_pauseRequested = msg == WM_KILLFOCUS;
+            }
+        }
+        break;
+    case WM_MOUSEACTIVATE:
+        // a click on the game inside the hub gives it the keyboard
+        if (s_parent) SetFocus(hwnd);
+        break;
     case WM_ACTIVATEAPP:
         if (g_config.pauseOnFocusLoss)
         {
@@ -74,7 +104,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetFullscreen(hwnd, wp != 0);
         return 0;
     case WM_APP_WINDOWSIZE:
-        if (!s_fullscreen)
+        if (!s_fullscreen && !s_parent)   // (inside the hub, the hub sizes it)
         {
             RECT r{ 0, 0, (LONG)wp, (LONG)lp };
             AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
@@ -86,8 +116,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         // so they can be bound to other keys or buttons; Alt+Enter stays)
         if (wp == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000))
         {
-            SetFullscreen(hwnd, !s_fullscreen);
-            g_config.fullscreen = s_fullscreen;
+            SetFullscreen(hwnd, s_parent ? !g_config.fullscreen : !s_fullscreen);
+            if (!s_parent) g_config.fullscreen = s_fullscreen;
         }
         else if (wp == VK_F9 && (GetKeyState(VK_CONTROL) & 0x8000))
         {
@@ -131,9 +161,23 @@ static void WindowThread(WindowParams* p)
         title.assign(MultiByteToWideChar(CP_UTF8, 0, t.data(), (int)t.size(), nullptr, 0), L'\0');
         MultiByteToWideChar(CP_UTF8, 0, t.data(), (int)t.size(), title.data(), (int)title.size());
     }
-    s_hwnd = CreateWindowW(AppInfo::kNameW, title.c_str(), WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                           CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
-    if (s_hwnd && p->fullscreen) SetFullscreen(s_hwnd, true);
+    if (s_parent)
+    {
+        // a child of the hub's window, filling it until the hub places it (where its game list
+        // is); our input queue is joined with the hub's, as for any child window
+        RECT pr{};
+        GetClientRect(s_parent, &pr);
+        s_hwnd = CreateWindowW(AppInfo::kNameW, title.c_str(), WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, pr.right, pr.bottom,
+                               s_parent, nullptr, wc.hInstance, nullptr);
+        if (s_hwnd) SetFocus(s_hwnd);
+        if (s_hwnd && p->fullscreen) SetFullscreen(s_hwnd, true);   // (asks the hub)
+    }
+    else
+    {
+        s_hwnd = CreateWindowW(AppInfo::kNameW, title.c_str(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+                               r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
+        if (s_hwnd && p->fullscreen) SetFullscreen(s_hwnd, true);
+    }
     p->ready = s_hwnd ? 1 : -1;
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0)
@@ -174,7 +218,13 @@ bool Window_TakeResized() { return s_resized.exchange(false); }
 void Window_SetFullscreen(bool on) { if (s_hwnd) PostMessageW(s_hwnd, WM_APP_FULLSCREEN, on ? 1 : 0, 0); }
 void Window_SetSize(int w, int h) { if (s_hwnd) PostMessageW(s_hwnd, WM_APP_WINDOWSIZE, (WPARAM)w, (LPARAM)h); }
 
-bool Window_Focused() { return GetForegroundWindow() == s_hwnd; }
+void Window_SetParent(void* parent) { s_parent = (HWND)parent; }
+
+bool Window_Focused()
+{
+    if (s_parent) return s_childFocus && GetForegroundWindow() == GetAncestor(s_hwnd, GA_ROOT);
+    return GetForegroundWindow() == s_hwnd;
+}
 
 bool Window_Cursor(int& x, int& y)
 {

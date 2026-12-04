@@ -20,6 +20,13 @@ void UiWindow_Show();
 // new client size when it changed (else 0).
 bool UiWindow_Pump(uint32_t& resizeW, uint32_t& resizeH);
 void UiWindow_Destroy();
+// Render to the main window (ui/hub_game.h): the game's window, a child of the launcher's from
+// the game's process, put at x, y with w x h client pixels (w 0: hidden). Windows; elsewhere
+// the game keeps its own window and this does nothing.
+void UiWindow_PlaceChild(void* child, int x, int y, int w, int h);
+// The launcher's window borderless fullscreen on its monitor, or back as it was
+void UiWindow_SetFullscreen(bool on);
+bool UiWindow_Fullscreen();
 
 // ---------------------------------------------------------------- the desktop
 // Opens a web page in the default browser, or a folder in the file manager.

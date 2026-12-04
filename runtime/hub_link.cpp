@@ -10,6 +10,7 @@
 #include "input/wii_mapping.h"
 #include "input/wiimote_real.h"
 #include "platform/platform.h"
+#include "platform/window.h"
 
 #include <atomic>
 #include <chrono>
@@ -83,6 +84,7 @@ void Thread()
     using namespace std::chrono;
     auto nextState = steady_clock::now(), nextRemotes = steady_clock::now();
     std::string lastScan;
+    bool windowSent = false;
     for (;;)
     {
         for (const std::string& cmd : Platform_ParentLines())
@@ -105,6 +107,13 @@ void Thread()
             else if (cmd == "reload-config") ReloadConfig();
             else if (cmd == "reload-controllers") Mapping_ReloadAll();
             else if (cmd.rfind("wiimote-scan ", 0) == 0) WiimoteReal_Scan(cmd.back() == '1');
+            else if (cmd.rfind("fullscreen-is ", 0) == 0) g_config.fullscreen = cmd.back() == '1';
+        }
+        // our window, once it exists: inside the hub's window the hub places it
+        if (!windowSent && Window_Handle())
+        {
+            windowSent = true;
+            Platform_ParentSend(std::format("@@hub window {}", (uintptr_t)Window_Handle()));
         }
         auto now = steady_clock::now();
         if (now >= nextState)

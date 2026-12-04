@@ -16,6 +16,9 @@ struct Config
     int windowWidth = 1280;
     int windowHeight = 720;
     bool fullscreen = false;
+    // the hub plays the game inside its own window (where the game list is), as Dolphin's
+    // "Render to Main Window"; off: the game opens a window of its own (ui/hub_game.h). Windows.
+    bool renderToMain = true;
     bool vsync = false;
     bool widescreen = true;
     int anisotropy = 1;          // forced anisotropic filtering (1 = as the game sets it)

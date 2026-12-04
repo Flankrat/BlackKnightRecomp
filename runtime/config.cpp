@@ -79,6 +79,8 @@ std::string Config_Text(const Config& c)
     s += std::format("window_width = {}\nwindow_height = {}\n", c.windowWidth, c.windowHeight);
     s += "; F11 or Alt+Enter toggles fullscreen at runtime\n";
     s += std::format("fullscreen = {}\nvsync = {}\nwidescreen = {}\n", Bool(c.fullscreen), Bool(c.vsync), Bool(c.widescreen));
+    s += "; the hub plays the game inside its own window (false: the game opens a window of its own)\n";
+    s += std::format("render_to_main_window = {}\n", Bool(c.renderToMain));
     s += "; force anisotropic texture filtering: 1 (off), 2, 4, 8, 16\n";
     s += std::format("anisotropy = {}\n", c.anisotropy);
     s += "; process graphics on a second CPU core (like Dolphin's dual core)\n";
@@ -304,6 +306,7 @@ static void ParseFile(const std::string& path, Config& c)
             else if (key == "window_width") c.windowWidth = std::max(320, atoi(val.c_str()));
             else if (key == "window_height") c.windowHeight = std::max(240, atoi(val.c_str()));
             else if (key == "fullscreen") c.fullscreen = ParseBool(val);
+            else if (key == "render_to_main_window") c.renderToMain = ParseBool(val);
             else if (key == "vsync") c.vsync = ParseBool(val);
             else if (key == "widescreen") c.widescreen = ParseBool(val);
             else if (key == "texture_pack") c.texturePack = ParseBool(val);

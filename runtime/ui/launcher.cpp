@@ -35,6 +35,9 @@
 #include <atomic>
 #include <d3d11.h>
 #include <dxgi.h>
+// the swap chains of ImGui's windows of their own: its DX11 backend defines this but leaves
+// it out of the header for now (its comment asks for the declaration to be copied)
+void ImGui_ImplDX11_SetSwapChainDescs(const DXGI_SWAP_CHAIN_DESC* desc_templates, int desc_templates_count);
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
@@ -813,6 +816,20 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
 }
 void OpenConfiguration(State& st);   // (Options > Configuration, further down)
 
+// Fullscreen for the game: inside this window, this window goes fullscreen (the game is told,
+// so its own F11 toggles from there); in its own window, that one does
+void ToggleGameFullscreen()
+{
+    if (HubGame_Embedded())
+    {
+        bool on = !UiWindow_Fullscreen();
+        UiWindow_SetFullscreen(on);
+        HubGame_Send(on ? "fullscreen-is 1" : "fullscreen-is 0");
+    }
+    else
+        HubGame_Send("fullscreen");
+}
+
 // The menu bar (File, Game, Options, View, Help), as in Dolphin's main window
 void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
 {
@@ -867,7 +884,7 @@ void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
         if (ImGui::MenuItem("Stop", nullptr, false, running)) HubGame_Stop();
         if (ImGui::MenuItem("Reset", nullptr, false, running)) HubGame_Reset();
         ImGui::Separator();
-        if (ImGui::MenuItem("Toggle Fullscreen", nullptr, false, running)) HubGame_Send("fullscreen");
+        if (ImGui::MenuItem("Toggle Fullscreen", nullptr, false, running)) ToggleGameFullscreen();
         if (ImGui::MenuItem("Take Screenshot", nullptr, false, running)) HubGame_Send("screenshot");
         ImGui::EndMenu();
     }
@@ -916,7 +933,7 @@ void DrawToolbar(State& st, bool& play, const std::string& isoPath)
             ImGui::SameLine();
             if (ImGui::Button("Stop")) HubGame_Stop();
             ImGui::SameLine();
-            if (ImGui::Button("Fullscreen")) HubGame_Send("fullscreen");
+            if (ImGui::Button("Fullscreen")) ToggleGameFullscreen();
             ImGui::SameLine();
             if (ImGui::Button("Screenshot")) HubGame_Send("screenshot");
         }
@@ -1355,12 +1372,33 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    // multi-viewports (ImGui's docking build): while a game renders inside this window, the
+    // hub's dialogs, menus and pop-ups open as windows of their own over it (as Dolphin's
+    // dialogs); otherwise they stay inside it as before. Not for the screenshot test aid,
+    // which captures this window alone.
+    if (!getenv("BKR_UI_SHOT")) io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
+    io.ConfigViewportsNoTaskBarIcon = true;
     std::string font = Platform_UiFont();
     if (!font.empty()) io.Fonts->AddFontFromFileTTF(font.c_str(), 18.0f);
     SettingsUI_AddFallbackFonts();
     SettingsUI_ApplyStyle();
     UiBackend_Init(hwnd);
     ImGui_ImplDX11_Init(s_dev, s_ctx);
+    // the windows of their own get flip-model swap chains, as this window's. ImGui's default
+    // for them is the old blit model (DXGI_SWAP_EFFECT_DISCARD), and on Windows 11 its
+    // frames never reached the screen: the dialogs drew correctly (read back, they were all
+    // there) but showed as black rectangles. Flip model hands each frame straight to the
+    // desktop compositor, which is the path Microsoft recommends since Windows 10.
+    {
+        DXGI_SWAP_CHAIN_DESC vsd = {};
+        vsd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        vsd.SampleDesc.Count = 1;
+        vsd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        vsd.BufferCount = 2;
+        vsd.Windowed = TRUE;
+        vsd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        ImGui_ImplDX11_SetSwapChainDescs(&vsd, 1);
+    }
     UiImage_SetDevice(s_dev);
 
     State st;
@@ -1397,7 +1435,8 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     const ImGuiConfigFlags navFlags = io.ConfigFlags;
     // test aid: BKR_UI_HUBTEST="<seconds>:<action>,..." drives the hub's game from the
     // launcher: play, pause, resume, screenshot (the game's), fullscreen, reset, stop, quit,
-    // and shot (the hub's window to BKR_UI_HUBTEST_SHOT<n>.bmp); seconds from the start
+    // config / controllers / close-dialogs (the hub's windows), and shot (the hub's window to
+    // BKR_UI_HUBTEST_SHOT<n>.bmp); seconds from the start
     struct HubStep { uint64_t at; std::string what; };
     std::vector<HubStep> hubSteps;
     if (const char* v = getenv("BKR_UI_HUBTEST"))
@@ -1451,6 +1490,12 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
             st.list = GameList_Build(st.installs, st.images);
             Check(st);   // (the chosen game's line: what loading it found)
         }
+        // the game inside this window: everything the hub opens is a window of its own (else
+        // the game's window, a child of this one, would cover it); its fullscreen requests
+        static const bool forceOwnWindows = getenv("BKR_UI_OWN_WINDOWS") != nullptr;   // test aid
+        io.ConfigViewportsNoAutoMerge = HubGame_Embedded() || forceOwnWindows;
+        if (int fs = HubGame_TakeFullscreenRequest(); fs >= 0) UiWindow_SetFullscreen(fs == 1);
+        if (!HubGame_Embedded() && UiWindow_Fullscreen()) UiWindow_SetFullscreen(false);   // (its game ended)
         ImGui_ImplDX11_NewFrame();
         UiBackend_NewFrame();
         if (shot) ShotKeys();
@@ -1465,12 +1510,38 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(vp->Pos);
         ImGui::SetNextWindowSize(vp->Size);
-        ImGui::Begin("launcher", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                                              ImGuiWindowFlags_MenuBar);
+        ImGui::SetNextWindowViewport(vp->ID);   // (the main window's own content, never a window of its own)
         bool hub = kGameCount > 1;
-        DrawMenuBar(st, play, isoPath, hub);
-        float bottom = ImGui::GetFrameHeightWithSpacing();   // the status bar
-        if (hub)
+        // the game in this window, fullscreen: the game fills the window, nothing of the hub
+        // around it (as Dolphin's main window when it renders there)
+        bool gameFull = HubGame_Embedded() && UiWindow_Fullscreen();
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, gameFull ? ImVec2(0, 0) : ImGui::GetStyle().WindowPadding);
+        ImGui::Begin("launcher", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                              ImGuiWindowFlags_NoBringToFrontOnFocus | (gameFull ? 0 : ImGuiWindowFlags_MenuBar));
+        ImGui::PopStyleVar();
+        if (!gameFull) DrawMenuBar(st, play, isoPath, hub);
+        float bottom = gameFull ? 0.0f : ImGui::GetFrameHeightWithSpacing();   // the status bar
+        if (hub && HubGame_Embedded())
+        {
+            // Render to the main window: where the toolbar and game list are, the game's
+            // window (another process's, a child of this one) is placed
+            if (!gameFull) DrawToolbar(st, play, isoPath);
+            ImVec2 at = ImGui::GetCursorScreenPos();
+            ImVec2 size(ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y - bottom);
+            ImGui::Dummy(size);
+            // (ImGui's coordinates are the desktop's with multi-viewports: the window's client
+            // area starts at the main viewport's position)
+            static void* placed = nullptr;
+            static int placedAt[4] = {};
+            int r[4] = { (int)(at.x - vp->Pos.x), (int)(at.y - vp->Pos.y), (int)size.x, (int)size.y };
+            if (HubGame_Window() != placed || memcmp(r, placedAt, sizeof(r)))
+            {
+                placed = HubGame_Window();
+                memcpy(placedAt, r, sizeof(r));
+                UiWindow_PlaceChild(placed, r[0], r[1], r[2], r[3]);
+            }
+        }
+        else if (hub)
         {
             // Dolphin's layout: toolbar and the game list across the whole window; a game's
             // details only in its Properties window (DrawProperties)
@@ -1486,7 +1557,7 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
             DrawDetails(st, play, isoPath, shotTab, frames);
             ImGui::EndChild();
         }
-        DrawStatusBar(st);
+        if (!gameFull) DrawStatusBar(st);
         if (hub)
         {
             DrawGameFolders(st);
@@ -1507,6 +1578,13 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         s_ctx->OMSetRenderTargets(1, &s_rtv, nullptr);
         s_ctx->ClearRenderTargetView(s_rtv, clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        // the windows of their own (multi-viewports): their own swap chains, drawn here
+        if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
+        {
+            ImGui::UpdatePlatformWindows();
+            ImGui::RenderPlatformWindowsDefault();
+            s_ctx->OMSetRenderTargets(1, &s_rtv, nullptr);
+        }
         if (hubShotNow)
         {
             hubShotNow = false;
@@ -1527,7 +1605,13 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
             {
                 RememberChosen(st.data);
                 std::string error;
-                if (!HubGame_Start(st.data, error)) Platform_ErrorBox(AppInfo::kTitle, "Cannot start the game: " + error);
+                // Display > Render to the main window (the chosen game's setting): its window goes
+                // inside this one (Windows; elsewhere it keeps its own)
+                void* parent = nullptr;
+#ifdef _WIN32
+                if (hub && g_config.renderToMain) parent = (void*)hwnd;
+#endif
+                if (!HubGame_Start(st.data, parent, error)) Platform_ErrorBox(AppInfo::kTitle, "Cannot start the game: " + error);
             }
         }
         // a setting that needs the game restarted, and the player said so
@@ -1542,6 +1626,10 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
             else if (w == "reset") HubGame_Reset();
             else if (w == "quit") s_quit = true;
             else if (w == "shot") hubShotNow = true;
+            else if (w == "fullscreen") ToggleGameFullscreen();
+            else if (w == "config") OpenConfiguration(st);
+            else if (w == "controllers") st.controllersOpen = true;
+            else if (w == "close-dialogs") { st.configOpen = false; st.controllersOpen = false; }
             else HubGame_Send(w);
         }
     }

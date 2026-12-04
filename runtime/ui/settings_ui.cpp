@@ -148,40 +148,50 @@ bool Combo(SettingsHost host, const char* label, T& value, const T* values, cons
 // Never in a build without such games (ui_console.h).
 bool ExternalGame() { return UiExternal(); }
 
-void VideoTab(SettingsHost host)
+// Display, as Dolphin's Graphics settings: General for every console (the game's window),
+// then a tab per console for how its games are drawn. The global settings show every console
+// the build has; a game's settings its own console only.
+void DisplayGeneral(SettingsHost host)
 {
     Config& c = g_config;
-    ImGui::SeparatorText("Display");
-    Check(host, "Fullscreen", c.fullscreen, false, "Borderless fullscreen. F11 or Alt+Enter also toggle it.");
-    Check(host, "VSync", c.vsync, false, "Wait for the monitor's refresh. The game paces itself, so this is only needed against tearing.");
-    if (!ExternalGame())   // Xbox 360 games are 16:9 already
-        Check(host, "Widescreen (16:9)", c.widescreen, true,
-              UiWii() ? "16:9 like the Wii's widescreen setting. Off: 4:3." : "16:9 widescreen. Off: 4:3 like the original.");
+    ImGui::SeparatorText("Window");
+#ifdef _WIN32
+    Check(host, "Render to the main window", c.renderToMain, true,
+          "The game plays inside this window, where the game list is (as Dolphin's \"Render to Main Window\"). "
+          "Off: it opens a window of its own.");
+#else
+    ImGui::BeginDisabled();
+    bool own = false;
+    ImGui::Checkbox("Render to the main window", &own);
+    ImGui::EndDisabled();
+    Help("Not on Linux yet: the game opens a window of its own.");
+#endif
+    Check(host, "Fullscreen", c.fullscreen, false,
+          "Borderless fullscreen (with the game in the main window, the main window goes fullscreen). F11 or Alt+Enter also toggle it.");
     static const int sizes[][2] = { { 1280, 720 }, { 1600, 900 }, { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 } };
     int sizeIdx = 0;
     const int sizeIds[] = { 0, 1, 2, 3, 4 };
     const char* sizeNames[] = { "1280 x 720", "1600 x 900", "1920 x 1080", "2560 x 1440", "3840 x 2160" };
     for (int i = 0; i < 5; i++)
         if (sizes[i][0] == c.windowWidth && sizes[i][1] == c.windowHeight) sizeIdx = i;
-    if (Combo(host, "Window size", sizeIdx, sizeIds, sizeNames, 5, false, "Size of the window when not fullscreen."))
+    if (Combo(host, "Window size", sizeIdx, sizeIds, sizeNames, 5, false,
+              "Size of the game's own window when not fullscreen (in the main window it fills the list's place)."))
     {
         c.windowWidth = sizes[sizeIdx][0];
         c.windowHeight = sizes[sizeIdx][1];
         Changed(host, false);
     }
-    if (ExternalGame())
-    {
-        ImGui::SeparatorText("Rendering");
-        const int xs[] = { 1, 2, 3 };
-        const char* xsNames[] = { "1x (1280 x 720)", "2x (2560 x 1440)", "3x (3840 x 2160)" };
-        if (Combo(host, "Internal resolution", c.xboxScale, xs, xsNames, 3, false, "Resolution the game is rendered at."))
-            Changed(host, false);
-        ImGui::Spacing();
-        ImGui::TextDisabled("More graphics options are in the game's own settings (F4 in game).");
-        return;
-    }
+    ImGui::SeparatorText("Presentation");
+    Check(host, "VSync", c.vsync, false, "Wait for the monitor's refresh. The game paces itself, so this is only needed against tearing.");
+}
 
-    ImGui::SeparatorText("Rendering");
+// GameCube and Wii games (this program draws them: GX translated to Direct3D 11)
+void DisplayGcWii(SettingsHost host)
+{
+    Config& c = g_config;
+    ImGui::SeparatorText("Picture");
+    Check(host, "Widescreen (16:9)", c.widescreen, true,
+          UiWii() && !UiGameCube() ? "16:9 like the Wii's widescreen setting. Off: 4:3." : "16:9 widescreen. Off: 4:3 like the original.");
     // only games with a frame-rate patch (game_addrs.txt FrameRateTarget) can change it;
     // shown while the game isn't known yet, and in the global settings (every game's)
     if (g_uiAllConsoles || !g_gameAddrs || GameAddr(GA::FrameRateTarget))
@@ -191,6 +201,7 @@ void VideoTab(SettingsHost host)
         if (Combo(host, "Frame rate", c.frameRate, fps, fpsNames, 2, true, "60 doubles the frame rate. Game speed stays the same."))
             Changed(host, true);
     }
+    ImGui::SeparatorText("Enhancements");
     const int scales[] = { 1, 2, 3, 4, 5, 6 };
     const char* scaleNames[] = { "1x (640 x 528)", "2x (1280 x 1056)", "3x (1920 x 1584)", "4x (2560 x 2112)", "5x (3200 x 2640)", "6x (3840 x 3168)" };
     if (Combo(host, "Internal resolution", c.internalScale, scales, scaleNames, 6, true, "Resolution the game is rendered at."))
@@ -201,25 +212,57 @@ void VideoTab(SettingsHost host)
         Changed(host, false);
     Check(host, "HD texture packs", c.texturePack, true,
           "Dolphin-format packs in textures/<game ID> (e.g. RENE8P) next to the game, game/textures or Dolphin's Load/Textures.");
-    // the global settings: the Xbox 360 games' resolution too (a chosen 360 game shows it alone)
-    if constexpr (AppInfo::kHasXbox360)
-        if (g_uiAllConsoles)
-        {
-            ImGui::SeparatorText("Xbox 360 games");
-            const int xs[] = { 1, 2, 3 };
-            const char* xsNames[] = { "1x (1280 x 720)", "2x (2560 x 1440)", "3x (3840 x 2160)" };
-            if (Combo(host, "Internal resolution##x360", c.xboxScale, xs, xsNames, 3, false, "Resolution Xbox 360 games are rendered at."))
-                Changed(host, false);
-        }
+    // engine internals: the game's graphics are still GPU commands translated as the game
+    // runs, so these exist, but nobody needs to change them to play
+    ImGui::SeparatorText("Advanced");
+    Check(host, "Compile shaders in the background", c.asyncShaders, false,
+          "Avoids hitches when new effects appear; an object may then show up a frame late.");
+    Check(host, "Graphics on a second CPU core", c.gpuThread, true,
+          "Translates the game's graphics commands on their own thread. Leave on unless debugging.");
+}
 
-    // engine internals: the game's graphics are still Wii GPU commands translated as the
-    // game runs, so these exist, but nobody needs to change them to play
-    if (ImGui::CollapsingHeader("Advanced"))
+// Xbox 360 games (their own program draws them: it takes these from here)
+void DisplayXbox360(SettingsHost host)
+{
+    Config& c = g_config;
+    ImGui::SeparatorText("Picture");
+    const int xs[] = { 1, 2, 3 };
+    const char* xsNames[] = { "1x (1280 x 720)", "2x (2560 x 1440)", "3x (3840 x 2160)" };
+    if (Combo(host, "Internal resolution##x360", c.xboxScale, xs, xsNames, 3, false, "Resolution Xbox 360 games are rendered at."))
+        Changed(host, false);
+    ImGui::Spacing();
+    ImGui::TextDisabled("More graphics options are in the game's own settings (F4 in game).");
+}
+
+void VideoTab(SettingsHost host)
+{
+    // the consoles this shows: every one the build has in the global settings, else the
+    // chosen game's
+    bool gcWii = (AppInfo::kHasGameCube || AppInfo::kHasWii) && (g_uiAllConsoles || (UiGcWii() && !ExternalGame()));
+    bool x360 = AppInfo::kHasXbox360 && (g_uiAllConsoles || UiXbox360());
+    // test aid: BKR_UI_SHOT_DISPLAYTAB=<tab name> opens that Display tab first (UI screenshots)
+    static const char* shotTab = getenv("BKR_UI_SHOT_DISPLAYTAB");
+    static int shotFrames = 0;
+    bool shot = shotTab && shotFrames++ < 2;
+    auto pick = [&](const char* name) { return shot && !_stricmp(shotTab, name) ? ImGuiTabItemFlags_SetSelected : 0; };
+    if (ImGui::BeginTabBar("display"))
     {
-        Check(host, "Compile shaders in the background", c.asyncShaders, false,
-              "Avoids hitches when new effects appear; an object may then show up a frame late.");
-        Check(host, "Graphics on a second CPU core", c.gpuThread, true,
-              "Translates the game's graphics commands on their own thread. Leave on unless debugging.");
+        if (ImGui::BeginTabItem("General", nullptr, pick("General")))
+        {
+            DisplayGeneral(host);
+            ImGui::EndTabItem();
+        }
+        if (gcWii && ImGui::BeginTabItem("GameCube / Wii", nullptr, pick("GameCube / Wii")))
+        {
+            DisplayGcWii(host);
+            ImGui::EndTabItem();
+        }
+        if (x360 && ImGui::BeginTabItem("Xbox 360", nullptr, pick("Xbox 360")))
+        {
+            DisplayXbox360(host);
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
     }
 }
 
@@ -606,7 +649,7 @@ void SettingsUI_Draw(SettingsHost host)
         struct Tab { const char* name; void (*draw)(SettingsHost); };
         // another core's game: only what its program takes from here (Video, Input). Audio
         // has only the Wii Remote speaker: Wii games
-        std::vector<Tab> tabs = { { "Video", VideoTab }, { "Input", InputTab } };
+        std::vector<Tab> tabs = { { "Display", VideoTab }, { "Input", InputTab } };
         if (!ExternalGame())
         {
             if (UiWii()) tabs.push_back({ "Audio", AudioTab });

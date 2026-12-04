@@ -80,6 +80,9 @@ static void SetFullscreenOnMain(void* on)
     if (s_window) SDL_SetWindowFullscreen(s_window, on != nullptr);
 }
 
+// (render to the hub's window: not on Linux yet; the game keeps a window of its own)
+void Window_SetParent(void*) {}
+
 void Window_SetFullscreen(bool on) { SDL_RunOnMainThread(SetFullscreenOnMain, on ? (void*)1 : nullptr, false); }
 
 static int s_requestW, s_requestH;

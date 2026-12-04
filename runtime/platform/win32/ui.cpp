@@ -79,7 +79,8 @@ void* UiWindow_Create(const char* title, int w, int h)
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
     w = std::min(w, (int)(wa.right - wa.left) * 9 / 10);
     h = std::min(h, (int)(wa.bottom - wa.top) * 9 / 10);
-    s_launcher = CreateWindowW(wc.lpszClassName, Widen(title).c_str(), WS_OVERLAPPEDWINDOW, wa.left + (wa.right - wa.left - w) / 2,
+    // (WS_CLIPCHILDREN: the game's window, when it renders in this one, isn't drawn over)
+    s_launcher = CreateWindowW(wc.lpszClassName, Widen(title).c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, wa.left + (wa.right - wa.left - w) / 2,
                                wa.top + (wa.bottom - wa.top - h) / 2, w, h, nullptr, nullptr, wc.hInstance, nullptr);
     s_quit = false;
     s_resizeW = s_resizeH = 0;
@@ -105,6 +106,46 @@ bool UiWindow_Pump(uint32_t& resizeW, uint32_t& resizeH)
     s_resizeW = s_resizeH = 0;
     return !s_quit;
 }
+
+void UiWindow_PlaceChild(void* child, int x, int y, int w, int h)
+{
+    // (another process's window: SetWindowPos works across processes for a child window;
+    // no activation, so the keyboard stays where it is)
+    if (!child || !IsWindow((HWND)child)) return;
+    if (w <= 0 || h <= 0)
+        SetWindowPos((HWND)child, nullptr, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    else
+        SetWindowPos((HWND)child, HWND_TOP, x, y, w, h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+}
+
+namespace
+{
+bool s_launcherFullscreen = false;
+WINDOWPLACEMENT s_savedPlacement{ sizeof(WINDOWPLACEMENT) };
+}
+
+void UiWindow_SetFullscreen(bool on)
+{
+    if (!s_launcher || on == s_launcherFullscreen) return;
+    s_launcherFullscreen = on;
+    if (on)
+    {
+        GetWindowPlacement(s_launcher, &s_savedPlacement);
+        MONITORINFO mi{ sizeof(mi) };
+        GetMonitorInfoW(MonitorFromWindow(s_launcher, MONITOR_DEFAULTTONEAREST), &mi);
+        SetWindowLongW(s_launcher, GWL_STYLE, WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN);
+        SetWindowPos(s_launcher, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED);
+    }
+    else
+    {
+        SetWindowLongW(s_launcher, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN);
+        SetWindowPlacement(s_launcher, &s_savedPlacement);
+        SetWindowPos(s_launcher, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    }
+}
+
+bool UiWindow_Fullscreen() { return s_launcherFullscreen; }
 
 void UiWindow_Destroy()
 {
