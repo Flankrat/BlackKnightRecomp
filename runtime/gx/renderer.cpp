@@ -1413,6 +1413,11 @@ static void FillPSConstants(PSConstants& c, const uint32_t* texW, const uint32_t
     {
         c.texDim[i][0] = texW[i];
         c.texDim[i][1] = texH[i];
+        // texture coordinate i's rasterizer scale: SU_SSIZE / SU_TSIZE (BP 0x30 + 2i, 0x31 + 2i),
+        // size - 1 in the low 16 bits (Dolphin: BPMemory TCInfo scale_minus_1,
+        // PixelShaderManager::SetTexCoordChanged -> texdims[n].zw)
+        c.texDim[i][2] = (int)(BP(0x30 + 2 * i) & 0xFFFF) + 1;
+        c.texDim[i][3] = (int)(BP(0x31 + 2 * i) & 0xFFFF) + 1;
     }
     for (int i = 0; i < 4; i++)
     {

@@ -316,18 +316,14 @@ int4 sampleTex(uint m, int2 uv)
     // fixed-point texcoords (7 fractional bits, in texels)
     for (uint32_t t = 0; t < k.numTexGens; t++)
     {
-        // which texmap uses this coord: find first stage referencing it for dimensions
-        int map = -1;
-        for (uint32_t st = 0; st < k.numTevStages && map < 0; st++)
-        {
-            uint32_t ord = (k.tevOrder[st / 2] >> ((st & 1) * 12)) & 0xFFF;
-            if (((ord >> 3) & 7) == t) map = ord & 7;
-        }
-        for (uint32_t is = 0; is < k.numIndStages && map < 0; is++)
-            if (((k.indOrder >> (6 * is + 3)) & 7) == t) map = (k.indOrder >> (6 * is)) & 7;
-        if (map < 0) map = 0;
         W(s, std::format("\tfloat2 uvf{0} = (i.tex{0}.z == 0.0) ? i.tex{0}.xy : i.tex{0}.xy / i.tex{0}.z;\n", t));
-        W(s, std::format("\tint2 fixpoint_uv{0} = int2(uvf{0} * float2(texDim[{1}].xy) * 128.0);\n", t, map));
+        // texel coordinates: the coordinate times its rasterizer scale (texDim[coord].zw, the
+        // SU_SSIZE/SU_TSIZE registers), as Dolphin's PixelShaderGen does with I_TEXDIMS[n].zw.
+        // The SDK sets that scale to the size of the texture the coordinate is used with
+        // (normalized coordinates), unless a game sets it by hand (GXSetTexCoordScaleManually):
+        // Star Fox Assault's font gives its coordinates in texels with a scale of 1. (Before,
+        // this used the size of the first texture a TEV stage reads with the coordinate.)
+        W(s, std::format("\tint2 fixpoint_uv{0} = int2(uvf{0} * float2(texDim[{0}].zw) * 128.0);\n", t));
     }
 
     // indirect stages
