@@ -5,6 +5,7 @@
 GAME_ADDR(OSSaveContext,            FUNC, 0x801D8034, 0x801D8034)   // signature; same code as blackknight, melee, superpapermario, thousandyeardoor, zerogravity
 GAME_ADDR(OSLoadContext,            FUNC, 0x801D80B4, 0x801D80B4)   // same code as blackknight, superpapermario, thousandyeardoor, zerogravity; position as in melee
 GAME_ADDR(OSInitContext,            FUNC, 0x801D8218, 0x801D8218)   // same code as blackknight, melee, superpapermario, thousandyeardoor, zerogravity
+GAME_ADDR(Link,                     FUNC, 0x801DD964, 0x801DD964)   // the SDK's static Link() of OSLink.c (OSLink/OSLinkFixed call it), from the decompilation's symbols (symbols/main.txt)
 GAME_ADDR(OSEnableInterrupts,       FUNC, 0x801DCF24, 0x801DCF24)   // signature; same code as blackknight, melee, superpapermario, thousandyeardoor, zerogravity
 GAME_ADDR(OSReport,                 FUNC, 0x801D8600, 0x801D8600)   // same code as blackknight, superpapermario, zerogravity; position as in superpapermario; position hint from melee, zerogravity
 GAME_ADDR(OSPanic,                  FUNC, 0x801D8690, 0x801D8690)   // signature; same code as blackknight, zerogravity; position hint from thousandyeardoor, zerogravity
