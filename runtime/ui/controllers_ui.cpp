@@ -6,6 +6,9 @@
 #include "../input/gc_mapping.h"
 #include "../input/mapping.h"
 #include "../input/wii_mapping.h"
+#include "../input/wiimote_real.h"
+#include "../config.h"
+#include "../platform/bluetooth.h"
 
 #include <imgui.h>
 
@@ -301,6 +304,104 @@ void PortSection(const char* heading, const ControllerKind& k, const char* name,
     }
     ImGui::PopID();
 }
+// The Wii Remotes, as Dolphin's: each one's source (emulated from a PC controller, a real
+// remote, or none; config.ini controllerN, shared with the settings' Input tab), and the
+// real remotes' Bluetooth buttons: Pair Up, Refresh, Continuous Scanning
+void WiiSection()
+{
+    const ControllerKind& k = Wiimote_Kind();
+    ImGui::SeparatorText("Wii Remotes");
+    ImGui::PushID("wii");
+    for (int i = 0; i < 4; i++)
+    {
+        ImGui::PushID(i);
+        int& type = g_config.controllerType[i];
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("Wii Remote %d", i + 1);
+        ImGui::SameLine(ImGui::GetFontSize() * 6);
+        // the choices (config values); a player set to GameCube controller in the Input tab
+        // keeps that choice listed
+        struct Choice { int value; const char* name; };
+        std::vector<Choice> choices = { { 0, "Auto (by game)" }, { 2, "Emulated Wii Remote" }, { 3, "Real Wii Remote" }, { 4, "None" } };
+        if (type == 1) choices.insert(choices.begin() + 1, { 1, "GameCube controller" });
+        const char* current = "?";
+        for (const Choice& c : choices)
+            if (c.value == type) current = c.name;
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
+        if (ImGui::BeginCombo("##source", current))
+        {
+            for (const Choice& c : choices)
+                if (ImGui::Selectable(c.name, c.value == type) && c.value != type)
+                {
+                    type = c.value;
+                    Config_Save();
+                }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Auto: the game decides (a Wii Remote + Nunchuk, or a GameCube controller in games played "
+                              "with one).\nEmulated: made from this player's PC controller (Configure).\nReal: an actual "
+                              "Wii Remote over Bluetooth or a DolphinBar.\nNone: the game sees no controller for this "
+                              "player.\nThe same setting as the player's controller in the settings' Input tab.");
+        ImGui::SameLine();
+        if (type == 3)
+        {
+            int battery = WiimoteReal_Battery(i);
+            if (battery >= 0)
+                ImGui::TextDisabled("Connected, battery %d%%%s", battery,
+                                    WiimoteReal_Extension(i) == RealExt::Nunchuk ? ", Nunchuk" : "");
+            else
+                ImGui::TextDisabled("Not connected");
+        }
+        else if (type == 4)
+            ImGui::TextDisabled("No controller");
+        else
+            ImGui::TextDisabled("(%s)", Mapping_Port(k, i).custom ? "own mapping" : "built-in mapping");
+        ImGui::SameLine(ImGui::GetFontSize() * 25);
+        ImGui::BeginDisabled(type == 3 || type == 4 || type == 1);
+        if (ImGui::Button("Configure"))
+        {
+            CloseMapping();
+            s_mapKind = &k;
+            s_mapPort = i;
+        }
+        ImGui::EndDisabled();
+        ImGui::PopID();
+    }
+    // real remotes over the PC's Bluetooth
+    ImGui::Spacing();
+    bool scanning = WiimoteReal_Scanning();
+    ImGui::BeginDisabled(scanning);
+    if (ImGui::Button("Pair Up")) WiimoteReal_Scan(true);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(Bt_CanPairForGood()
+                              ? "Press the red sync button under the remote's battery cover, then this: the remote is "
+                                "paired for good and later any of its buttons connects it.\n(A remote in 1+2 mode is "
+                                "connected until it is switched off.)"
+                              : "Press 1+2 on the remote (or the red sync button), then this: the remote is connected "
+                                "until it is switched off.\nFor a remote that reconnects with any button, pair it once in "
+                                "the system's Bluetooth settings.");
+    ImGui::SameLine();
+    if (ImGui::Button("Refresh")) WiimoteReal_Scan(false);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Press 1+2 on the remote, then this: the PC looks for remotes in pairing mode for a few seconds "
+                          "and connects them.");
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Continuous Scanning", &g_config.wiimoteScan)) Config_Save();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Keep looking for remotes in pairing mode while a Wii Remote set to Real has none, so pressing "
+                          "1+2 is enough.\n(A scan slows the other remotes for a moment, so it stops once each has one.)");
+    ImGui::SameLine();
+    if (scanning)
+        ImGui::TextDisabled("Scanning...");
+    else
+        ImGui::TextDisabled("%d connected", WiimoteReal_Count());
+    std::string msg = WiimoteReal_ScanMessage();
+    if (!msg.empty()) ImGui::TextDisabled("%s", msg.c_str());
+    ImGui::TextDisabled("A DolphinBar (mode 4) or a remote paired in the system's Bluetooth settings works too.");
+    ImGui::PopID();
+}
 }   // namespace
 
 void ControllersUI_Draw(bool* open)
@@ -309,6 +410,8 @@ void ControllersUI_Draw(bool* open)
     static bool once = [] {
         if (const char* v = getenv("BKR_UI_GCMAP")) { s_mapKind = &GcPad_Kind(); s_mapPort = std::clamp(atoi(v), 1, 4) - 1; }
         if (const char* v = getenv("BKR_UI_WIIMAP")) { s_mapKind = &Wiimote_Kind(); s_mapPort = std::clamp(atoi(v), 1, 4) - 1; }
+        // BKR_UI_WIISCAN=refresh / pairup presses that button once
+        if (const char* v = getenv("BKR_UI_WIISCAN")) WiimoteReal_Scan(!strcmp(v, "pairup"));
         return true;
     }();
     (void)once;
@@ -317,7 +420,7 @@ void ControllersUI_Draw(bool* open)
     if (*open)
     {
         const ImGuiViewport* vp = ImGui::GetMainViewport();
-        ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.3f), ImGuiCond_Appearing,
+        ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing,
                                 ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowBgAlpha(1.0f);
         if (ImGui::Begin("Controllers", open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse |
@@ -325,10 +428,7 @@ void ControllersUI_Draw(bool* open)
         {
             PortSection("GameCube Controllers", GcPad_Kind(), "Standard Controller", "Port");
             ImGui::Spacing();
-            PortSection("Wii Remotes", Wiimote_Kind(), "Emulated Wii Remote", "Wii Remote");
-            ImGui::Spacing();
-            ImGui::TextDisabled("What each player's controller is to a game (GameCube controller, Wii Remote, ...) "
-                                "is set in the settings' Input tab.");
+            WiiSection();
         }
         ImGui::End();
     }

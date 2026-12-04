@@ -97,6 +97,8 @@ std::string Config_Text(const Config& c)
     s += std::format("rumble = {}\n", Bool(c.rumble));
     s += "; play sounds the game sends to the Wii Remote speaker\n";
     s += std::format("remote_speaker = {}\n", Bool(c.remoteSpeaker));
+    s += "; keep looking for real Wii Remotes in pairing mode while a player set to one has none\n";
+    s += std::format("wiimote_scan = {}\n", Bool(c.wiimoteScan));
     s += "; what each controller is to the game: auto (GameCube controller where the game\n";
     s += "; supports one, else Wii Remote), gamecube, wiiremote (Wii Remote + Nunchuk emulated\n";
     s += "; from this controller), realwiiremote (a real Wii Remote: Bluetooth or DolphinBar) or none\n";
@@ -296,6 +298,7 @@ void Config_Load(const std::string& path)
         {
             if (key == "rumble") c.rumble = ParseBool(val);
             if (key == "remote_speaker") c.remoteSpeaker = ParseBool(val);
+            if (key == "wiimote_scan") c.wiimoteScan = ParseBool(val);
             for (int i = 0; i < 4; i++)
                 if (key == std::format("controller{}", i + 1))
                     for (int t = 0; t < 5; t++)

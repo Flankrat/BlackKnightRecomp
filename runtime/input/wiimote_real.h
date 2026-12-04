@@ -1,11 +1,14 @@
 #pragma once
 // Real Wii Remotes, for players whose controller type is "Real Wii Remote" (config.ini
-// controllerN = realwiiremote). Paired over the PC's Bluetooth or through a Mayflash
-// DolphinBar (mode 4), a remote is a HID device the engine opens and sets up like a Wii:
+// controllerN = realwiiremote). Connected from Options > Controllers (Pair Up / Refresh /
+// Continuous Scanning, platform/bluetooth.h), paired in the system's Bluetooth settings or
+// through a Mayflash DolphinBar (mode 4), a remote is a HID device the engine opens and sets
+// up like a Wii:
 // LEDs, IR camera, Nunchuk, continuous reports. The Wii Remote replacement
 // (wpad_hle.cpp) then hands the game its samples instead of emulated ones.
 // The n-th player set to Real Wii Remote gets the n-th remote found.
 #include <cstdint>
+#include <string>
 
 enum class RealExt { None, Nunchuk, Other };
 
@@ -16,3 +19,11 @@ RealExt WiimoteReal_Extension(int chan);
 void WiimoteReal_FillStatus(int chan, uint32_t st, int gravityUnit);
 void WiimoteReal_SetRumble(int chan, bool on);
 int WiimoteReal_Count();                       // remotes connected and set up
+// The remote of a player set to Real Wii Remote: battery in percent, -1 when none is connected
+int WiimoteReal_Battery(int chan);
+
+// Connecting remotes over Bluetooth from the program, as Dolphin's buttons: a scan on a worker
+// thread (no-op while one runs). pair: Pair Up (pairs for good where possible), else Refresh.
+void WiimoteReal_Scan(bool pair);
+bool WiimoteReal_Scanning();
+std::string WiimoteReal_ScanMessage();         // what the last scan did ("" before the first)

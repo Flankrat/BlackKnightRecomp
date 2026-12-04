@@ -1,7 +1,9 @@
 // Real Wii Remotes over HID. See wiimote_real.h; report layouts in wiimote_report.cpp.
 //
 // A manager thread (started the first time a player is set to Real Wii Remote) looks for
-// remotes once a second while fewer are open than such players, and opens new ones. Each
+// remotes once a second while fewer are open than such players, and opens new ones. With
+// Continuous Scanning on it also has the PC look for remotes in pairing mode meanwhile
+// (platform/bluetooth.h); Pair Up / Refresh do one such scan. Each
 // open remote gets a thread that sets it up and then reads its reports, keeping the latest
 // sample; the game's WPADRead (wpad_hle.cpp) copies that sample. Rumble and the player
 // LEDs are sent from the remote's thread when they change.
@@ -10,11 +12,15 @@
 #include "gamepad.h"
 #include "../kernel/memory.h"
 #include "../log.h"
+#include "../config.h"
+#include "../platform/bluetooth.h"
 #include "../platform/hid.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <format>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -35,6 +41,7 @@ struct Remote
     std::atomic<int> player{ -1 };      // assigned player (LEDs), -1 none
     std::atomic<bool> rumble{ false };
     std::atomic<int> ext{ (int)RealExt::None };
+    std::atomic<int> battery{ -1 };     // percent, from the last status report
     // last sample and calibration (read by the game thread)
     std::mutex m;
     Sample sample;
@@ -48,6 +55,50 @@ struct Remote
 std::mutex s_lock;                                  // guards s_remotes
 std::vector<std::shared_ptr<Remote>> s_remotes;     // in the order they were found
 std::once_flag s_started;
+
+// Bluetooth scans (Pair Up / Refresh / Continuous Scanning)
+std::atomic<bool> s_scanning{ false };
+std::mutex s_scanLock;             // guards s_scanMessage
+std::string s_scanMessage;
+std::atomic<int64_t> s_lastScanMs{ 0 };    // when the last scan ended (steady clock, ms)
+
+int64_t NowMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Percent from a status report's battery byte (about 200 when full, as WiiBrew)
+int BatteryPercent(uint8_t b) { return std::min(100, b * 100 / 200); }
+
+void ScanThread(bool pair, bool quiet)
+{
+    BtScanResult r = Bt_ScanWiimotes(pair);
+    std::string msg;
+    if (!r.error.empty()) msg = r.error + ".";
+    else if (r.found == 0) msg = "No Wii Remote found. Press 1+2 on it (or the red sync button) and try again.";
+    else
+    {
+        msg = std::format("Found {} Wii Remote{}", r.found, r.found == 1 ? "" : "s");
+        if (r.connected) msg += std::format(", connected {}", r.connected);
+        if (r.paired) msg += std::format(", paired {} for good", r.paired);
+        msg += ".";
+    }
+    // continuous scanning says only what changed (it runs every few seconds)
+    if (!quiet || r.connected)
+    {
+        std::lock_guard<std::mutex> g(s_scanLock);
+        s_scanMessage = msg;
+    }
+    s_lastScanMs = NowMs();
+    s_scanning = false;
+}
+
+void StartScan(bool pair, bool quiet)
+{
+    bool expected = false;
+    if (!s_scanning.compare_exchange_strong(expected, true)) return;   // one at a time
+    std::thread(ScanThread, pair, quiet).detach();
+}
 
 // ---------------------------------------------------------------- remote thread
 bool Send(Remote& r, const uint8_t* data, size_t len)
@@ -141,6 +192,7 @@ bool SetUp(Remote& r)
     bool ext = false;
     uint8_t battery = 0;
     ParseStatus(rep, 22, ext, battery);
+    r.battery = BatteryPercent(battery);
     // accelerometer calibration from the EEPROM
     uint8_t eeprom[10];
     if (ReadMem(r, SPACE_EEPROM, 0x0016, 10, eeprom))
@@ -169,11 +221,13 @@ void Handle(Remote& r, const uint8_t* rep, int len)
     {
         // an extension was plugged in or pulled out; the remote also stops its data
         // reports until the mode is set again
+        // (also the answer to the battery check below: then nothing else changed)
         bool ext = false;
         uint8_t battery = 0;
         if (ParseStatus(rep, (size_t)len, ext, battery))
         {
-            if (ext) SetUpExtension(r);
+            r.battery = BatteryPercent(battery);
+            if (ext && r.ext == (int)RealExt::None) SetUpExtension(r);
             else if (r.ext != (int)RealExt::None)
             {
                 r.ext = (int)RealExt::None;
@@ -202,8 +256,15 @@ void RemoteThread(std::shared_ptr<Remote> rp)
     }
     r.ready = true;
     uint8_t buf[32], out[4];
+    auto nextStatus = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (!r.dead)
     {
+        // the battery, every 30 s (the remote only reports it when asked)
+        if (std::chrono::steady_clock::now() > nextStatus)
+        {
+            nextStatus += std::chrono::seconds(30);
+            Send(r, out, BuildStatusRequest(out, r.rumble));
+        }
         int n = Hid_Read(r.dev, buf, sizeof(buf), 50);
         if (n < 0) break;
         if (n > 0) Handle(r, buf, n);
@@ -270,6 +331,11 @@ void ManagerThread()
             std::lock_guard<std::mutex> g(s_lock);
             open = s_remotes.size();
         }
+        // Continuous Scanning: the PC looks for remotes in pairing mode every few seconds while
+        // a player still has none (a scan slows the connected remotes' reports, so only then)
+        if ((int)open < wanted && g_config.wiimoteScan && !s_scanning &&
+            NowMs() - s_lastScanMs > 3000)
+            StartScan(false, true);
         if ((int)open < wanted)
         {
             for (const HidDeviceInfo& d : Hid_Enumerate(kVendor, 0))
@@ -333,6 +399,26 @@ RealExt WiimoteReal_Extension(int chan)
 void WiimoteReal_SetRumble(int chan, bool on)
 {
     if (auto r = RemoteFor(chan)) r->rumble = on;
+}
+
+int WiimoteReal_Battery(int chan)
+{
+    auto r = RemoteFor(chan);
+    return r ? r->battery.load() : -1;
+}
+
+void WiimoteReal_Scan(bool pair)
+{
+    EnsureStarted();
+    StartScan(pair, false);
+}
+
+bool WiimoteReal_Scanning() { return s_scanning; }
+
+std::string WiimoteReal_ScanMessage()
+{
+    std::lock_guard<std::mutex> g(s_scanLock);
+    return s_scanMessage;
 }
 
 int WiimoteReal_Count()

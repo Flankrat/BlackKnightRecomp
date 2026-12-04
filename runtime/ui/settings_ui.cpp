@@ -312,7 +312,8 @@ void InputTab(SettingsHost host)
     if (gcPad) help += " GameCube: the game's GameCube controller controls.";
     if (wiiRemote)
         help += " Wii Remote (emulated): a Wii Remote with Nunchuk made from this controller, motion from the sticks. "
-                "Real Wii Remote: an actual remote, paired in the system's Bluetooth settings or through a DolphinBar.";
+                "Real Wii Remote: an actual remote, connected in Options > Controllers, paired in the system's Bluetooth "
+                "settings or through a DolphinBar.";
     help += " None: the game doesn't see this player.";
     bool anyReal = false;
     for (int i = 0; i < 4; i++)
@@ -325,8 +326,8 @@ void InputTab(SettingsHost host)
         ImGui::PopID();
     }
     if (anyReal)
-        ImGui::TextDisabled("Real Wii Remotes connected: %d. Pair them in the system's Bluetooth settings (press 1+2, "
-                            "or the red sync button) or use a DolphinBar in mode 4.", WiimoteReal_Count());
+        ImGui::TextDisabled("Real Wii Remotes connected: %d. Connect them in Options > Controllers (Pair Up / Refresh), "
+                            "pair them in the system's Bluetooth settings, or use a DolphinBar in mode 4.", WiimoteReal_Count());
     if (ps)
         ImGui::TextDisabled(BindingsAsGameCube() ? "Create or the touchpad opens these settings."
                                                  : "Create or the touchpad opens these settings. The PS button (or Create + Options) is the Wii HOME button.");
