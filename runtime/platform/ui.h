@@ -35,6 +35,8 @@ bool Dialog_PickDiscImage(std::filesystem::path& out);
 bool Dialog_PickZip(std::filesystem::path& out, const std::string& title);
 // Asks for a key file (the Wii common key, install/wii_key.h), with this title (false: canceled).
 bool Dialog_PickKeyFile(std::filesystem::path& out, const std::string& title);
+// Asks for a folder (the hub's game folders: ui/library.h), with this title (false: canceled).
+bool Dialog_PickFolder(std::filesystem::path& out, const std::string& title);
 
 // Progress of a long operation, with a way to cancel it.
 class ProgressDialog

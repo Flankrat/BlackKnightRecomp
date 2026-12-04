@@ -7,6 +7,8 @@
 
 #include <condition_variable>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -51,7 +53,33 @@ void Worker()
         std::string body, error;
         std::vector<uint8_t> rgba;
         uint32_t w = 0, h = 0;
-        bool ok = Http_Get(url, body, error) && Image_Decode(body.data(), body.size(), w, h, rgba);
+        // "file:<path>": a picture on this PC (the game list's game icons), else a web address
+        bool got, raw = false;
+        if (url.rfind("file:", 0) == 0 && url.size() > 5 && url.ends_with(".rgba"))
+        {
+            // the game list's kept banners (game_art.cpp): width, height, then RGBA8 rows
+            std::ifstream f(std::filesystem::path(std::u8string(url.begin() + 5, url.end())), std::ios::binary);
+            uint32_t head[2] = {};
+            f.read((char*)head, sizeof(head));
+            got = raw = f && head[0] && head[1] && head[0] <= 4096 && head[1] <= 4096;
+            if (raw)
+            {
+                w = head[0];
+                h = head[1];
+                rgba.resize((size_t)w * h * 4);
+                f.read((char*)rgba.data(), (std::streamsize)rgba.size());
+                got = raw = (bool)f;
+            }
+        }
+        else if (url.rfind("file:", 0) == 0)
+        {
+            std::ifstream f(std::filesystem::path(std::u8string(url.begin() + 5, url.end())), std::ios::binary);
+            body.assign(std::istreambuf_iterator<char>(f), {});
+            got = !body.empty();
+        }
+        else
+            got = Http_Get(url, body, error);
+        bool ok = got && (raw || Image_Decode(body.data(), body.size(), w, h, rgba));
         if (!ok) LOG_DEBUG("ui image {}: {}", url, error.empty() ? "cannot decode" : error);
         std::lock_guard lk(s_mutex);
         img->rgba = std::move(rgba);

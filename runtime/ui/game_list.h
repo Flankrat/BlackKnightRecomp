@@ -1,0 +1,50 @@
+// The hub's game list (launcher.cpp): every installed game in a sortable table or a grid of
+// tiles, like Dolphin's game list, instead of one drop-down. Picking a game shows its details
+// (status, build, Play, its settings and mods) next to the list.
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+struct LibraryImage;
+
+struct GameInfo;
+struct GameRelease;
+
+struct GameListEntry
+{
+    std::filesystem::path data;     // the installed release's folder (games/<game>/game/<ID>); empty: not installed
+    std::filesystem::path image;    // not installed: the disc image in a game folder (library.h)
+    std::string id;                 // its release ID, e.g. "RSBE01"
+    const GameRelease* release = nullptr;   // null: an install this program doesn't know
+    std::string title;              // the game's title (the folder name when unknown)
+    std::string region;             // the release's name, e.g. "USA"
+    std::string console;            // "GameCube", "Wii", "Xbox 360", "Xbox"
+    std::string status;             // "Ready", "Not built yet", "Experimental", ...
+    bool experimental = false;      // a disc without a recipe (local_games.h)
+    bool ready = false;             // its code (or program) is built: Play should work
+    std::string icon;               // "file:<path>" of its picture (made from the disc when its code was built), or ""
+};
+
+enum class GameListView { List, Grid };
+
+// Reads what the list shows about each install (cheap: no file checks, see Install_QuickCheck
+// for those), then adds the images in the game folders whose game isn't installed. Call again
+// after installing or building, or when a game folder scan finishes.
+std::vector<GameListEntry> GameList_Build(const std::vector<std::filesystem::path>& installs,
+                                          const std::vector<LibraryImage>& images);
+
+// What the player did in the list this frame
+struct GameListAction
+{
+    int selected = -1;     // a game was clicked / moved onto (index into the entries)
+    int activated = -1;    // ... double-clicked or Enter / A pressed on it: play it
+    int properties = -1;   // "Properties" from its right-click menu
+    int openFolder = -1;   // "Open game folder" from its right-click menu
+};
+
+// Draws the list in the space given (0,0 = what is left of the window). filter: only titles
+// or IDs containing it (any case). current: the chosen game's index (-1: none).
+GameListAction GameList_Draw(const std::vector<GameListEntry>& entries, int current, GameListView view,
+                             const char* filter, float width, float height);

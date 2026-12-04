@@ -185,8 +185,9 @@ void SDLCALL OnPicked(void* userdata, const char* const* files, int)
 
 // The desktop's file-open dialog with these file types and title. fallback: what the player
 // can do instead when there is no dialog at all.
+// (folder: pick a folder instead of a file; no filters then)
 bool PickFile(std::filesystem::path& out, const SDL_DialogFileFilter* filters, int filterCount, const char* title,
-              const std::string& fallback)
+              const std::string& fallback, bool folder = false)
 {
     PickState st;
     SDL_PropertiesID props = SDL_CreateProperties();
@@ -195,7 +196,7 @@ bool PickFile(std::filesystem::path& out, const SDL_DialogFileFilter* filters, i
     SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, s_launcher);
     SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, title);
     if (const char* home = getenv("HOME")) SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_LOCATION_STRING, home);
-    SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFILE, OnPicked, &st, props);
+    SDL_ShowFileDialogWithProperties(folder ? SDL_FILEDIALOG_OPENFOLDER : SDL_FILEDIALOG_OPENFILE, OnPicked, &st, props);
     // the dialog answers from the event loop (desktop portal) or a helper thread (zenity)
     while (!st.done)
     {
@@ -240,6 +241,11 @@ bool Dialog_PickKeyFile(std::filesystem::path& out, const std::string& title)
 {
     static const SDL_DialogFileFilter filters[] = { { "Key files", "key;bin;txt" }, { "All files", "*" } };
     return PickFile(out, filters, 2, title.c_str(), "Type the key into the launcher instead.");
+}
+
+bool Dialog_PickFolder(std::filesystem::path& out, const std::string& title)
+{
+    return PickFile(out, nullptr, 0, title.c_str(), "Install your games one by one with \"Install a game...\" instead.", true);
 }
 
 // A small window with two lines of text, a progress bar and a Cancel button.

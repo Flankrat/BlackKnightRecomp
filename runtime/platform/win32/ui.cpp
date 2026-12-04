@@ -179,13 +179,22 @@ struct ComScope
 namespace
 {
 // The shell's file-open dialog with these file types (the first is selected) and title
-bool PickFile(std::filesystem::path& out, const COMDLG_FILTERSPEC* filters, UINT filterCount, const std::wstring& title)
+// (folder: pick a folder instead of a file; no filters then)
+bool PickFile(std::filesystem::path& out, const COMDLG_FILTERSPEC* filters, UINT filterCount, const std::wstring& title,
+              bool folder = false)
 {
     ComScope com;
     IFileOpenDialog* dlg = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))))
         return false;
-    dlg->SetFileTypes(filterCount, filters);
+    if (folder)
+    {
+        FILEOPENDIALOGOPTIONS opts = 0;
+        dlg->GetOptions(&opts);
+        dlg->SetOptions(opts | FOS_PICKFOLDERS);
+    }
+    else
+        dlg->SetFileTypes(filterCount, filters);
     dlg->SetTitle(title.c_str());
     bool ok = false;
     IShellItem* item = nullptr;
@@ -221,6 +230,11 @@ bool Dialog_PickKeyFile(std::filesystem::path& out, const std::string& title)
 {
     COMDLG_FILTERSPEC filters[] = { { L"Key files", L"*.key;*.bin;*.txt" }, { L"All files", L"*.*" } };
     return PickFile(out, filters, 2, Widen(title));
+}
+
+bool Dialog_PickFolder(std::filesystem::path& out, const std::string& title)
+{
+    return PickFile(out, nullptr, 0, Widen(title), true);
 }
 
 struct ProgressImpl

@@ -43,6 +43,11 @@ std::string Install_GameId(const std::filesystem::path& image);
 // The game name in a GameCube/Wii image's disc header (UTF-8), or an empty string (an Xbox
 // game, or an image that cannot be opened): names an experimental game's folder
 std::string Install_GameTitle(const std::filesystem::path& image);
+// A file in the root folder of a GameCube/Wii image's data partition (e.g. "opening.bnr", for
+// the game list's banner), at most maxSize bytes; false if there is none or it can't be read
+// (a Wii disc without the Wii common key, an Xbox game)
+bool Install_ReadDiscFile(const std::filesystem::path& image, const std::string& name, std::vector<uint8_t>& out,
+                          size_t maxSize = 4u << 20);
 
 // anyGame: also a GameCube/Wii disc that is none of the supported games, unchecked (adding a
 // new game: recomparch_install --new-game, before tools/new_game.py makes its recipe; the

@@ -208,6 +208,34 @@ std::string Install_GameTitle(const fs::path& image)
     return s;
 }
 
+bool Install_ReadDiscFile(const fs::path& image, const std::string& name, std::vector<uint8_t>& out, size_t maxSize)
+{
+    if (XboxDisc_Is(image)) return false;
+    std::string error;
+    NodPtr disc = OpenDisc(image, error);
+    if (!disc) return false;
+    NodHandle* partRaw = nullptr;
+    if (nod_disc_open_partition_kind(disc.get(), NOD_PARTITION_KIND_DATA, nullptr, &partRaw) != NOD_RESULT_OK) return false;
+    NodPtr part(partRaw);
+    std::vector<FstEntry> fst;
+    nod_partition_iterate_fst(part.get(), CollectFst, &fst);
+    // the root folder's files: those before the first folder's end that no folder holds
+    uint32_t skipTo = 0;
+    for (const FstEntry& e : fst)
+    {
+        if (e.index == 0 || e.index < skipTo) continue;   // (the root itself; inside a folder)
+        if (e.dir) { skipTo = e.size; continue; }         // a folder: its contents end at index size
+        if (e.name != name) continue;
+        if (e.size > maxSize) return false;
+        NodHandle* fileRaw = nullptr;
+        if (nod_partition_open_file(part.get(), e.index, &fileRaw) != NOD_RESULT_OK) return false;
+        NodPtr file(fileRaw);
+        out.resize(e.size);
+        return ReadExact(file.get(), out.data(), out.size());
+    }
+    return false;
+}
+
 InstallResult Install_Run(const fs::path& image, const fs::path& dest, InstallProgress& progress, std::string& error,
                           bool anyGame)
 {

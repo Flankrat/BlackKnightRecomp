@@ -21,6 +21,8 @@
 #include "../game_folder.h"
 #include "../report_send.h"
 #include "mods_ui.h"
+#include "game_list.h"
+#include "library.h"
 
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
@@ -100,6 +102,13 @@ struct State
     fs::path gameDir;               // where installs go: gameDir/<game ID>/
     std::vector<fs::path> installs; // every installed game (Release_FindInstalls)
     std::vector<std::string> installIds;   // their release IDs (Rescan; read once, not every frame)
+    std::vector<GameListEntry> list;       // what the hub's game list shows of them (game_list.h)
+    std::vector<LibraryImage> images;      // the disc images in the game folders (library.h)
+    fs::path chosenImage;                  // a game not installed chosen in the list: its image
+    bool foldersOpen = false;              // the "Game folders" window is to be opened
+    GameListView view = GameListView::List;
+    char filter[64] = {};                  // the list's search box
+    int showTab = -1;                      // a tab of the chosen game to open next frame (0 Play, 1 Settings, 2 Mods)
     fs::path data;                  // the chosen one (gameDir itself while nothing is installed)
     DataStatus status = DataStatus::Missing;
     std::string problem;
@@ -180,6 +189,16 @@ void Check(State& st)
             st.cacheBytes = r ? GameBuild_CacheSize(*r->gameInfo) : 0;
         }
     }
+    // the game list's line for it: what loading it found (built for another program
+    // version, damaged files, ...), which the list itself doesn't check for every game
+    for (GameListEntry& e : st.list)
+        if (e.data == st.data)
+        {
+            if (st.status == DataStatus::Corrupt) { e.status = "Damaged"; e.ready = false; }
+            else if (st.canBuild) { e.status = e.ready ? "Rebuild needed" : "Not built yet"; e.ready = false; }
+            else if (!st.releaseError.empty()) { e.status = "Can't play"; e.ready = false; }
+            else if (st.outdated) e.status = "Update available";
+        }
     LOG_INFO("launcher: game data {} {}", st.data.string(),
              st.status == DataStatus::Ok ? "ok" : st.status == DataStatus::Missing ? "not installed" : "damaged: " + st.problem);
 }
@@ -190,6 +209,7 @@ void Rescan(State& st)
     st.installs = GameFolder_FindInstalls(st.gameDir);
     st.installIds.clear();
     for (const fs::path& p : st.installs) st.installIds.push_back(Release_InstalledId(p));
+    st.list = GameList_Build(st.installs, st.images);
     if (std::find(st.installs.begin(), st.installs.end(), st.data) == st.installs.end())
         st.data = st.installs.empty() ? st.gameDir : st.installs[0];
     Check(st);
@@ -201,7 +221,10 @@ void RunInstall(State& st, const std::string& isoPath, bool newInstall, const fs
     fs::path installed, needsKey;
     if (InstallUI_RunEx(newInstall ? st.gameDir : st.data, isoPath, st.status == DataStatus::Corrupt ? st.problem : "",
                         installed, newInstall, &needsKey, useImage))
+    {
         st.data = installed;
+        st.chosenImage.clear();   // (a game folder's image: it is installed now)
+    }
     else if (!needsKey.empty())
     {
         // a Wii disc and no Wii common key yet: asked for (DrawWiiKeyPrompt), then installed
@@ -627,29 +650,6 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     // a crash report waiting for the player's answer (DrawReports, further down)
     if (st.reportsRead && !st.reports.empty() && st.reports.front().kind != "report")
         ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1), "The last session had a problem: see Reports below.");
-    // several games installed: pick the one to play (nothing is preselected by the build).
-    // A standalone build (one game) has no list; its releases share one install.
-    if (kGameCount > 1 && st.installs.size() > 1)
-    {
-        auto label = [](const fs::path& p) {
-            const GameRelease* r = Release_Find(Release_InstalledId(p));
-            if (!r) return p.filename().string();
-            return std::string(r->gameInfo->title) + " - " + r->name + (r->gameInfo->experimental ? " (experimental)" : "");
-        };
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 24);
-        if (ImGui::BeginCombo("Game", label(st.data).c_str()))
-        {
-            for (auto& p : st.installs)
-                if (ImGui::Selectable(label(p).c_str(), p == st.data) && p != st.data && !st.verifying && !Building(st))
-                {
-                    st.data = p;
-                    st.verifyResult.clear();
-                    Check(st);
-                }
-            ImGui::EndCombo();
-        }
-        ImGui::Spacing();
-    }
     const ImVec4 green(0.45f, 0.80f, 0.40f, 1), red(0.90f, 0.40f, 0.30f, 1);
     switch (st.status)
     {
@@ -707,7 +707,8 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     ImGui::BeginDisabled(!ready);
     if (ImGui::Button("  Play  ", ImVec2(ImGui::GetFontSize() * 10, ImGui::GetFontSize() * 2.4f))) play = true;
     ImGui::EndDisabled();
-    if (ready && !ImGui::IsAnyItemActive() && ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere(-1);
+    // (a one-game program: Play has the keyboard/controller cursor; the hub's starts in the list)
+    if (kGameCount <= 1 && ready && !ImGui::IsAnyItemActive() && ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere(-1);
 
     // mods that are a release of their own (Project+): set up from the player's download
     if (!external) DrawModSetup(st);
@@ -762,13 +763,336 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     else
         ImGui::TextDisabled("In game: View (Back) or F1 opens the settings.");
 }
+// The menu bar (File, Game, View, Help), as in Dolphin's main window
+void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
+{
+    if (!ImGui::BeginMenuBar()) return;
+    bool busy = st.verifying || Building(st);
+    bool ready = st.status == DataStatus::Ok && st.releaseError.empty() && !busy && st.chosenImage.empty();
+    if (ImGui::BeginMenu("File"))
+    {
+        if (ImGui::MenuItem(hub ? "Install a game..." : "Install from disc image...", nullptr, false, !busy))
+            RunInstall(st, isoPath, hub || st.status == DataStatus::Missing);
+        if (hub && ImGui::MenuItem("Game folders...")) st.foldersOpen = true;
+        if (hub && ImGui::MenuItem("Refresh game list", "F5", false, !busy))
+        {
+            Rescan(st);
+            Library_StartScan();
+        }
+        if (ImGui::MenuItem("Open the program's folder")) Shell_OpenFolder(Platform_UserDir());
+        ImGui::Separator();
+        if (ImGui::MenuItem("Quit")) s_quit = true;
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Game"))
+    {
+        if (ImGui::MenuItem("Play", "Enter", false, ready)) play = true;
+        if (ImGui::MenuItem("Settings", nullptr, false, st.status == DataStatus::Ok)) st.showTab = 1;
+        bool hasMods = UiGcWii() && !UiExternal();
+        if (ImGui::MenuItem("Mods", nullptr, false, st.status == DataStatus::Ok && hasMods)) st.showTab = 2;
+        ImGui::Separator();
+        if (ImGui::MenuItem("Reinstall from disc image...", nullptr, false, !busy && st.status != DataStatus::Missing))
+            RunInstall(st, isoPath, false);
+        if (ImGui::MenuItem("Check all game files", nullptr, false, !busy && st.status != DataStatus::Missing)) StartVerify(st);
+        if (ImGui::MenuItem("Open game folder", nullptr, false, st.status != DataStatus::Missing)) Shell_OpenFolder(st.data);
+        ImGui::EndMenu();
+    }
+    if (hub && ImGui::BeginMenu("View"))
+    {
+        if (ImGui::MenuItem("List", nullptr, st.view == GameListView::List)) st.view = GameListView::List;
+        if (ImGui::MenuItem("Grid", nullptr, st.view == GameListView::Grid)) st.view = GameListView::Grid;
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Help"))
+    {
+        if (ImGui::MenuItem("Project page")) Shell_OpenUrl("https://github.com/Flankrat/RecompArch");
+        if (ImGui::MenuItem("Crash reports powered by Sentry")) Shell_OpenUrl("https://sentry.io");
+        ImGui::EndMenu();
+    }
+    ImGui::EndMenuBar();
+}
+
+// The hub's toolbar: Play, install, refresh, list/grid, search
+void DrawToolbar(State& st, bool& play, const std::string& isoPath)
+{
+    bool busy = st.verifying || Building(st);
+    bool ready = st.status == DataStatus::Ok && st.releaseError.empty() && !busy;
+    if (!st.chosenImage.empty())
+    {
+        // a game folder's game that isn't installed yet: the first button installs it
+        ImGui::BeginDisabled(busy);
+        if (ImGui::Button("Install")) RunInstall(st, st.chosenImage.string(), true, st.chosenImage);
+        ImGui::EndDisabled();
+    }
+    else
+    {
+        ImGui::BeginDisabled(!ready);
+        if (ImGui::Button("Play")) play = true;
+        ImGui::EndDisabled();
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(busy);
+    if (ImGui::Button("Install a game...")) RunInstall(st, isoPath, true);
+    ImGui::SameLine();
+    if (ImGui::Button("Refresh") || (ImGui::IsKeyPressed(ImGuiKey_F5, false) && !ImGui::GetIO().WantTextInput))
+    {
+        Rescan(st);
+        Library_StartScan();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Game folders...")) st.foldersOpen = true;
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button(st.view == GameListView::List ? "Grid view" : "List view"))
+        st.view = st.view == GameListView::List ? GameListView::Grid : GameListView::List;
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+    ImGui::InputTextWithHint("##search", "Search titles or IDs", st.filter, sizeof(st.filter));
+}
+
+// The hub's game list; picking a game shows it in the details (Check)
+void DrawLibrary(State& st, bool& play)
+{
+    if (st.list.empty())
+    {
+        ImGui::TextDisabled(Library_Scanning() ? "Looking through your game folders..." : "No games yet.");
+        ImGui::TextWrapped("Add the folders your disc images are in with \"Game folders...\": every game in them shows up "
+                           "here. Or install one with \"Install a game...\" (Xbox games: the game's folder).");
+        return;
+    }
+    // the chosen game: the installed one shown in the details, or a game folder's image
+    int current = -1;
+    for (int i = 0; i < (int)st.list.size(); i++)
+        if (st.chosenImage.empty() ? (!st.list[i].data.empty() && st.list[i].data == st.data) : st.list[i].image == st.chosenImage)
+            current = i;
+    GameListAction act = GameList_Draw(st.list, current, st.view, st.filter, 0, ImGui::GetContentRegionAvail().y);
+    bool busy = st.verifying || Building(st);
+    // (no switching while a check or build of the chosen game runs)
+    int pick = act.selected >= 0 ? act.selected : act.activated >= 0 ? act.activated : act.properties >= 0 ? act.properties : -1;
+    if (pick >= 0 && !busy)
+    {
+        const GameListEntry& e = st.list[pick];
+        if (e.data.empty())
+            st.chosenImage = e.image;   // not installed: the details offer to install it
+        else
+        {
+            st.chosenImage.clear();
+            if (e.data != st.data)
+            {
+                st.data = e.data;
+                st.verifyResult.clear();
+                Check(st);
+            }
+        }
+    }
+    if (act.openFolder >= 0)
+    {
+        const GameListEntry& e = st.list[act.openFolder];
+        Shell_OpenFolder(e.data.empty() ? e.image.parent_path() : e.data);
+    }
+    if (act.activated >= 0 && st.list[act.activated].data.empty() && !busy)
+    {
+        // a game folder's image: install it (it plays from the hub afterwards)
+        fs::path image = st.list[act.activated].image;
+        RunInstall(st, image.string(), true, image);
+        return;
+    }
+    if (act.properties >= 0 && st.list[act.properties].data == st.data) st.showTab = 1;
+    if (act.activated >= 0 && st.list[act.activated].data == st.data)
+    {
+        // plays if it can; otherwise its Play tab says why (and offers the build)
+        if (st.status == DataStatus::Ok && st.releaseError.empty() && !busy) play = true;
+        else st.showTab = 0;
+    }
+}
+
+// The "Game folders" window: the folders of disc images the game list shows (library.h)
+void DrawGameFolders(State& st)
+{
+    if (st.foldersOpen)
+    {
+        ImGui::OpenPopup("Game folders");
+        st.foldersOpen = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 34, 0), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal("Game folders", nullptr, ImGuiWindowFlags_NoSavedSettings)) return;
+    static std::vector<fs::path> folders;
+    static bool subfolders = true, loaded = false;
+    if (!loaded)
+    {
+        folders = Library_Folders();
+        subfolders = Library_Subfolders();
+        loaded = true;
+    }
+    ImGui::TextWrapped("Every game in these folders shows in the list. Installing one copies its files into the hub; "
+                       "your disc images are only read.");
+    ImGui::Spacing();
+    int remove = -1;
+    for (int i = 0; i < (int)folders.size(); i++)
+    {
+        ImGui::PushID(i);
+        if (ImGui::SmallButton("Remove")) remove = i;
+        ImGui::SameLine();
+        ImGui::TextUnformatted(folders[i].string().c_str());
+        ImGui::PopID();
+    }
+    if (remove >= 0) folders.erase(folders.begin() + remove);
+    if (folders.empty()) ImGui::TextDisabled("No folders yet.");
+    ImGui::Spacing();
+    if (ImGui::Button("Add a folder..."))
+    {
+        fs::path dir;
+        if (Dialog_PickFolder(dir, "Pick a folder with your disc images") &&
+            std::find(folders.begin(), folders.end(), dir) == folders.end())
+            folders.push_back(dir);
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("Search subfolders too", &subfolders);
+    ImGui::Separator();
+    if (ImGui::Button("OK", ImVec2(ImGui::GetFontSize() * 6, 0)))
+    {
+        Library_SetFolders(folders, subfolders);
+        Library_StartScan();
+        loaded = false;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(ImGui::GetFontSize() * 6, 0)))
+    {
+        loaded = false;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+    (void)st;
+}
+
+// A game folder's image of a game that isn't installed: what it is, and Install
+void DrawNotInstalled(State& st, const std::string& isoPath)
+{
+    const GameListEntry* e = nullptr;
+    for (const GameListEntry& x : st.list)
+        if (x.data.empty() && x.image == st.chosenImage) e = &x;
+    if (!e) { st.chosenImage.clear(); return; }
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
+    ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "%s", e->title.c_str());
+    ImGui::PopFont();
+    ImGui::TextDisabled("%s  |  %s  |  %s", e->console.c_str(), e->region.empty() ? "?" : e->region.c_str(), e->id.c_str());
+    ImGui::Spacing();
+    ImGui::TextWrapped("Not installed. Found in your game folders: %s", e->image.string().c_str());
+    if (e->experimental)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.30f, 1));
+        ImGui::TextWrapped("This game isn't supported yet: installing it lets you try it (experimental).");
+        ImGui::PopStyleColor();
+    }
+    ImGui::Spacing();
+    bool busy = st.verifying || Building(st);
+    ImGui::BeginDisabled(busy);
+    if (ImGui::Button("  Install  ", ImVec2(ImGui::GetFontSize() * 10, ImGui::GetFontSize() * 2.4f)))
+        RunInstall(st, e->image.string(), true, e->image);
+    ImGui::EndDisabled();
+    ImGui::TextDisabled("Installing copies the game's files into the hub; the image is only read.");
+    (void)isoPath;
+}
+
+// The chosen game: its title, then the Play / Settings / Mods tabs
+void DrawDetails(State& st, bool& play, const std::string& isoPath, const char* shotTab, int frames)
+{
+    if (!st.chosenImage.empty())
+    {
+        DrawNotInstalled(st, isoPath);
+        return;
+    }
+    // the chosen game's list entry (the hub): its title even when this program can't load it
+    const GameListEntry* entry = nullptr;
+    for (const GameListEntry& e : st.list)
+        if (e.data == st.data) entry = &e;
+    const char* title = entry ? entry->title.c_str() : Game_Current() ? Game_Current()->title : AppInfo::kTitle;
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
+    ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "%s", title);
+    ImGui::PopFont();
+    if (entry && kGameCount > 1)
+        ImGui::TextDisabled("%s  |  %s  |  %s", entry->console.c_str(), entry->region.c_str(), entry->id.c_str());
+    else
+        ImGui::TextDisabled("Recompiled for PC");
+    if (ImGui::BeginTabBar("launcherTabs"))
+    {
+        static int selected = 0;
+        // mods: GameCube and Wii games only (another core's program has no mods yet)
+        bool mods = UiGcWii() && !UiExternal();
+        if (!mods && selected == 2) selected = 0;
+        int pick = SettingsUI_PadTab(selected, mods ? 3 : 2, true);
+        // a tab asked for from the menu or the list (st.showTab)
+        if (st.showTab >= 0 && (st.showTab < 2 || mods)) pick = st.showTab;
+        st.showTab = -1;
+        if (SettingsUI_TabItem("Play", 0, pick))
+        {
+            selected = 0;
+            DrawHome(st, play, isoPath);
+            ImGui::EndTabItem();
+        }
+        if (SettingsUI_TabItem("Settings", 1, pick, frames < 2 && shotTab && !strcmp(shotTab, "settings")))
+        {
+            selected = 1;
+            SettingsUI_Draw(SettingsHost::Launcher);
+            ImGui::EndTabItem();
+        }
+        if (mods && SettingsUI_TabItem("Mods", 2, pick, frames < 2 && shotTab && !strcmp(shotTab, "mods")))
+        {
+            selected = 2;
+            SettingsUI_DrawMods(SettingsHost::Launcher);
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+}
+
+// The status bar: how many games, what is running in the background, the version
+void DrawStatusBar(State& st)
+{
+    ImGui::Separator();
+    if (kGameCount > 1)
+    {
+        int installed = 0, ready = 0;
+        for (auto& e : st.list)
+        {
+            installed += !e.data.empty();
+            ready += e.ready;
+        }
+        ImGui::TextDisabled("%d games installed, %d ready to play", installed, ready);
+        if (installed < (int)st.list.size())
+        {
+            ImGui::SameLine();
+            ImGui::TextDisabled("  |  %d more in your game folders", (int)st.list.size() - installed);
+        }
+    }
+    else
+        ImGui::TextDisabled("%s", st.release.c_str());
+    if (Library_Scanning())
+    {
+        ImGui::SameLine();
+        ImGui::TextDisabled("  |  looking through your game folders...");
+    }
+    if (Building(st))
+    {
+        ImGui::SameLine();
+        ImGui::TextDisabled("  |  building the game's code...");
+    }
+    else if (st.verifying)
+    {
+        ImGui::SameLine();
+        ImGui::TextDisabled("  |  checking game files...");
+    }
+    SettingsUI_DrawVersion();   // (on the same line, at the right)
+}
 }   // namespace
 
 // Returns true to start the game, with dataDir set to the installed data.
 bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::path& installDest)
 {
-    // room for the mod browser (within the screen)
-    HWND hwnd = (HWND)UiWindow_Create(AppInfo::kTitle, 1060, 740);
+    // room for the mod browser (within the screen), and in the hub for the game list beside
+    // the chosen game's details
+    HWND hwnd = (HWND)UiWindow_Create(AppInfo::kTitle, kGameCount > 1 ? 1360 : 1060, kGameCount > 1 ? 820 : 740);
     if (!hwnd)
     {
         LOG_WARN("launcher: no window, starting the game directly");
@@ -809,6 +1133,7 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     st.gameDir = installDest;
     st.data = dataDir.empty() ? installDest : fs::path(dataDir);   // --data / last game played, if any
     Rescan(st);
+    if (kGameCount > 1) Library_StartScan();   // the game folders' games, found in the background
     // test aid: BKR_UI_SHOT=<file.bmp> saves the launcher (BKR_UI_SHOT_TAB=settings or mods:
     // that tab) and quits, without asking for a disc image; BKR_UI_SHOT_WAIT=<seconds>
     // waits that long first (downloads in the Mods tab)
@@ -816,6 +1141,8 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     const char* shotWait = getenv("BKR_UI_SHOT_WAIT");
     ULONGLONG shotAt = Platform_TickMs() + (shotWait ? atoi(shotWait) : 0) * 1000ull;
     const char* shotTab = getenv("BKR_UI_SHOT_TAB");
+    // test aid: BKR_UI_VIEW=grid starts the hub's game list as a grid
+    if (const char* v = getenv("BKR_UI_VIEW"); v && !strcmp(v, "grid")) st.view = GameListView::Grid;
     st.promptInstall = st.status != DataStatus::Ok && !shot;
 
     bool play = false;
@@ -840,6 +1167,12 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         }
 
         PollBuild(st);
+        // a game folder scan finished: the list shows what it found
+        if (Library_Poll(st.images))
+        {
+            st.list = GameList_Build(st.installs, st.images);
+            Check(st);   // (the chosen game's line: what loading it found)
+        }
         ImGui_ImplDX11_NewFrame();
         UiBackend_NewFrame();
         if (shot) ShotKeys();
@@ -854,43 +1187,33 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(vp->Pos);
         ImGui::SetNextWindowSize(vp->Size);
-        ImGui::Begin("launcher", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
-        ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "%s", Game_Current() ? Game_Current()->title : AppInfo::kTitle);
-        ImGui::PopFont();
-        ImGui::TextDisabled("Recompiled for PC");
-        float bottom = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
-        ImGui::BeginChild("tabs", ImVec2(0, -bottom), ImGuiChildFlags_NavFlattened);
-        if (ImGui::BeginTabBar("launcherTabs"))
+        ImGui::Begin("launcher", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                              ImGuiWindowFlags_MenuBar);
+        bool hub = kGameCount > 1;
+        DrawMenuBar(st, play, isoPath, hub);
+        float bottom = ImGui::GetFrameHeightWithSpacing();   // the status bar
+        if (hub)
         {
-            static int selected = 0;
-            // mods: GameCube and Wii games only (another core's program has no mods yet)
-            bool mods = UiGcWii() && !UiExternal();
-            if (!mods && selected == 2) selected = 0;
-            int pick = SettingsUI_PadTab(selected, mods ? 3 : 2, true);
-            if (SettingsUI_TabItem("Play", 0, pick))
-            {
-                selected = 0;
-                DrawHome(st, play, isoPath);
-                ImGui::EndTabItem();
-            }
-            if (SettingsUI_TabItem("Settings", 1, pick, frames < 2 && shotTab && !strcmp(shotTab, "settings")))
-            {
-                selected = 1;
-                SettingsUI_Draw(SettingsHost::Launcher);
-                ImGui::EndTabItem();
-            }
-            if (mods && SettingsUI_TabItem("Mods", 2, pick, frames < 2 && shotTab && !strcmp(shotTab, "mods")))
-            {
-                selected = 2;
-                SettingsUI_DrawMods(SettingsHost::Launcher);
-                ImGui::EndTabItem();
-            }
-            ImGui::EndTabBar();
+            // Dolphin's layout: toolbar, the game list, and the chosen game's details beside it
+            DrawToolbar(st, play, isoPath);
+            float h = ImGui::GetContentRegionAvail().y - bottom;
+            float listW = ImGui::GetContentRegionAvail().x * 0.52f;
+            ImGui::BeginChild("library", ImVec2(listW, h), ImGuiChildFlags_NavFlattened);
+            DrawLibrary(st, play);
+            ImGui::EndChild();
+            ImGui::SameLine();
+            ImGui::BeginChild("details", ImVec2(0, h), ImGuiChildFlags_NavFlattened);
+            DrawDetails(st, play, isoPath, shotTab, frames);
+            ImGui::EndChild();
         }
-        ImGui::EndChild();
-        if (ImGui::Button("Quit")) s_quit = true;
-        SettingsUI_DrawVersion();
+        else
+        {
+            ImGui::BeginChild("details", ImVec2(0, -bottom), ImGuiChildFlags_NavFlattened);
+            DrawDetails(st, play, isoPath, shotTab, frames);
+            ImGui::EndChild();
+        }
+        DrawStatusBar(st);
+        if (hub) DrawGameFolders(st);
         ImGui::End();
 
         ImGui::Render();
@@ -907,6 +1230,7 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     }
 
     st.verify.cancel = true;
+    Library_Stop();
     if (st.verifyThread.joinable()) st.verifyThread.join();
     if (st.sendThread.joinable()) st.sendThread.join();   // a report being sent finishes first
     UiImage_SetDevice(nullptr);

@@ -5,8 +5,9 @@
 
 struct ID3D11Device;
 
-// Web images for the mod browser (GameBanana thumbnails and screenshots): downloaded and
-// decoded on a worker thread, turned into textures of the current UI's D3D11 device.
+// Web images for the mod browser (GameBanana thumbnails and screenshots), and pictures on
+// this PC (url "file:<path>": the game list's game icons): downloaded or read and decoded
+// on a worker thread, turned into textures of the current UI's D3D11 device.
 
 // The device of the window the settings are drawn in (launcher or game); nullptr releases
 // every texture (before that device goes away).
