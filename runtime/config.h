@@ -74,4 +74,20 @@ void Config_Switch(const std::string& path);
 // Sets only the data line (the last game played) of another config file, leaving the
 // settings in use as they are
 bool Config_SetDataIn(const std::string& path, const std::string& dataDir);
+
+// Settings in layers, as Dolphin's (global settings, then a game's own changes on top): the
+// hub's config.ini holds the global settings, and a game's config.ini only the settings that
+// differ for that game. Config_UseLayered loads the global file, then the game's on top, and
+// from then on Config_Save writes only what differs from the global settings into the game's
+// file. A game file from before (a full copy of the settings) is cut down to its differences
+// the first time. Config_Switch / Config_Load go back to one plain file.
+void Config_UseLayered(const std::string& globalPath, const std::string& gamePath);
+bool Config_Layered();
+// The global settings while a game's are in use (Config_UseLayered); else the settings in use
+const Config& Config_Global();
+// Whether the setting at this address of g_config (a bool or int member) differs from the
+// global one: set for this game only. False when not layered or not a member of g_config.
+bool Config_IsGameOverride(const void* member, size_t size);
+// Puts that setting back to the global value (and saves)
+void Config_ResetToGlobal(void* member, size_t size);
 std::string Config_Text(const Config& c);

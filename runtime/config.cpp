@@ -9,9 +9,17 @@
 #include <format>
 #include <fstream>
 #include <sstream>
+#include <cstring>
+#include <vector>
 
 Config g_config;
 static std::string s_path;
+// layered settings (Config_UseLayered): the global settings and their file
+static bool s_layered = false;
+static Config s_global;
+static std::string s_globalPath;
+// the first line of a game's file written as differences only (older ones are full copies)
+static const char kLayeredMark[] = "; game settings: only what differs from the global settings";
 
 // Paths in [Paths] that lie inside the folder of config.ini (the exe's folder, or the data
 // folder of an AppImage) are written relative to it ("game/RENE8P"), so a copied or moved
@@ -125,7 +133,8 @@ const std::string& Config_Path() { return s_path; }
 
 void Config_Switch(const std::string& path)
 {
-    if (path == s_path) return;
+    if (path == s_path && !s_layered) return;
+    s_layered = false;
     std::error_code ec;
     if (!std::filesystem::exists(path, ec))
     {
@@ -140,16 +149,56 @@ void Config_Switch(const std::string& path)
 
 bool Config_SetDataIn(const std::string& path, const std::string& dataDir)
 {
-    // load that file aside, change its data line, put the settings in use back
+    // load that file aside (as one plain file), change its data line, put the settings in use back
     Config inUse = g_config;
     std::string inUsePath = s_path;
+    bool inUseLayered = s_layered;
+    s_layered = false;
     g_config = Config{};
     Config_Load(path);
     g_config.dataDir = dataDir;
     bool ok = Config_Save();
+    if (path == s_globalPath && inUseLayered) s_global.dataDir = dataDir;
     g_config = inUse;
     s_path = inUsePath;
+    s_layered = inUseLayered;
     return ok;
+}
+
+// The lines of a game's file: the settings that differ from the global ones, by section (the
+// [Mods] and [Options] sections are the game's own and are always written whole). Comparing
+// the two files' "key = value" lines keeps this in step with Config_Text by itself.
+static std::string LayeredText(const Config& game, const Config& global)
+{
+    auto lines = [](const std::string& text) {
+        std::vector<std::pair<std::string, std::string>> out;   // (section, line)
+        std::string section, line;
+        std::stringstream ss(text);
+        while (std::getline(ss, line))
+        {
+            if (line.empty() || line[0] == ';') continue;
+            if (line[0] == '[') { section = line; continue; }
+            out.push_back({ section, line });
+        }
+        return out;
+    };
+    auto gameLines = lines(Config_Text(game)), globalLines = lines(Config_Text(global));
+    std::string out = std::string(kLayeredMark) + "\n; (the global settings are in the hub's config.ini; delete a line to "
+                                                   "use the global setting again)\n";
+    std::string section;
+    for (auto& [sec, line] : gameLines)
+    {
+        bool own = sec == "[Mods]" || sec == "[Options]";
+        bool same = std::find(globalLines.begin(), globalLines.end(), std::make_pair(sec, line)) != globalLines.end();
+        if (!own && same) continue;
+        if (sec != section)
+        {
+            out += "\n" + sec + "\n";
+            section = sec;
+        }
+        out += line + "\n";
+    }
+    return out;
 }
 
 bool Config_Save()
@@ -159,7 +208,7 @@ bool Config_Save()
     std::string tmp = s_path + ".tmp";
     FILE* f = fopen(tmp.c_str(), "wb");
     if (!f) { LOG_WARN("config: cannot write {}", tmp); return false; }
-    std::string text = Config_Text(g_config);
+    std::string text = s_layered ? LayeredText(g_config, s_global) : Config_Text(g_config);
     bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
     ok = fclose(f) == 0 && ok;
     if (ok) ok = Platform_ReplaceFile(tmp, s_path);
@@ -276,4 +325,76 @@ void Config_Load(const std::string& path)
             else if (key == "mods") c.modsDir = FromStored(val);
         }
     }
+}
+
+void Config_UseLayered(const std::string& globalPath, const std::string& gamePath)
+{
+    if (s_layered && s_path == gamePath && s_globalPath == globalPath) return;
+    // the global settings (written with the defaults if there are none yet)
+    s_layered = false;
+    g_config = Config{};
+    Config_Load(globalPath);
+    s_global = g_config;
+    s_globalPath = globalPath;
+    // the game's own settings on top (only what its file has)
+    std::error_code ec;
+    bool exists = std::filesystem::exists(gamePath, ec);
+    bool layeredFile = false;
+    if (exists)
+    {
+        std::ifstream f(gamePath);
+        std::string first;
+        std::getline(f, first);
+        layeredFile = first.rfind(kLayeredMark, 0) == 0;
+        f.close();
+        Config_Load(gamePath);
+        // a game's mods are its own, not the global list's too (Config_Load adds to the list)
+        if (!s_global.mods.empty())
+        {
+            std::vector<ModSetting> own;
+            for (auto& m : g_config.mods)
+            {
+                bool inGlobal = std::any_of(s_global.mods.begin(), s_global.mods.end(),
+                                            [&](const ModSetting& x) { return x.folder == m.folder; });
+                if (!inGlobal) own.push_back(m);
+            }
+            if (!own.empty()) g_config.mods = own;
+        }
+    }
+    s_path = gamePath;
+    s_layered = true;
+    // a game file from before (a full copy of the settings then): cut down to what differs
+    if (exists && !layeredFile)
+    {
+        LOG_INFO("settings: {} now holds only what differs from the global settings", gamePath);
+        Config_Save();
+    }
+}
+
+bool Config_Layered() { return s_layered; }
+
+const Config& Config_Global() { return s_layered ? s_global : g_config; }
+
+static bool MemberOffset(const void* member, size_t size, size_t& off)
+{
+    const char* p = (const char*)member;
+    const char* base = (const char*)&g_config;
+    if (p < base || p + size > base + sizeof(Config)) return false;
+    off = (size_t)(p - base);
+    return true;
+}
+
+bool Config_IsGameOverride(const void* member, size_t size)
+{
+    size_t off;
+    if (!s_layered || !MemberOffset(member, size, off)) return false;
+    return memcmp((const char*)&g_config + off, (const char*)&s_global + off, size) != 0;
+}
+
+void Config_ResetToGlobal(void* member, size_t size)
+{
+    size_t off;
+    if (!s_layered || !MemberOffset(member, size, off)) return;
+    memcpy((char*)&g_config + off, (const char*)&s_global + off, size);
+    Config_Save();
 }

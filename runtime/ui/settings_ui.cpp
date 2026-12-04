@@ -15,6 +15,7 @@
 #include "../platform/input.h"
 
 #include <imgui.h>
+#include <type_traits>
 
 #include <algorithm>
 #include <cstring>
@@ -67,12 +68,34 @@ const char* RestartTag(SettingsHost host, bool needsRestart)
     return host == SettingsHost::InGame && needsRestart ? " (restart)" : "";
 }
 
+// A game's settings in the hub (config.h Config_UseLayered): after a setting that differs from
+// the global one, a mark saying so and a button that puts the global value back (Dolphin shows
+// a game's own settings the same way, in its game properties)
+bool GameMark(SettingsHost host, void* member, size_t size, bool needsRestart)
+{
+    if (!Config_IsGameOverride(member, size)) return false;
+    ImGui::SameLine();
+    ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "(this game)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Set for this game only; the global setting is in Options > Configuration.");
+    ImGui::SameLine();
+    ImGui::PushID(member);
+    bool reset = ImGui::SmallButton("Use global");
+    ImGui::PopID();
+    if (reset)
+    {
+        Config_ResetToGlobal(member, size);
+        Changed(host, needsRestart);
+    }
+    return reset;
+}
+
 bool Check(SettingsHost host, const char* label, bool& v, bool needsRestart, const char* help)
 {
     std::string l = std::string(label) + RestartTag(host, needsRestart);
     bool changed = ImGui::Checkbox(l.c_str(), &v);
     Help(help);
     if (changed) Changed(host, needsRestart);
+    changed |= GameMark(host, &v, sizeof(v), needsRestart);
     return changed;
 }
 
@@ -97,6 +120,9 @@ bool Combo(SettingsHost host, const char* label, T& value, const T* values, cons
         ImGui::EndCombo();
     }
     Help(help);
+    // (a plain value member of the settings: a game's own setting can be marked)
+    if constexpr (std::is_arithmetic_v<T> || std::is_enum_v<T>)
+        if (!changed && GameMark(host, &value, sizeof(value), needsRestart)) return false;
     return changed;   // the caller saves (Changed) once the new value is in g_config
 }
 

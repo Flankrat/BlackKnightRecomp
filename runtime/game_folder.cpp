@@ -52,11 +52,11 @@ void GameFolder_UseSettings(const GameInfo& game)
     std::error_code ec;
     fs::create_directories(dir, ec);
     fs::path cfg = dir / "config.ini";
-    if (Config_Path() == cfg.string()) return;
+    if (Config_Layered() && Config_Path() == cfg.string()) return;
     LOG_INFO("settings: {}", cfg.string());
-    // a game's first settings are the hub's (not those of the game picked before it)
-    if (!fs::exists(cfg, ec)) Config_Switch((Platform_UserDir() / "config.ini").string());
-    Config_Switch(cfg.string());
+    // the hub's config.ini holds the global settings, the game's only what differs for it
+    // (config.h Config_UseLayered, as Dolphin's global and per-game settings)
+    Config_UseLayered((Platform_UserDir() / "config.ini").string(), cfg.string());
 }
 
 void GameFolder_RememberLast(const std::string& dataDir)

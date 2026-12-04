@@ -109,6 +109,7 @@ struct State
     bool foldersOpen = false;              // the "Game folders" window is to be opened
     bool propsOpen = false;                // the chosen game's Properties window is open (the hub)
     bool reportsOpen = false;              // the Reports window is open (the hub: Help > Reports)
+    bool configOpen = false;               // Options > Configuration (the global settings) is open
     GameListView view = GameListView::List;
     char filter[64] = {};                  // the list's search box
     int showTab = -1;                      // a tab of the chosen game to open next frame (0 Play, 1 Settings, 2 Mods)
@@ -805,7 +806,9 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     else
         ImGui::TextDisabled("In game: View (Back) or F1 opens the settings.");
 }
-// The menu bar (File, Game, View, Help), as in Dolphin's main window
+void OpenConfiguration(State& st);   // (Options > Configuration, further down)
+
+// The menu bar (File, Game, Options, View, Help), as in Dolphin's main window
 void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
 {
     if (!ImGui::BeginMenuBar()) return;
@@ -848,6 +851,12 @@ void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
             RunInstall(st, isoPath, false);
         if (ImGui::MenuItem("Check all game files", nullptr, false, !busy && st.status != DataStatus::Missing)) StartVerify(st);
         if (ImGui::MenuItem("Open game folder", nullptr, false, st.status != DataStatus::Missing)) Shell_OpenFolder(st.data);
+        ImGui::EndMenu();
+    }
+    if (hub && ImGui::BeginMenu("Options"))
+    {
+        // the global settings (a game's Properties > Settings changes it alone)
+        if (ImGui::MenuItem("Configuration...")) OpenConfiguration(st);
         ImGui::EndMenu();
     }
     if (hub && ImGui::BeginMenu("View"))
@@ -1097,6 +1106,13 @@ void DrawDetails(State& st, bool& play, const std::string& isoPath, const char* 
         if (SettingsUI_TabItem("Settings", 1, pick, frames < 2 && shotTab && !strcmp(shotTab, "settings")))
         {
             selected = 1;
+            if (kGameCount > 1)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                ImGui::TextWrapped("This game's settings: a change here is for this game only (marked \"this game\"); "
+                                   "the global settings are in Options > Configuration.");
+                ImGui::PopStyleColor();
+            }
             SettingsUI_Draw(SettingsHost::Launcher);
             ImGui::EndTabItem();
         }
@@ -1110,11 +1126,52 @@ void DrawDetails(State& st, bool& play, const std::string& isoPath, const char* 
     }
 }
 
+// Options > Configuration: the global settings, every game's unless its Properties > Settings
+// set something else for it (config.h Config_UseLayered). While it is open the settings in use
+// are the global file itself; closing it goes back to the chosen game's (Check).
+void OpenConfiguration(State& st)
+{
+    st.propsOpen = false;   // (one set of settings is edited at a time)
+    Config_Switch((Platform_UserDir() / "config.ini").string());
+    st.configOpen = true;
+}
+
+void DrawConfiguration(State& st)
+{
+    if (!st.configOpen) return;
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize(ImVec2(vp->Size.x * 0.72f, vp->Size.y * 0.85f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowBgAlpha(1.0f);
+    bool open = true;
+    if (ImGui::Begin("Configuration###config", &open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("Global settings: every game uses these unless its own Properties > Settings change them.");
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
+        SettingsUI_Draw(SettingsHost::Launcher);
+    }
+    ImGui::End();
+    if (!open)
+    {
+        st.configOpen = false;
+        Check(st);   // back to the chosen game's settings (its own on top of the global ones)
+    }
+}
+
 // The chosen game's Properties window (the hub), like Dolphin's: everything about it that the
 // list's status line doesn't show (build, mods, its settings, file checks, reports)
 void DrawProperties(State& st, bool& play, const std::string& isoPath, const char* shotTab, int frames)
 {
     if (!st.propsOpen) return;
+    if (st.configOpen)
+    {
+        // (one set of settings at a time: the game's again)
+        st.configOpen = false;
+        Check(st);
+    }
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowSize(ImVec2(vp->Size.x * 0.72f, vp->Size.y * 0.85f), ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing,
@@ -1253,6 +1310,8 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     if (const char* v = getenv("BKR_UI_VIEW"); v && !strcmp(v, "grid")) st.view = GameListView::Grid;
     // test aid: BKR_UI_PROPS=1 opens the chosen game's Properties window
     if (getenv("BKR_UI_PROPS")) st.propsOpen = true;
+    // test aid: BKR_UI_CONFIG=1 opens Options > Configuration
+    if (getenv("BKR_UI_CONFIG")) OpenConfiguration(st);
     st.promptInstall = st.status != DataStatus::Ok && !shot;
 
     bool play = false;
@@ -1330,6 +1389,7 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         {
             DrawProperties(st, play, isoPath, shotTab, frames);
             DrawReportsWindow(st);
+            DrawConfiguration(st);
         }
 
         ImGui::Render();

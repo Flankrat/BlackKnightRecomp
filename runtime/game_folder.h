@@ -31,8 +31,9 @@ std::vector<std::filesystem::path> GameFolder_FindInstalls(const std::filesystem
 // install/local_games.h): games/<its title in CamelCase>/game/<ID>/ (title: the disc header's)
 std::filesystem::path GameFolder_InstallDir(const std::string& gameId, const std::filesystem::path& flatGameDir,
                                             const std::string& title = "");
-// Makes the game's own config.ini the settings in use (the hub only; created from the
-// settings in use when the game has none yet). Called whenever a game is picked.
+// Makes the game's settings the ones in use (the hub only): the hub's config.ini (the global
+// settings) with the game's own config.ini on top, which holds only what differs for that game
+// (config.h Config_UseLayered). Called whenever a game is picked.
 void GameFolder_UseSettings(const GameInfo& game);
 // Remembers the game folder last played in the hub's own config.ini (the hub only; a
 // one-game program keeps it in its config.ini, Config::dataDir)
