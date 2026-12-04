@@ -706,9 +706,13 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
 
     // (not while building or setting up: closing the launcher for the game would stop it)
     bool ready = st.status == DataStatus::Ok && st.releaseError.empty() && !st.verifying && !Building(st);
-    ImGui::BeginDisabled(!ready);
-    if (ImGui::Button("  Play  ", ImVec2(ImGui::GetFontSize() * 10, ImGui::GetFontSize() * 2.4f))) play = true;
-    ImGui::EndDisabled();
+    // (the hub plays from its list and toolbar; this is its Properties window, as in Dolphin)
+    if (kGameCount <= 1)
+    {
+        ImGui::BeginDisabled(!ready);
+        if (ImGui::Button("  Play  ", ImVec2(ImGui::GetFontSize() * 10, ImGui::GetFontSize() * 2.4f))) play = true;
+        ImGui::EndDisabled();
+    }
     // (a one-game program: Play has the keyboard/controller cursor; the hub's starts in the list)
     if (kGameCount <= 1 && ready && !ImGui::IsAnyItemActive() && ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere(-1);
 
@@ -720,11 +724,7 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     ImGui::BeginDisabled(st.verifying || Building(st));
     if (ImGui::Button(st.status == DataStatus::Missing ? "Install from disc image..." : "Reinstall from disc image..."))
         RunInstall(st, isoPath, st.status == DataStatus::Missing);
-    if (st.status != DataStatus::Missing && kGameCount > 1)   // only where several games can be played
-    {
-        ImGui::SameLine();
-        if (ImGui::Button("Install another game...")) RunInstall(st, isoPath, true);
-    }
+    // (another game: the hub's toolbar and File menu, "Install a game...")
     ImGui::SameLine();
     ImGui::BeginDisabled(st.status == DataStatus::Missing);
     if (ImGui::Button("Check all game files")) StartVerify(st);
@@ -1048,7 +1048,8 @@ void DrawDetails(State& st, bool& play, const std::string& isoPath, const char* 
         // a tab asked for from the menu or the list (st.showTab)
         if (st.showTab >= 0 && (st.showTab < 2 || mods)) pick = st.showTab;
         st.showTab = -1;
-        if (SettingsUI_TabItem("Play", 0, pick))
+        // (the hub's Properties window: its first tab is the game's info, not a place to play from)
+        if (SettingsUI_TabItem(kGameCount > 1 ? "Info" : "Play", 0, pick))
         {
             selected = 0;
             DrawHome(st, play, isoPath);
