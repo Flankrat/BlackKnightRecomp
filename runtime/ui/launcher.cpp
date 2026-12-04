@@ -106,6 +106,8 @@ struct State
     std::vector<LibraryImage> images;      // the disc images in the game folders (library.h)
     fs::path chosenImage;                  // a game not installed chosen in the list: its image
     bool foldersOpen = false;              // the "Game folders" window is to be opened
+    bool propsOpen = false;                // the chosen game's Properties window is open (the hub)
+    bool reportsOpen = false;              // the Reports window is open (the hub: Help > Reports)
     GameListView view = GameListView::List;
     char filter[64] = {};                  // the list's search box
     int showTab = -1;                      // a tab of the chosen game to open next frame (0 Play, 1 Settings, 2 Mods)
@@ -748,7 +750,8 @@ void DrawHome(State& st, bool& play, const std::string& isoPath)
     else
         ImGui::TextDisabled("Install reads your own disc image (%s); it is not needed afterwards.", formats.c_str());
     if (!external) ImGui::TextDisabled("The checks look at the installed files only; mods are loaded on top of them.");
-    if constexpr (AppInfo::kHasWii) DrawWiiKeyPrompt(st, isoPath);
+    if constexpr (AppInfo::kHasWii)
+        if (kGameCount <= 1) DrawWiiKeyPrompt(st, isoPath);   // (the hub draws it in its main window)
 
     DrawReports(st);
 
@@ -787,9 +790,20 @@ void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
     if (ImGui::BeginMenu("Game"))
     {
         if (ImGui::MenuItem("Play", "Enter", false, ready)) play = true;
-        if (ImGui::MenuItem("Settings", nullptr, false, st.status == DataStatus::Ok)) st.showTab = 1;
+        // the chosen game's Properties window (the hub), at one of its tabs
+        bool chosen = st.status != DataStatus::Missing || !st.chosenImage.empty();
+        if (hub && ImGui::MenuItem("Properties", nullptr, false, chosen)) { st.propsOpen = true; st.showTab = 0; }
+        if (ImGui::MenuItem("Settings", nullptr, false, st.status == DataStatus::Ok && st.chosenImage.empty()))
+        {
+            st.showTab = 1;
+            st.propsOpen = hub;
+        }
         bool hasMods = UiGcWii() && !UiExternal();
-        if (ImGui::MenuItem("Mods", nullptr, false, st.status == DataStatus::Ok && hasMods)) st.showTab = 2;
+        if (ImGui::MenuItem("Mods", nullptr, false, st.status == DataStatus::Ok && hasMods && st.chosenImage.empty()))
+        {
+            st.showTab = 2;
+            st.propsOpen = hub;
+        }
         ImGui::Separator();
         if (ImGui::MenuItem("Reinstall from disc image...", nullptr, false, !busy && st.status != DataStatus::Missing))
             RunInstall(st, isoPath, false);
@@ -806,6 +820,7 @@ void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
     if (ImGui::BeginMenu("Help"))
     {
         if (ImGui::MenuItem("Project page")) Shell_OpenUrl("https://github.com/Flankrat/RecompArch");
+        if (hub && ImGui::MenuItem("Reports...")) st.reportsOpen = true;
         if (ImGui::MenuItem("Crash reports powered by Sentry")) Shell_OpenUrl("https://sentry.io");
         ImGui::EndMenu();
     }
@@ -897,12 +912,20 @@ void DrawLibrary(State& st, bool& play)
         RunInstall(st, image.string(), true, image);
         return;
     }
-    if (act.properties >= 0 && st.list[act.properties].data == st.data) st.showTab = 1;
+    if (act.properties >= 0)
+    {
+        st.propsOpen = true;
+        st.showTab = 0;
+    }
     if (act.activated >= 0 && st.list[act.activated].data == st.data)
     {
-        // plays if it can; otherwise its Play tab says why (and offers the build)
+        // plays if it can; otherwise its Properties say why (and offer the build)
         if (st.status == DataStatus::Ok && st.releaseError.empty() && !busy) play = true;
-        else st.showTab = 0;
+        else
+        {
+            st.propsOpen = true;
+            st.showTab = 0;
+        }
     }
 }
 
@@ -1047,6 +1070,40 @@ void DrawDetails(State& st, bool& play, const std::string& isoPath, const char* 
     }
 }
 
+// The chosen game's Properties window (the hub), like Dolphin's: everything about it that the
+// list's status line doesn't show (build, mods, its settings, file checks, reports)
+void DrawProperties(State& st, bool& play, const std::string& isoPath, const char* shotTab, int frames)
+{
+    if (!st.propsOpen) return;
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize(ImVec2(vp->Size.x * 0.72f, vp->Size.y * 0.85f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    // (the "###" part keeps it one window whichever game it shows)
+    std::string title = "Properties###props";
+    for (const GameListEntry& e : st.list)
+        if (st.chosenImage.empty() ? (!e.data.empty() && e.data == st.data) : e.image == st.chosenImage)
+            title = e.title + " - Properties###props";
+    ImGui::SetNextWindowBgAlpha(1.0f);   // (opaque: the list behind it doesn't show through)
+    if (ImGui::Begin(title.c_str(), &st.propsOpen, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
+        DrawDetails(st, play, isoPath, shotTab, frames);
+    ImGui::End();
+}
+
+// Help > Reports (the hub): crash reports waiting to be sent, and "Report this game"
+void DrawReportsWindow(State& st)
+{
+    if (!st.reportsOpen) return;
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSize(ImVec2(vp->Size.x * 0.6f, vp->Size.y * 0.6f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowBgAlpha(1.0f);
+    if (ImGui::Begin("Reports", &st.reportsOpen, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
+        DrawReports(st);
+    ImGui::End();
+}
+
 // The status bar: how many games, what is running in the background, the version
 void DrawStatusBar(State& st)
 {
@@ -1072,6 +1129,14 @@ void DrawStatusBar(State& st)
     {
         ImGui::SameLine();
         ImGui::TextDisabled("  |  looking through your game folders...");
+    }
+    // a crash report waiting for the player's answer (the one-game program says so on Play)
+    if (kGameCount > 1 && st.reportsRead && !st.reports.empty() && st.reports.front().kind != "report")
+    {
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1), "  |  The last session had a problem:");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Reports")) st.reportsOpen = true;
     }
     if (Building(st))
     {
@@ -1134,6 +1199,9 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     st.data = dataDir.empty() ? installDest : fs::path(dataDir);   // --data / last game played, if any
     Rescan(st);
     if (kGameCount > 1) Library_StartScan();   // the game folders' games, found in the background
+    // crash reports waiting for an answer: the hub's status bar says so (Help > Reports)
+    st.reports = ReportSend_Pending();
+    st.reportsRead = true;
     // test aid: BKR_UI_SHOT=<file.bmp> saves the launcher (BKR_UI_SHOT_TAB=settings or mods:
     // that tab) and quits, without asking for a disc image; BKR_UI_SHOT_WAIT=<seconds>
     // waits that long first (downloads in the Mods tab)
@@ -1143,6 +1211,8 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     const char* shotTab = getenv("BKR_UI_SHOT_TAB");
     // test aid: BKR_UI_VIEW=grid starts the hub's game list as a grid
     if (const char* v = getenv("BKR_UI_VIEW"); v && !strcmp(v, "grid")) st.view = GameListView::Grid;
+    // test aid: BKR_UI_PROPS=1 opens the chosen game's Properties window
+    if (getenv("BKR_UI_PROPS")) st.propsOpen = true;
     st.promptInstall = st.status != DataStatus::Ok && !shot;
 
     bool play = false;
@@ -1194,17 +1264,12 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         float bottom = ImGui::GetFrameHeightWithSpacing();   // the status bar
         if (hub)
         {
-            // Dolphin's layout: toolbar, the game list, and the chosen game's details beside it
+            // Dolphin's layout: toolbar and the game list across the whole window; a game's
+            // details only in its Properties window (DrawProperties)
             DrawToolbar(st, play, isoPath);
             float h = ImGui::GetContentRegionAvail().y - bottom;
-            // (the grid gets more of the width: several tiles per row, as in Dolphin's)
-            float listW = ImGui::GetContentRegionAvail().x * (st.view == GameListView::Grid ? 0.64f : 0.52f);
-            ImGui::BeginChild("library", ImVec2(listW, h), ImGuiChildFlags_NavFlattened);
+            ImGui::BeginChild("library", ImVec2(0, h), ImGuiChildFlags_NavFlattened);
             DrawLibrary(st, play);
-            ImGui::EndChild();
-            ImGui::SameLine();
-            ImGui::BeginChild("details", ImVec2(0, h), ImGuiChildFlags_NavFlattened);
-            DrawDetails(st, play, isoPath, shotTab, frames);
             ImGui::EndChild();
         }
         else
@@ -1214,8 +1279,18 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
             ImGui::EndChild();
         }
         DrawStatusBar(st);
-        if (hub) DrawGameFolders(st);
+        if (hub)
+        {
+            DrawGameFolders(st);
+            // (in a one-game program these are on its Play tab: DrawHome)
+            if constexpr (AppInfo::kHasWii) DrawWiiKeyPrompt(st, isoPath);
+        }
         ImGui::End();
+        if (hub)
+        {
+            DrawProperties(st, play, isoPath, shotTab, frames);
+            DrawReportsWindow(st);
+        }
 
         ImGui::Render();
         const float clear[4] = { 0.06f, 0.06f, 0.05f, 1 };
