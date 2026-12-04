@@ -97,7 +97,7 @@ const ControllerKind& GcPad_Kind()
 bool GcMapping_Override(int port, uint8_t out[12])
 {
     const ControllerKind& k = GcPad_Kind();
-    const Mapping& m = Mapping_Port(k, port);
+    const Mapping& m = Mapping_InUse(k, port);
     if (!m.custom || !Mapping_InputActive()) return false;
     Devices_Update();
     struct Btn { const char* key; uint16_t bit; };
@@ -138,5 +138,5 @@ bool GcMapping_Override(int port, uint8_t out[12])
 
 bool GcMapping_PortConnected(int port)
 {
-    return Mapping_Port(GcPad_Kind(), port).custom || Gamepad_IsConnected(port);
+    return Mapping_InUse(GcPad_Kind(), port).custom || Gamepad_IsConnected(port);
 }

@@ -163,6 +163,13 @@ int main()
         CHECK(!Config_IsGameOverride(&g_config.bind[1]));
         Config_ResetToGlobal(&g_config.bind[0]);
         CHECK(g_config.bind[0] == Config_Global().bind[0] && !Config_IsGameOverride(&g_config.bind[0]));
+        // a game's controller profile (only in the game's file) survives saving and loading
+        g_config.padProfile[1] = "My Pad";
+        CHECK(Config_IsGameOverride(&g_config.padProfile[1]));
+        CHECK(Config_Save());
+        Config_UseLayered((hub / "config.ini").string(), (game / "config.ini").string());
+        CHECK(g_config.padProfile[1] == "My Pad" && Config_Global().padProfile[1].empty());
+        CHECK(g_config.wiimoteProfile[1].empty() && !Config_IsGameOverride(&g_config.wiimoteProfile[1]));
         Config_Switch((hub / "config.ini").string());
     }
 

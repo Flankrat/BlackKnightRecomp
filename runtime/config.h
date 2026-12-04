@@ -38,6 +38,10 @@ struct Config
     // (input/wiimote_real.cpp), 4 none (the game sees no controller for this player).
     // One device each, so a controller never counts as two players.
     int controllerType[4] = { 0, 0, 0, 0 };
+    // a mapping profile (Options > Controllers, profiles/<kind>/<name>.ini) each player's
+    // GameCube controller / Wii Remote uses in a game instead of the port's own mapping, as
+    // Dolphin's per-game controller profiles; set in a game's Properties (empty: none)
+    std::string padProfile[4], wiimoteProfile[4];
     // button bindings, action -> controller button name (A, B, X, Y, LB, RB, LT, RT,
     // START, BACK, LS, RS, UP, DOWN, LEFT, RIGHT or NONE); see config.cpp for actions.
     // Wii "-" is unbound by default: the game does not use it, and BACK (the View button)

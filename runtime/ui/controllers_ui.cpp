@@ -254,7 +254,13 @@ void MappingWindow()
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
         ImGui::InputTextWithHint("##profile", "Profile name", s_profileName, sizeof(s_profileName));
         ImGui::SameLine();
-        if (ImGui::Button("Save profile")) Mapping_SaveProfile(k, port, s_profileName);
+        // (a Wii Remote's profile holds its Classic Controller too, under the same name, as
+        // Dolphin's Wii Remote profiles hold the extension's mapping)
+        if (ImGui::Button("Save profile"))
+        {
+            Mapping_SaveProfile(k, port, s_profileName);
+            if (&k == &Wiimote_Kind()) Mapping_SaveProfile(Classic_Kind(), port, s_profileName);
+        }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
         if (ImGui::BeginCombo("##load", "Load profile"))
@@ -263,6 +269,7 @@ void MappingWindow()
                 if (ImGui::Selectable(p.c_str()))
                 {
                     Mapping_LoadProfile(k, port, p);
+                    if (&k == &Wiimote_Kind()) Mapping_LoadProfile(Classic_Kind(), port, p);
                     snprintf(s_profileName, sizeof(s_profileName), "%s", p.c_str());
                 }
             ImGui::EndCombo();

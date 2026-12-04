@@ -114,7 +114,7 @@ const ControllerKind& Classic_Kind()
 WiiExtChoice WiiExt_Choice(int chan)
 {
     const ControllerKind& k = Wiimote_Kind();
-    int v = Mapping_Setting(k, Mapping_Port(k, chan & 3), "extension");
+    int v = Mapping_Setting(k, Mapping_InUse(k, chan & 3), "extension");
     return (WiiExtChoice)std::clamp(v, 0, 3);
 }
 
@@ -122,7 +122,7 @@ void Classic_Read(int chan, const GamepadState& p, ClassicState& out)
 {
     out = ClassicState{};
     const ControllerKind& k = Classic_Kind();
-    const Mapping& m = Mapping_Port(k, chan & 3);
+    const Mapping& m = Mapping_InUse(k, chan & 3);
     if (m.custom && Mapping_InputActive())
     {
         Devices_Update();

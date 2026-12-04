@@ -115,7 +115,7 @@ const ControllerKind& Wiimote_Kind()
 bool WiiMapping_Read(int chan, WiiMapped& out)
 {
     const ControllerKind& k = Wiimote_Kind();
-    const Mapping& m = Mapping_Port(k, chan);
+    const Mapping& m = Mapping_InUse(k, chan);
     if (!m.custom || !Mapping_InputActive()) return false;
     Devices_Update();
     out = WiiMapped{};

@@ -5,6 +5,7 @@
 #include "../ui/overlay.h"
 #include "../log.h"
 #include "../platform/platform.h"
+#include "../config.h"
 
 #include <algorithm>
 #include <array>
@@ -23,6 +24,8 @@ std::recursive_mutex s_mutex;
 // every kind's four ports, loaded the first time they are asked for
 struct Ports { std::array<Mapping, 4> port; std::array<bool, 4> loaded{}; };
 std::map<std::string, Ports> s_ports;
+// profiles a game uses (Mapping_InUse), by "<kind>/<name>/<port>", loaded once each
+std::map<std::string, Mapping> s_inUse;
 
 fs::path PortFile(const ControllerKind& k, int port) { return Platform_UserDir() / "controllers" / std::format("{}{}.ini", k.id, port + 1); }
 fs::path ProfileDir(const ControllerKind& k) { return Platform_UserDir() / "profiles" / k.id; }
@@ -159,6 +162,58 @@ Mapping& Mapping_Port(const ControllerKind& k, int port)
     return ps.port[port];
 }
 
+namespace
+{
+std::string* GameProfileSetting(const ControllerKind& k, int port)
+{
+    if (!strcmp(k.id, "GCPad")) return &g_config.padProfile[port & 3];
+    if (!strcmp(k.id, "Wiimote") || !strcmp(k.id, "Classic")) return &g_config.wiimoteProfile[port & 3];
+    return nullptr;
+}
+}   // namespace
+
+std::string Mapping_GameProfile(const ControllerKind& k, int port)
+{
+    std::lock_guard lk(s_mutex);
+    const std::string* s = GameProfileSetting(k, port);
+    return s ? *s : std::string();
+}
+
+void Mapping_SetGameProfile(const ControllerKind& k, int port, const std::string& name)
+{
+    std::lock_guard lk(s_mutex);
+    if (std::string* s = GameProfileSetting(k, port)) *s = name;
+}
+
+const Mapping& Mapping_InUse(const ControllerKind& k, int port)
+{
+    port &= 3;
+    std::lock_guard lk(s_mutex);
+    const std::string* name = GameProfileSetting(k, port);
+    if (!name || name->empty()) return Mapping_Port(k, port);
+    std::string key = std::format("{}/{}/{}", k.id, *name, port);
+    auto it = s_inUse.find(key);
+    if (it == s_inUse.end())
+    {
+        Mapping m = Mapping_Default(k, port);
+        if (Parse(k, ProfileFile(k, *name), m))
+        {
+            m.custom = true;
+            if (m.device.empty()) m.device = std::format("Pad {}", port + 1);
+            LOG_INFO("controllers: {} {} uses the profile \"{}\"", k.title, port + 1, *name);
+        }
+        else
+        {
+            // no such profile (a Wii Remote profile saved before Classic Controllers had one,
+            // or a deleted one): the port's own mapping
+            m = Mapping_Port(k, port);
+            if (strcmp(k.id, "Classic")) LOG_WARN("controllers: no {} profile \"{}\"; {} {} uses its own mapping", k.title, *name, k.title, port + 1);
+        }
+        it = s_inUse.emplace(key, m).first;
+    }
+    return it->second;
+}
+
 bool Mapping_Save(const ControllerKind& k, int port)
 {
     port &= 3;
@@ -179,6 +234,10 @@ std::vector<std::string> Mapping_Profiles(const ControllerKind& k)
 bool Mapping_SaveProfile(const ControllerKind& k, int port, const std::string& name)
 {
     if (Trim(name).empty()) return false;
+    {
+        std::lock_guard lk(s_mutex);
+        s_inUse.clear();   // (a game using this profile reads the new one)
+    }
     return Write(ProfileFile(k, name), Text(k, Mapping_Port(k, port), std::format("{} profile \"{}\"", k.title, name)));
 }
 

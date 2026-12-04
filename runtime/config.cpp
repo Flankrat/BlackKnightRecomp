@@ -104,6 +104,10 @@ std::string Config_Text(const Config& c)
     s += "; from this controller), realwiiremote (a real Wii Remote: Bluetooth or DolphinBar) or none\n";
     for (int i = 0; i < 4; i++)
         s += std::format("controller{} = {}\n", i + 1, kControllerTypes[std::clamp(c.controllerType[i], 0, 4)]);
+    s += "; a controller profile (Options > Controllers) each player uses in a game instead of the\n";
+    s += "; port's own mapping (set in the game's Properties; empty: the port's mapping)\n";
+    for (int i = 0; i < 4; i++) s += std::format("gcpad_profile{} = {}\n", i + 1, c.padProfile[i]);
+    for (int i = 0; i < 4; i++) s += std::format("wiimote_profile{} = {}\n", i + 1, c.wiimoteProfile[i]);
     s += "; controller bindings: A B X Y LB RB LT RT START BACK LS RS UP DOWN LEFT RIGHT NONE\n";
     s += "; (BACK, the View button, opens the settings overlay; Back+Start together is HOME;\n";
     s += ";  the right stick also flicks slashes)\n";
@@ -303,6 +307,11 @@ void Config_Load(const std::string& path)
                 if (key == std::format("controller{}", i + 1))
                     for (int t = 0; t < 5; t++)
                         if (val == kControllerTypes[t]) c.controllerType[i] = t;
+            for (int i = 0; i < 4; i++)
+            {
+                if (key == std::format("gcpad_profile{}", i + 1)) c.padProfile[i] = val;
+                if (key == std::format("wiimote_profile{}", i + 1)) c.wiimoteProfile[i] = val;
+            }
             for (int i = 0; i < 12; i++)
                 if (key == kBindActions[i]) c.bind[i] = val;
         }

@@ -59,6 +59,16 @@ std::vector<std::string> Mapping_Profiles(const ControllerKind& k);
 bool Mapping_SaveProfile(const ControllerKind& k, int port, const std::string& name);
 bool Mapping_LoadProfile(const ControllerKind& k, int port, const std::string& name);
 
+// The mapping a game reads for a port: the profile the game's settings name for it
+// (config.h padProfile / wiimoteProfile; a Classic Controller follows its Wii Remote's
+// profile name, from profiles/Classic/), else the port's own mapping (Mapping_Port). A
+// profile counts as "use this mapping" on. Changes to the setting apply at once.
+const Mapping& Mapping_InUse(const ControllerKind& k, int port);
+// The profile the game's settings name for a port ("" none): what Mapping_InUse uses
+std::string Mapping_GameProfile(const ControllerKind& k, int port);
+// Sets it (the settings UI; under the lock the game threads read it with)
+void Mapping_SetGameProfile(const ControllerKind& k, int port, const std::string& name);
+
 // A control's index by its file key (-1: none)
 int Mapping_Control(const ControllerKind& k, const char* key);
 // The live value of a control (0..1), by index or by key

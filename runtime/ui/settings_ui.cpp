@@ -9,6 +9,9 @@
 #include "../input/gamepad.h"
 #include "../input/wiimote_real.h"
 #include "../input/motion.h"
+#include "../input/mapping.h"
+#include "../input/gc_mapping.h"
+#include "../input/wii_mapping.h"
 #include "mods_ui.h"
 #include "ui_console.h"
 #include "../version.h"
@@ -275,6 +278,27 @@ const char* KeyActionLabel(int i)
     return Motion_Sideways() ? kMove[i - 17] : kNunchuk[i - 17];   // sideways: the D-pad moves
 }
 
+// One player's controller profile for this game: "(port's mapping)" or a profile saved in
+// Options > Controllers (config.h padProfile / wiimoteProfile)
+void ProfileCombo(SettingsHost host, const char* label, const ControllerKind& k, int port, std::string& value)
+{
+    const char* none = "(the port's own mapping)";
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+    if (ImGui::BeginCombo(label, value.empty() ? none : value.c_str()))
+    {
+        std::vector<std::string> names = Mapping_Profiles(k);
+        names.insert(names.begin(), "");
+        for (const std::string& n : names)
+            if (ImGui::Selectable(n.empty() ? none : n.c_str(), n == value) && n != value)
+            {
+                Mapping_SetGameProfile(k, port, n);
+                Changed(host, false);
+            }
+        ImGui::EndCombo();
+    }
+    GameMarkStr(host, &value);
+}
+
 void InputTab(SettingsHost host)
 {
     Config& c = g_config;
@@ -328,6 +352,20 @@ void InputTab(SettingsHost host)
     if (anyReal)
         ImGui::TextDisabled("Real Wii Remotes connected: %d. Connect them in Options > Controllers (Pair Up / Refresh), "
                             "pair them in the system's Bluetooth settings, or use a DolphinBar in mode 4.", WiimoteReal_Count());
+    // a game's own controller profiles (Dolphin's per-game profiles): only with a game's
+    // settings (Properties, in game), not the global ones
+    if (Config_Layered() || host == SettingsHost::InGame)
+    {
+        ImGui::SeparatorText("Controller profiles for this game");
+        ImGui::TextDisabled("A profile saved in Options > Controllers that this game uses instead of the port's own mapping.");
+        for (int i = 0; i < 4; i++)
+        {
+            ImGui::PushID(200 + i);
+            if (gcPad) ProfileCombo(host, std::format("Player {} GameCube controller", i + 1).c_str(), GcPad_Kind(), i, c.padProfile[i]);
+            if (wiiRemote) ProfileCombo(host, std::format("Player {} Wii Remote", i + 1).c_str(), Wiimote_Kind(), i, c.wiimoteProfile[i]);
+            ImGui::PopID();
+        }
+    }
     if (ps)
         ImGui::TextDisabled(BindingsAsGameCube() ? "Create or the touchpad opens these settings."
                                                  : "Create or the touchpad opens these settings. The PS button (or Create + Options) is the Wii HOME button.");
