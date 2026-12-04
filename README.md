@@ -34,24 +34,18 @@ program; see [Playing](#playing)).
 
 ## Games
 
-**Playable**: plays through from start to end. **Functional**: builds, starts and runs in our
-tests (menus, gameplay), but nobody has played it through yet.
+The hub's game list shows each game's status:
 
-| Game | Console | Releases | Status |
-|---|---|---|---|
-| Sonic and the Black Knight | Wii | USA `RENE8P`, Europe `RENP8P`, Japan `RENJ8P` | **Playable** from boot to the end, with a normal controller instead of motion controls |
-| Sonic Riders: Zero Gravity | Wii | USA `RS9E8P` | **Functional**: story races with a controller; Wii Remote and GameCube controller input |
-| Super Paper Mario | Wii | USA `R8PE01` | **Functional**: runs fully recompiled at 60 fps through the opening cutscenes; play-testing in progress |
-| Paper Mario: The Thousand-Year Door | GameCube | USA `G8ME01` | **Functional**: plays from a new file into Rogueport: cutscenes, the stage curtains, the boat flipping around and battles work; play-testing in progress |
-| Super Smash Bros. Melee | GameCube | USA `GALE01` (1.02) | **Functional**: menus, character and stage select, VS. matches. 31 game options from [Slippi](https://slippi.gg) and [Melee Unlocked](https://github.com/Hero88go/melee-unlocked) (UCF, widescreen, unlock all, tournament rules, PAL stock icons, ...), switched while playing; play-testing in progress |
-| Super Smash Bros. Brawl | Wii | USA `RSBE01`; [Project+](#project-brawl) `RSBEPP` (built on the USA disc) | **Functional**: menus, character and stage select, VS. matches, in both; play-testing in progress |
-| Sonic Free Riders | Xbox 360 | USA/Europe (title `5345084D`) | Builds and runs the opening movie and attract mode. **Not playable yet**: the game is Kinect-only; gamepad controls are being added |
-| Sonic Riders | Xbox | USA (title `53450087`) | Recompiled (7,244 functions) and builds; the game code runs, but it stalls before opening its window. Bring-up in progress |
+* **Playable**: plays through from start to end (Sonic and the Black Knight).
+* **Functional**: builds, starts and runs in our tests (menus, gameplay), but nobody has
+  played it through yet.
+* **Experimental**: a GameCube or Wii disc nobody has tried yet (see below).
+* **In progress**: the Xbox 360 and Xbox games, still being brought up.
 
 `docs/progress.md` has the details for Sonic and the Black Knight, the first game.
 
 **Any other GameCube or Wii game can be tried (experimental).** RecompArch installs any
-GameCube or Wii disc image. A game that isn't in the table gets its own folder
+GameCube or Wii disc image. A game without a recipe here gets its own folder
 (`games/<its title>/`) and is listed as *experimental*. **Try building it** first works out a
 recipe for it on your PC from the installed disc (`games/<title>/recipe/`,
 `tools/new_game.py --local`), then builds its code like any game's. Then it tries the game for
