@@ -566,8 +566,10 @@ void InstallWorker(UpdateInfo info)
         std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         if (!text.empty() && !ParseList(text, oldList)) oldList.clear();
     }
-    // what changed: a file the old list has with the same SHA-256 is left alone (as long as it
-    // is there); one it doesn't have is compared with the file on disk
+    // what changed: a file the old list has with the same SHA-256 is left alone as long as it
+    // is there with its size (an edited or damaged program file is fetched again; the shader
+    // key lists grow as the player plays, so for them being there is enough); one the old list
+    // doesn't have is compared with the file on disk
     std::vector<std::string> plan;
     std::map<std::string, FileEntry> need;
     for (const auto& [path, want] : newList)
@@ -575,7 +577,9 @@ void InstallWorker(UpdateInfo info)
         fs::path target = root / FromU8(path);
         bool exists = fs::is_regular_file(target, ec);
         auto old = oldList.find(path);
-        if (exists && old != oldList.end() && old->second.sha256 == want.sha256) continue;
+        if (exists && old != oldList.end() && old->second.sha256 == want.sha256 &&
+            (IsKeyList(path) || fs::file_size(target, ec) == want.size))
+            continue;
         if (exists && old == oldList.end() && fs::file_size(target, ec) == want.size)
         {
             std::string hex;
