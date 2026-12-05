@@ -105,7 +105,7 @@ fi
 
 # 4. the APK
 export ANDROID_HOME=$sdk
-(cd "$root/android" && ./gradlew --no-daemon -q assembleRelease -PrecompVersion="$version" ${key:+-PrecompKeystore="$key"})
+(cd "$root/android" && ./gradlew --no-daemon -q assembleRelease -PrecompVersion="$version" -PrecompCommit="$(git -C "$root" rev-parse HEAD)" ${key:+-PrecompKeystore="$key"})
 mkdir -p "$outdir"
 apk=$outdir/RecompArch-$version-android-arm64.apk
 cp "$root/android/app/build/outputs/apk/release/app-release.apk" "$apk"

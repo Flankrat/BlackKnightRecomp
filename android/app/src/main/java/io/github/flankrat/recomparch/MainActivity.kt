@@ -64,6 +64,7 @@ class MainActivity : AppCompatActivity() {
             menu.add(R.string.settings).setOnMenuItemClickListener { startActivity(SettingsActivity.intent(this@MainActivity)); true }
             menu.add(R.string.wii_key).setOnMenuItemClickListener { wiiKeyDialog(); true }
             menu.add(R.string.share_log).setOnMenuItemClickListener { shareLog(); true }
+            menu.add(R.string.update_check).setOnMenuItemClickListener { Updater.checkNow(this@MainActivity); true }
             menu.add(R.string.about).setOnMenuItemClickListener { about(); true }
         }
         root.addView(toolbar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -88,6 +89,9 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        Reports.offerPending(this)
+        Updater.resumePending(this)
+        Updater.checkAtStart(this)
         if (BuildKit.inApk(this) && !unpacking) Thread {
             if (!BuildKit.upToDate(this)) ui.post { unpackKit() }
         }.start()
@@ -218,7 +222,9 @@ class MainActivity : AppCompatActivity() {
         }
         buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
             text = getString(R.string.settings)
-            setOnClickListener { startActivity(SettingsActivity.intent(this@MainActivity, g.id, "${g.title} (${g.release})")) }
+            setOnClickListener {
+                startActivity(SettingsActivity.intent(this@MainActivity, g.id, "${g.title} (${g.release})").putExtra(SettingsActivity.EXTRA_DATA, g.data))
+            }
         })
         if (g.hasCode) buttons.addView(MaterialButton(this).apply {
             text = getString(R.string.play)

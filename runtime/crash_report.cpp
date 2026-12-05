@@ -214,6 +214,13 @@ void CrashReport_SessionStart(const fs::path& userDir)
         uint32_t pid = (uint32_t)std::strtoul(n.substr(prefix.size()).c_str(), nullptr, 10);
         if (pid && Platform_ProcessAlive(pid)) continue;   // another copy still running
         std::string marker = ReadFile(e.path());
+#ifdef __ANDROID__
+        // Android ends an app's processes whenever it needs their memory or the player swipes
+        // the app away: a session ending without a clean exit is normal there, not a sign of
+        // a problem (a crash still makes its own report)
+        fs::remove(e.path(), ec);
+        continue;
+#endif
         fs::path rep = NewReportDir("unclean");
         if (!rep.empty())
         {

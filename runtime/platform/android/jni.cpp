@@ -42,6 +42,9 @@ std::string Str(JNIEnv* env, jstring s)
 }
 }   // namespace
 
+JNIEnv* Android_Env() { return Env(); }
+jclass Android_NativeClass() { return s_native; }
+
 std::filesystem::path Android_AppDir()
 {
     std::lock_guard lk(s_dirLock);

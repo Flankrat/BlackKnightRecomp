@@ -17,6 +17,7 @@
 #include "../../log.h"
 #include "../../platform/platform.h"
 #include "../../region.h"
+#include "../../report_send.h"
 
 #include <jni.h>
 
@@ -367,3 +368,42 @@ NATIVE(jobjectArray, buildPoll)(JNIEnv* env, jclass, jstring releaseId)
 }
 
 NATIVE(void, buildCancel)(JNIEnv*, jclass) { GameBuild_Cancel(); }
+
+// ---- reports to the developers (report_send.h): the app shows a crash report and asks before
+// sending it, as the desktop launcher does; nothing is sent without the player's Send
+
+// The reports not sent or declined yet, newest first: "<folder>\t<kind>\t<what happened>\t
+// <game>\t<when>\t<the files sending attaches, '|' between>"
+NATIVE(jobjectArray, reportsPending)(JNIEnv* env, jclass)
+{
+    std::vector<std::string> rows;
+    for (const PendingReport& r : ReportSend_Pending())
+    {
+        std::string files;
+        for (const std::string& f : r.files) files += (files.empty() ? "" : "|") + f;
+        auto clean = [](std::string s) { for (char& c : s) if (c == '\t' || c == '\n') c = ' '; return s; };
+        rows.push_back(std::format("{}\t{}\t{}\t{}\t{}\t{}", U8(r.dir), r.kind, clean(r.what), clean(r.game), clean(r.when), files));
+    }
+    return Strings(env, rows);
+}
+
+// Sends a report folder with the player's note (blocks: the app's worker thread): [1 if sent,
+// what to show]
+NATIVE(jobjectArray, reportSend)(JNIEnv* env, jclass, jstring dir, jstring note)
+{
+    std::string result;
+    bool ok = ReportSend_Send(P(Str(env, dir)), Str(env, note), result);
+    return Strings(env, { ok ? "1" : "0", result });
+}
+
+NATIVE(void, reportDecline)(JNIEnv* env, jclass, jstring dir) { ReportSend_Decline(P(Str(env, dir))); }
+
+// "Report this game": a new report folder for the release installed in dataDir (its log,
+// settings and, for an experimental game, its recipe), to send with the player's note; "" if
+// it couldn't be made
+NATIVE(jstring, reportMakeGame)(JNIEnv* env, jclass, jstring releaseId, jstring dataDir)
+{
+    const GameRelease* r = Release_Find(Str(env, releaseId));
+    fs::path dir = r ? ReportSend_MakeGameReport(*r, Str(env, dataDir)) : fs::path();
+    return env->NewStringUTF(U8(dir).c_str());
+}

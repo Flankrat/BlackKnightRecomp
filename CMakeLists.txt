@@ -564,19 +564,20 @@ endif()
 # built in (SENTRY_TRANSPORT none): Sentry's curl transport would link libcurl into the
 # program, which then wouldn't start without it, so report_send.cpp gives Sentry its own
 # transport, which posts through the libcurl the program loads when needed
-# (platform/linux/http.cpp).
+# (platform/linux/http.cpp). Android, the same with its own transport too, which posts through
+# the app (platform/android/http.cpp).
 # RECOMPARCH_SENTRY_DSN: the project reports go to (a DSN only allows sending events to it,
 # so it is in the program, as Sentry intends); empty: no sending (the SENTRY_DSN environment
 # variable still sets one, for a test).
 set(RECOMPARCH_SENTRY_DSN
     "https://3450cb9aec53d0ccc0c5bb522cc2e329@o4512537928597504.ingest.us.sentry.io/4512537940525056"
     CACHE STRING "where the program sends the reports a player chooses to send (empty: none)")
-if(WIN32 OR LINUX)
+if(WIN32 OR LINUX OR ANDROID)
     set(SENTRY_BACKEND none CACHE STRING "" FORCE)
     set(SENTRY_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
     set(SENTRY_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(SENTRY_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    if(LINUX)
+    if(LINUX OR ANDROID)
         set(SENTRY_TRANSPORT none CACHE STRING "" FORCE)   # report_send.cpp's own transport
     endif()
     FetchContent_Declare(sentry
@@ -664,11 +665,11 @@ elseif(ANDROID)
     # Android: the POSIX files of platform/linux, and platform/android for what SDL does there
     file(GLOB PLATFORM_SOURCES CONFIGURE_DEPENDS runtime/platform/android/*.cpp)
     list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/no_disc[.]cpp$")   # (in bkr_installer)
-    foreach(f platform fiber memory net md5 host_info crash http image_decode)
+    foreach(f platform fiber memory net md5 host_info crash image_decode)   # (http: platform/android's)
         list(APPEND PLATFORM_SOURCES ${CMAKE_SOURCE_DIR}/runtime/platform/linux/${f}.cpp)
     endforeach()
-    # the desktop hub, its dialogs and report sending (the app has its own screens)
-    list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/runtime/ui/|/runtime/install_ui[.]cpp$|/runtime/report_send[.]cpp$")
+    # the desktop hub and its dialogs (the app has its own screens)
+    list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/runtime/ui/|/runtime/install_ui[.]cpp$")
 else()
     file(GLOB PLATFORM_SOURCES CONFIGURE_DEPENDS runtime/platform/linux/*.cpp)
 endif()
@@ -771,9 +772,7 @@ else()
     target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json bkr_xdelta SDL3::SDL3 dxvk vkd3d_shader pthread dl)
 endif()
 # sending reports the player chooses to send (runtime/report_send.cpp)
-if(NOT ANDROID)
-    target_link_libraries(RecompArch PRIVATE sentry::sentry)
-endif()
+target_link_libraries(RecompArch PRIVATE sentry::sentry)
 target_compile_definitions(RecompArch PRIVATE BKR_SENTRY_DSN="${RECOMPARCH_SENTRY_DSN}")
 # the scripts in tools/ and the shader cache expect the game in out/
 if(ANDROID)

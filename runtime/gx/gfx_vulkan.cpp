@@ -1326,6 +1326,19 @@ std::vector<VkImage> s_swapImages;
 std::vector<VkSemaphore> s_rendered;   // per swap chain image: its frame is drawn
 VkFormat s_swapFormat = VK_FORMAT_UNDEFINED;
 VkExtent2D s_swapExtent{};
+// the surface's transform and size the swap chain was made for: Android calls a swap chain
+// that isn't pre-rotated "suboptimal" on every present (CreateSwapchain chooses that), which
+// is only a reason to make it again when the surface itself changed
+VkSurfaceTransformFlagBitsKHR s_swapSurfaceTransform{};
+VkExtent2D s_swapSurfaceExtent{};
+
+bool SameSurface()
+{
+    VkSurfaceCapabilitiesKHR caps;
+    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(s_gpu, s_surface, &caps) != VK_SUCCESS) return false;
+    return caps.currentTransform == s_swapSurfaceTransform && caps.currentExtent.width == s_swapSurfaceExtent.width &&
+           caps.currentExtent.height == s_swapSurfaceExtent.height;
+}
 bool s_swapDirty = false;
 bool s_swapVsync = false;
 int s_surfaceGeneration = 0;   // the window's surface the Vulkan surface was made for (window.h)
@@ -1351,6 +1364,22 @@ bool CreateSwapchain()
         extent = { (uint32_t)std::max(1, w), (uint32_t)std::max(1, h) };
     }
     if (extent.width == 0 || extent.height == 0) return false;   // (minimized)
+    // A phone held sideways: its surface reports a 90 or 270 degree transform and its size in
+    // the screen's own (portrait) orientation. Presenting with that transform would mean the
+    // picture is already drawn rotated, which it isn't (it showed the game turned on its side),
+    // so the swap chain is made upright at the sideways size and the system's compositor turns
+    // it (as Dolphin's Android Vulkan backend does without its own pre-rotation).
+    VkSurfaceTransformFlagBitsKHR transform = caps.currentTransform;
+    s_swapSurfaceTransform = caps.currentTransform;
+    s_swapSurfaceExtent = caps.currentExtent;
+    if ((caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) &&
+        (transform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR |
+                      VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR)))
+    {
+        if (transform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR))
+            std::swap(extent.width, extent.height);
+        transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    }
     uint32_t n = 0;
     vkGetPhysicalDeviceSurfaceFormatsKHR(s_gpu, s_surface, &n, nullptr);
     std::vector<VkSurfaceFormatKHR> formats(n);
@@ -1382,7 +1411,7 @@ bool CreateSwapchain()
     ci.imageArrayLayers = 1;
     ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    ci.preTransform = caps.currentTransform;
+    ci.preTransform = transform;
     ci.compositeAlpha = (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
                                                                                            : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     ci.presentMode = mode;
@@ -1476,7 +1505,7 @@ void Gfx_Present(GfxTexture* tex, float u0, float v0, float u1, float v1, int sc
         SubmitAndAdvance(VK_NULL_HANDLE, VK_NULL_HANDLE);
         return;
     }
-    if (r == VK_SUBOPTIMAL_KHR) s_swapDirty = true;   // (shown; made again next frame)
+    if (r == VK_SUBOPTIMAL_KHR && !SameSurface()) s_swapDirty = true;   // (shown; made again next frame)
     VkCommandBuffer cb = f.draw;
     VkImage image = s_swapImages[index];
     SwapImageBarrier(cb, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -1513,8 +1542,8 @@ void Gfx_Present(GfxTexture* tex, float u0, float v0, float u1, float v1, int sc
     pi.pSwapchains = &s_swapchain;
     pi.pImageIndices = &index;
     r = vkQueuePresentKHR(s_queue, &pi);
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) s_swapDirty = true;
-    else if (r != VK_SUCCESS)
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || (r == VK_SUBOPTIMAL_KHR && !SameSurface())) s_swapDirty = true;
+    else if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
     {
         static int n = 0;
         if (n++ < 5) LOG_ERROR("Vulkan: vkQueuePresentKHR failed ({})", (int)r);

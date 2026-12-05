@@ -11,6 +11,13 @@
 #include <string>
 
 struct ANativeWindow;
+struct _JNIEnv;
+class _jclass;
+
+// The Java side, for calls into the app from any thread (attached to the VM when needed):
+// this thread's JNI environment and the NativeLibrary class (http.cpp); null without the app
+_JNIEnv* Android_Env();
+_jclass* Android_NativeClass();
 
 // The app's folder (Context.getFilesDir(), or the folder the player chose): settings, games,
 // saves, the shader cache and the log; set before the game starts (NativeLibrary.setAppDir)

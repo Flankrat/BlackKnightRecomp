@@ -78,6 +78,62 @@ object NativeLibrary {
     @JvmStatic external fun buildPoll(releaseId: String): Array<String>
     @JvmStatic external fun buildCancel()
 
+    // ---- reports to the developers (sent only when the player presses Send)
+    /** "<folder>\t<kind>\t<what>\t<game>\t<when>\t<files, '|' between>" each, newest first. */
+    @JvmStatic external fun reportsPending(): Array<String>
+    /** Sends one (blocks: a worker thread): [1 if sent, what to show]. */
+    @JvmStatic external fun reportSend(dir: String, note: String): Array<String>
+    @JvmStatic external fun reportDecline(dir: String)
+    /** A "Report this game" folder for a release installed in dataDir ("" if it couldn't be made). */
+    @JvmStatic external fun reportMakeGame(releaseId: String, dataDir: String): String
+
+    /**
+     * An HTTPS request for the core (platform/android/http.cpp: sending reports), on the
+     * caller's thread: [status (Int, 0 if none), the answer's body (GET), why it failed or null].
+     * range "first-last" or "" (GET); body: a POST's, else null; maxBytes: the most a GET keeps.
+     */
+    @JvmStatic
+    fun httpRequest(method: String, url: String, headers: Array<String>, body: ByteArray?, maxBytes: Long,
+                    range: String): Array<Any?> {
+        if (!url.startsWith("https://")) return arrayOf(0, null, "only https addresses")
+        var c: java.net.HttpURLConnection? = null
+        return try {
+            c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 10_000
+            c.readTimeout = 60_000
+            c.requestMethod = method
+            c.instanceFollowRedirects = method == "GET"   // (a POST isn't repeated somewhere else)
+            for (h in headers) {
+                val i = h.indexOf(':')
+                if (i > 0) c.setRequestProperty(h.substring(0, i).trim(), h.substring(i + 1).trim())
+            }
+            if (range.isNotEmpty()) c.setRequestProperty("Range", "bytes=$range")
+            if (body != null) {
+                c.doOutput = true
+                c.setFixedLengthStreamingMode(body.size)
+                c.outputStream.use { it.write(body) }
+            }
+            val status = c.responseCode
+            if (c.url.protocol != "https") return arrayOf(status, null, "redirected away from https")
+            val stream = if (status in 200..299) c.inputStream else c.errorStream
+            val out = java.io.ByteArrayOutputStream()
+            stream?.use { input ->
+                val buf = ByteArray(1 shl 16)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    if (out.size() > maxBytes) return arrayOf(status, null, "the answer is too big")
+                }
+            }
+            arrayOf(status, if (method == "GET") out.toByteArray() else null, null)
+        } catch (e: Exception) {
+            arrayOf(0, null, "cannot reach ${url.substringAfter("://").substringBefore('/')} (${e.message ?: e.javaClass.simpleName})")
+        } finally {
+            c?.disconnect()
+        }
+    }
+
     /** The activity a message from the game is shown over (GameActivity sets it). */
     @Volatile var messageActivity: Activity? = null
 

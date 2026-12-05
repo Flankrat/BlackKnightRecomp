@@ -57,25 +57,6 @@ ProgressDialog::ProgressDialog(const std::string&, const std::string&, const std
 ProgressDialog::~ProgressDialog() {}
 bool ProgressDialog::Update(uint64_t, uint64_t) { return true; }
 
-// ---- sending crash reports (Sentry's native SDK isn't built for Android yet: reports stay in
-// crash_reports/ in the app's folder, and the app can share them)
-#include "../../report_send.h"
-
-bool ReportSend_Available(std::string& why)
-{
-    why = "Sending reports from the Android app isn't supported yet (they are saved in its crash_reports folder)";
-    return false;
-}
-std::vector<PendingReport> ReportSend_Pending() { return {}; }
-PendingReport ReportSend_Read(const std::filesystem::path&) { return {}; }
-bool ReportSend_Send(const std::filesystem::path&, const std::string&, std::string& result)
-{
-    ReportSend_Available(result);
-    return false;
-}
-void ReportSend_Decline(const std::filesystem::path&) {}
-std::filesystem::path ReportSend_MakeGameReport(const GameRelease&, const std::string&) { return {}; }
-
 // ---- the desktop hub's own entry points (main.cpp calls them; the app always starts the game
 // with --skip-launcher and an installed game's --data)
 bool Launcher_Run(std::string&, const std::string&, const std::filesystem::path&)

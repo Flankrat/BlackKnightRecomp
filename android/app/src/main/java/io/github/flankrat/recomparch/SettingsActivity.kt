@@ -31,6 +31,7 @@ class SettingsActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_RELEASE = "release"   // a release ID: that game's settings; none: the global ones
         const val EXTRA_TITLE = "title"
+        const val EXTRA_DATA = "data"         // the release's data folder (Report this game)
 
         fun intent(context: Context, release: String? = null, title: String? = null) =
             Intent(context, SettingsActivity::class.java).putExtra(EXTRA_RELEASE, release).putExtra(EXTRA_TITLE, title)
@@ -60,6 +61,10 @@ class SettingsActivity : AppCompatActivity() {
             it.arguments = Bundle().apply { putString(EXTRA_RELEASE, release) }
             supportFragmentManager.beginTransaction().replace(R.id.settings_frame, it).commit()
         } else supportFragmentManager.findFragmentById(R.id.settings_frame) as SettingsFragment
+        if (release != null) toolbar.menu.add(R.string.report_game).setOnMenuItemClickListener {
+            Reports.reportGame(this, release, intent.getStringExtra(EXTRA_DATA) ?: "")
+            true
+        }
         if (release != null) toolbar.menu.add(R.string.use_global).setOnMenuItemClickListener {
             (supportFragmentManager.findFragmentById(R.id.settings_frame) as? SettingsFragment ?: fragment).resetAll()
             true
@@ -148,6 +153,7 @@ class SettingsActivity : AppCompatActivity() {
             list(system, "system/language", R.string.language,
                 resources.getStringArray(R.array.languages),
                 arrayOf("english", "german", "french", "spanish", "italian", "dutch", "japanese"))
+            if (release == null) switch(system, "system/check_updates", R.string.check_updates, R.string.check_updates_about)
 
             val input = category(screen, R.string.cat_controls)
             if (release == null) input.addPreference(ListPreference(ctx).also {

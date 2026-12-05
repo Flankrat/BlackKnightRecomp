@@ -1,0 +1,191 @@
+package io.github.flankrat.recomparch
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.progressindicator.LinearProgressIndicator
+import org.json.JSONArray
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+/**
+ * App updates, as the desktop hub's (ui/updater.h) but the Android way: the app looks at the
+ * project's GitHub releases for a newer one with an Android APK (RecompArch-<v>-android-arm64.apk,
+ * tools/package_android.sh), offers it, downloads it into its cache, and hands it to Android's
+ * installer, which asks the player to confirm. A release of the same version built from another
+ * commit (a redone release) counts as newer, as on the desktop. Android installs it only if it
+ * is signed with the same key as the installed app.
+ */
+object Updater {
+    private const val RELEASES = "https://api.github.com/repos/Flankrat/RecompArch/releases?per_page=15"
+    private var checkedThisLaunch = false
+
+    /** A release with an APK for this app. */
+    class Release(val version: String, val title: String, val notes: String, val commit: String,
+                  val apkUrl: String, val apkSize: Long, val sha256: String)
+
+    /** Whether the player wants updates looked for at start (config.ini [System] check_updates, as the hub). */
+    private fun wanted(): Boolean =
+        NativeLibrary.settingsOpen("")[0].lines().none { it.trim() == "check_updates = false" }
+
+    /** At the app's start: look once per launch, and offer what's found. */
+    fun checkAtStart(activity: Activity) {
+        if (checkedThisLaunch) return
+        checkedThisLaunch = true
+        Thread {
+            if (!wanted()) return@Thread
+            val r = try { newest() } catch (_: Exception) { null } ?: return@Thread
+            if (isNewer(r)) Handler(Looper.getMainLooper()).post { if (!activity.isFinishing) offer(activity, r) }
+        }.start()
+    }
+
+    /** Menu > Check for updates: says so either way. */
+    fun checkNow(activity: Activity) {
+        Thread {
+            val (r, error) = try { newest() to null } catch (e: Exception) { null to (e.message ?: e.toString()) }
+            Handler(Looper.getMainLooper()).post {
+                when {
+                    error != null -> message(activity, activity.getString(R.string.update_check_failed, error))
+                    r != null && isNewer(r) -> offer(activity, r)
+                    else -> message(activity, activity.getString(R.string.update_none, BuildConfig.VERSION_NAME))
+                }
+            }
+        }.start()
+    }
+
+    /** The newest release (pre-releases included, as the hub's) that has an Android APK. */
+    private fun newest(): Release? {
+        val c = URL(RELEASES).openConnection() as HttpURLConnection
+        c.connectTimeout = 10_000; c.readTimeout = 20_000
+        c.setRequestProperty("Accept", "application/vnd.github+json")
+        c.setRequestProperty("User-Agent", "RecompArch-Android/${BuildConfig.VERSION_NAME}")
+        val text = try { c.inputStream.use { it.readBytes().decodeToString() } } finally { c.disconnect() }
+        val list = JSONArray(text)
+        for (i in 0 until list.length()) {
+            val r = list.getJSONObject(i)
+            if (r.optBoolean("draft")) continue
+            val assets = r.optJSONArray("assets") ?: continue
+            for (j in 0 until assets.length()) {
+                val a = assets.getJSONObject(j)
+                val name = a.optString("name")
+                if (!name.endsWith("-android-arm64.apk")) continue
+                return Release(r.optString("tag_name").removePrefix("v"), r.optString("name"), r.optString("body"),
+                    r.optString("target_commitish"), a.optString("browser_download_url"), a.optLong("size"),
+                    a.optString("digest").removePrefix("sha256:"))
+            }
+        }
+        return null
+    }
+
+    /** Newer than this app: a higher version, or the same one built from another commit. */
+    private fun isNewer(r: Release): Boolean {
+        val c = compare(r.version, BuildConfig.VERSION_NAME)
+        if (c != 0) return c > 0
+        val mine = BuildConfig.RECOMP_COMMIT
+        return mine.isNotEmpty() && r.commit.length == 40 && r.commit != mine
+    }
+
+    /** Versions as numbers, part by part ("0.10.1" > "0.9"); a pre-release suffix after '-' is ignored. */
+    private fun compare(a: String, b: String): Int {
+        val x = a.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        val y = b.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until maxOf(x.size, y.size)) {
+            val d = (x.getOrElse(i) { 0 }).compareTo(y.getOrElse(i) { 0 })
+            if (d != 0) return d
+        }
+        return 0
+    }
+
+    private fun offer(activity: Activity, r: Release) {
+        val same = compare(r.version, BuildConfig.VERSION_NAME) == 0
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(activity.getString(if (same) R.string.update_rebuilt else R.string.update_available, r.version))
+            .setMessage(r.notes.take(3000).ifEmpty { r.title })
+            .setPositiveButton(R.string.update_download) { _, _ -> download(activity, r) }
+            .setNegativeButton(R.string.report_later, null)
+            .show()
+    }
+
+    /** Downloads the APK into the cache (checked against GitHub's size and SHA-256), then installs it. */
+    private fun download(activity: Activity, r: Release) {
+        val bar = LinearProgressIndicator(activity).apply { max = 1000; setPadding(60, 40, 60, 0) }
+        var cancel = false
+        val dialog = MaterialAlertDialogBuilder(activity).setTitle(activity.getString(R.string.update_downloading, r.version))
+            .setView(bar).setCancelable(false).setNegativeButton(R.string.cancel) { _, _ -> cancel = true }.show()
+        val ui = Handler(Looper.getMainLooper())
+        Thread {
+            val dir = File(activity.cacheDir, "updates").apply { mkdirs() }
+            val apk = File(dir, "RecompArch-${r.version}.apk")
+            val error = try {
+                val c = URL(r.apkUrl).openConnection() as HttpURLConnection
+                c.connectTimeout = 10_000; c.readTimeout = 60_000
+                c.setRequestProperty("User-Agent", "RecompArch-Android/${BuildConfig.VERSION_NAME}")
+                val sha = MessageDigest.getInstance("SHA-256")
+                var done = 0L
+                c.inputStream.use { input ->
+                    apk.outputStream().use { out ->
+                        val buf = ByteArray(1 shl 16)
+                        while (!cancel) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n); sha.update(buf, 0, n); done += n
+                            if (r.apkSize > 0) ui.post { bar.progress = (done * 1000 / r.apkSize).toInt() }
+                        }
+                    }
+                }
+                c.disconnect()
+                val hex = sha.digest().joinToString("") { "%02x".format(it) }
+                when {
+                    cancel -> ""
+                    r.apkSize > 0 && done != r.apkSize -> activity.getString(R.string.update_incomplete)
+                    r.sha256.length == 64 && !hex.equals(r.sha256, ignoreCase = true) -> activity.getString(R.string.update_damaged)
+                    else -> null
+                }
+            } catch (e: Exception) { e.message ?: e.toString() }
+            ui.post {
+                dialog.dismiss()
+                when {
+                    error == null -> install(activity, apk)
+                    error.isNotEmpty() -> message(activity, activity.getString(R.string.update_failed, error))
+                }
+            }
+        }.start()
+    }
+
+    /** Android's installer, with the downloaded APK (it asks the player to confirm). The first
+     *  time, Android asks to allow this app to install apps: its settings page is opened first. */
+    private fun install(activity: Activity, apk: File) {
+        if (!activity.packageManager.canRequestPackageInstalls()) {
+            MaterialAlertDialogBuilder(activity)
+                .setMessage(R.string.update_allow)
+                .setPositiveButton(R.string.update_open_settings) { _, _ ->
+                    activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
+                }
+                .setNegativeButton(android.R.string.cancel, null).show()
+            pending = apk
+            return
+        }
+        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.files", apk)
+        activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** A downloaded update waiting for the permission to install apps (installed on return). */
+    private var pending: File? = null
+
+    fun resumePending(activity: Activity) {
+        val apk = pending ?: return
+        if (activity.packageManager.canRequestPackageInstalls() && apk.isFile) { pending = null; install(activity, apk) }
+    }
+
+    private fun message(activity: Activity, text: String) {
+        MaterialAlertDialogBuilder(activity).setMessage(text).setPositiveButton(android.R.string.ok, null).show()
+    }
+}

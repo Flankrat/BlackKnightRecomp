@@ -2,4 +2,6 @@
 <!-- What the app may hand to another app (Share log): files in its own folder -->
 <paths>
     <files-path name="files" path="." />
+    <!-- (and a downloaded app update, for Android's installer) -->
+    <cache-path name="updates" path="updates/" />
 </paths>

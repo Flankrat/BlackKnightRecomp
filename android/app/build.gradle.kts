@@ -15,6 +15,8 @@ android {
         versionCode = 1
         versionName = (project.findProperty("recompVersion") as String?) ?: "0.1.0"
         ndk { abiFilters += "arm64-v8a" }
+        // the commit it was built from: a rebuild under the same version is an update too (Updater.kt)
+        buildConfigField("String", "RECOMP_COMMIT", "\"${(project.findProperty("recompCommit") as String?) ?: ""}\"")
     }
 
     // Test builds are signed with a debug-style key (installable by hand, not on a store). Pass
@@ -35,6 +37,7 @@ android {
             signingConfig = signingConfigs.findByName("test") ?: signingConfigs.getByName("debug")
         }
     }
+    buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
