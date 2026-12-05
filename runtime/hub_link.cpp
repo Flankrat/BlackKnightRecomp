@@ -92,6 +92,30 @@ void ReloadConfig()
     LOG_INFO("hub: settings reloaded");
 }
 
+// one hub command (the hub's pipe, or the Android app's game menu)
+void Command(const std::string& cmd)
+{
+    LOG_INFO("hub: {}", cmd);
+    if (cmd == "pause") g_pauseRequested = true;
+    else if (cmd == "resume") g_pauseRequested = false;
+    else if (cmd == "toggle-pause") g_pauseRequested = !g_pauseRequested.load();
+    else if (cmd == "stop")
+    {
+        Gamepad_StopRumble();
+        Platform_Terminate(0);
+    }
+    else if (cmd == "fullscreen")
+    {
+        g_config.fullscreen = !g_config.fullscreen;
+        Video_SetFullscreen(g_config.fullscreen);
+    }
+    else if (cmd == "screenshot") Hotkeys_RequestScreenshot();
+    else if (cmd == "reload-config") ReloadConfig();
+    else if (cmd == "reload-controllers") Mapping_ReloadAll();
+    else if (cmd.rfind("wiimote-scan ", 0) == 0) WiimoteReal_Scan(cmd.back() == '1');
+    else if (cmd.rfind("fullscreen-is ", 0) == 0) g_config.fullscreen = cmd.back() == '1';
+}
+
 void Thread()
 {
     using namespace std::chrono;
@@ -100,28 +124,7 @@ void Thread()
     bool windowSent = false;
     for (;;)
     {
-        for (const std::string& cmd : Platform_ParentLines())
-        {
-            LOG_INFO("hub: {}", cmd);
-            if (cmd == "pause") g_pauseRequested = true;
-            else if (cmd == "resume") g_pauseRequested = false;
-            else if (cmd == "toggle-pause") g_pauseRequested = !g_pauseRequested.load();
-            else if (cmd == "stop")
-            {
-                Gamepad_StopRumble();
-                Platform_Terminate(0);
-            }
-            else if (cmd == "fullscreen")
-            {
-                g_config.fullscreen = !g_config.fullscreen;
-                Video_SetFullscreen(g_config.fullscreen);
-            }
-            else if (cmd == "screenshot") Hotkeys_RequestScreenshot();
-            else if (cmd == "reload-config") ReloadConfig();
-            else if (cmd == "reload-controllers") Mapping_ReloadAll();
-            else if (cmd.rfind("wiimote-scan ", 0) == 0) WiimoteReal_Scan(cmd.back() == '1');
-            else if (cmd.rfind("fullscreen-is ", 0) == 0) g_config.fullscreen = cmd.back() == '1';
-        }
+        for (const std::string& cmd : Platform_ParentLines()) Command(cmd);
         // our window, once it exists: inside the hub's window the hub places it
         if (!windowSent && Window_Handle())
         {
@@ -162,6 +165,10 @@ void HubLink_Start()
     LOG_INFO("hub: playing for the hub (commands on the input)");
     std::thread(Thread).detach();
 }
+
+void HubLink_Init() { Config_ReadInUse(s_fileConfig); }
+
+void HubLink_Command(const std::string& cmd) { Command(cmd); }
 
 void HubLink_OnFrame()
 {

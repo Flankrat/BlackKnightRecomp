@@ -311,6 +311,9 @@ int main(int argc, char** argv)
     s_profDur = profDur;
     { extern void Hotkeys_Start(const std::string&); Hotkeys_Start(gameId); }   // input/hotkeys.h
     if (hubChild) { extern void HubLink_Start(); HubLink_Start(); }
+#ifdef __ANDROID__
+    { extern void HubLink_Init(); HubLink_Init(); }   // (the app's game menu changes settings: hub_link.h)
+#endif
     // the GameCube Controller Adapter for Wii U, if one is (or gets) plugged in (input/gc_adapter.h)
     { extern void GcAdapter_Start(); GcAdapter_Start(); }
     // DSU motion servers, if on (input/dsu_client.h)

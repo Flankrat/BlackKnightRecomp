@@ -30,6 +30,52 @@ bool Pad_Read(int index, PadState& out)
     return s_connected[index];
 }
 
+namespace
+{
+bool s_pointerDown = false;
+float s_pointerX = 0.5f, s_pointerY = 0.5f;
+bool s_motionOn = false;
+float s_accel[3] = {}, s_gyro[3] = {};
+}   // namespace
+
+void Android_SetPointer(float x, float y, bool down)
+{
+    std::lock_guard lk(s_lock);
+    s_pointerDown = down;
+    s_pointerX = x;
+    s_pointerY = y;
+}
+
+bool Android_Pointer(float& x, float& y)
+{
+    std::lock_guard lk(s_lock);
+    x = s_pointerX;
+    y = s_pointerY;
+    return s_pointerDown;
+}
+
+void Android_SetMotion(bool on, const float accel[3], const float gyro[3])
+{
+    std::lock_guard lk(s_lock);
+    s_motionOn = on;
+    for (int i = 0; i < 3; i++)
+    {
+        s_accel[i] = on ? accel[i] : 0.0f;
+        s_gyro[i] = on ? gyro[i] : 0.0f;
+    }
+}
+
+bool Android_Motion(float accel[3], float gyro[3])
+{
+    std::lock_guard lk(s_lock);
+    for (int i = 0; i < 3; i++)
+    {
+        accel[i] = s_accel[i];
+        gyro[i] = s_gyro[i];
+    }
+    return s_motionOn;
+}
+
 void Pad_SetRumble(int, uint16_t, uint16_t) {}    // (the app's vibration: later)
 bool Pad_PlayStation(int) { return false; }
 bool Key_Down(int) { return false; }               // (keyboards: through the app, later)

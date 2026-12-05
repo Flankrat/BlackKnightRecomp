@@ -3,23 +3,27 @@
 // a process of its own (the app's ":game" process, GameActivity), so ending it (exit) never
 // takes the app's other screens with it.
 #include "android.h"
+#include "../../hub_link.h"
 #include "../../log.h"
 
 #include <android/log.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
 
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
 
 int RecompArch_Main(int argc, char** argv);   // main.cpp (main() on the other platforms)
+extern std::atomic<bool> g_pauseRequested;     // cpu/cpu.cpp: the game waits while it's set
 
 namespace
 {
 JavaVM* s_vm = nullptr;
 jclass s_native = nullptr;          // NativeLibrary (a global reference: found once, on the app's thread)
 jmethodID s_showMessage = nullptr;  // static int showMessage(String title, String text, int buttons, int icon)
+jmethodID s_screenshot = nullptr;   // static void screenshotSaved(String path)
 std::mutex s_dirLock;
 std::filesystem::path s_appDir;
 
@@ -76,6 +80,16 @@ MsgResult Android_MessageBox(const std::string& title, const std::string& text, 
     return (MsgResult)r;   // (the app answers with MsgResult's values)
 }
 
+void Android_ScreenshotSaved(const std::string& path)
+{
+    JNIEnv* env = Env();
+    if (!env || !s_native || !s_screenshot) return;
+    jstring p = env->NewStringUTF(path.c_str());
+    env->CallStaticVoidMethod(s_native, s_screenshot, p);
+    env->DeleteLocalRef(p);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+}
+
 extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*)
 {
     s_vm = vm;
@@ -86,6 +100,8 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*)
     {
         s_native = (jclass)env->NewGlobalRef(c);
         s_showMessage = env->GetStaticMethodID(c, "showMessage", "(Ljava/lang/String;Ljava/lang/String;II)I");
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        s_screenshot = env->GetStaticMethodID(c, "screenshotSaved", "(Ljava/lang/String;)V");
         if (env->ExceptionCheck()) env->ExceptionClear();
     }
     else
@@ -128,4 +144,29 @@ NATIVE(void, setPad)(JNIEnv*, jclass, jint index, jboolean connected, jint butto
 {
     Android_SetPad(index, connected, (uint16_t)buttons, (int16_t)lx, (int16_t)ly, (int16_t)rx, (int16_t)ry, (uint8_t)lt,
                    (uint8_t)rt);
+}
+
+// ---- the game menu and the pointer (GameActivity)
+
+// A finger aiming the Wii Remote pointer (0..1 across the surface; down = false: lifted)
+NATIVE(void, setPointer)(JNIEnv*, jclass, jfloat x, jfloat y, jboolean down) { Android_SetPointer(x, y, down); }
+
+// The phone's motion sensors as a DSU controller sends them (android.h Android_SetMotion)
+NATIVE(void, setMotion)(JNIEnv*, jclass, jboolean on, jfloat ax, jfloat ay, jfloat az, jfloat pitch, jfloat yaw, jfloat roll)
+{
+    const float accel[3] = { ax, ay, az }, gyro[3] = { pitch, yaw, roll };
+    Android_SetMotion(on, accel, gyro);
+}
+
+// One of the desktop hub's commands to the game it plays (hub_link.h): pause, resume,
+// toggle-pause, screenshot, reload-config (settings changed), reload-controllers
+NATIVE(void, gameCommand)(JNIEnv* env, jclass, jstring cmd)
+{
+    HubLink_Command(Str(env, cmd));
+}
+
+// Whether the game is paused (the menu's Pause / Resume)
+NATIVE(jboolean, gamePaused)(JNIEnv*, jclass)
+{
+    return g_pauseRequested.load();
 }

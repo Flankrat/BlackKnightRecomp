@@ -13,8 +13,14 @@
 //                @@hub scan <what a Bluetooth scan did>
 #pragma once
 
+#include <string>
+
 // Starts listening to the hub (a thread); --hub-child only
 void HubLink_Start();
+// The Android app's game menu (the game in the app's own process, no hub): the settings as the
+// game starts them (what a reload compares with), and one of the hub's commands above, run here
+void HubLink_Init();
+void HubLink_Command(const std::string& cmd);
 // The render thread, once per presented frame: settings the hub changed that need it (window,
 // vsync, texture filtering) are applied here
 void HubLink_OnFrame();

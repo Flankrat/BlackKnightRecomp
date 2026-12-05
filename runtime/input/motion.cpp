@@ -50,6 +50,10 @@ struct State
     // and whether a swing / shake was already under way last step (a new one starts a pulse)
     bool mapped = false;
     WiiMapped wm, prevWm;
+    // the phone's motion sensors (Android, the app's Motion controls) for player 1's remote
+    // without a mapping: what its accelerometer reads, in the remote's axes
+    bool phone = false;
+    float phoneAccel[3] = {};
 };
 
 State s_state[4];
@@ -182,6 +186,28 @@ void Motion_Step(int chan, float dt)
         s.ptrX = std::clamp(s.ptrX + p.rx * dt * 0.9f, 0.0f, 1.0f);
         s.ptrY = std::clamp(s.ptrY - p.ry * dt * 0.9f, 0.0f, 1.0f);
     }
+#ifdef __ANDROID__
+    // the phone as the remote (the app's Motion controls): its gravity and swings, and its
+    // gyroscope aiming the pointer as a mapped DSU controller's does (40 degrees across)
+    s.phone = false;
+    if (chan == 0 && !s.mapped && !classic)
+    {
+        bool Android_Motion(float accel[3], float gyro[3]);
+        float a[3], g[3];
+        if (Android_Motion(a, g))
+        {
+            // (a DSU controller's axes, as wii_mapping.cpp reads them: left = +x, forward = +z,
+            // up = -y)
+            s.phone = true;
+            s.phoneAccel[0] = a[0];
+            s.phoneAccel[1] = a[2];
+            s.phoneAccel[2] = -a[1];
+            constexpr float kRange = 40.0f;
+            s.ptrX = std::clamp(s.ptrX + g[1] * dt / kRange, 0.0f, 1.0f);
+            s.ptrY = std::clamp(s.ptrY - g[0] * dt / (kRange * 0.75f), 0.0f, 1.0f);
+        }
+    }
+#endif
     if (chan == 0)
     {
         int mx, my;
@@ -301,6 +327,13 @@ void Motion_FillStatus(int chan, uint32_t st, bool connected)
         ax = (int)(s.wm.accelX * G);
         ay = (int)(s.wm.accelY * G);
         az = (int)(s.wm.accelZ * G);
+    }
+    else if (s.phone)
+    {
+        // (the made-up swing pulses still add on: the sword buttons keep working)
+        ax = (int)((s.phoneAccel[0] + s.remote.ax * k) * G);
+        ay = (int)((s.phoneAccel[1] + s.remote.ay * k) * G);
+        az = (int)((s.phoneAccel[2] + s.remote.az * k) * G);
     }
     Write16(st + 0x02, (uint16_t)(int16_t)std::clamp(ax, -511, 511));
     Write16(st + 0x04, (uint16_t)(int16_t)std::clamp(ay, -511, 511));

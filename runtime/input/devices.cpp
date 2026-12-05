@@ -34,6 +34,10 @@ bool s_padOn[4] = {};
 // DSU controllers (dsu_client.h): "DSU 1".. one per server slot, as read at Devices_Update
 std::vector<DsuPad> s_dsu;
 std::vector<bool> s_dsuOn;
+// the phone's own motion sensors ("Phone", Android: the app's Motion controls), read as a DSU
+// controller's motion inputs (platform/android/android.h Android_Motion)
+DsuPad s_phone;
+bool s_phoneOn = false;
 
 // A DSU controller's inputs, as Dolphin names them on its DSU devices: buttons (cemuhook's
 // two button bytes: 1 = Share L3 R3 Options Up Right Down Left, 2 = L2 R2 L1 R1 Triangle
@@ -176,6 +180,13 @@ void Devices_Update()
     s_dsu.assign(slots, DsuPad{});
     s_dsuOn.assign(slots, false);
     for (int i = 0; i < slots; i++) s_dsuOn[i] = DsuClient_Pad(i, s_dsu[i]);
+#ifdef __ANDROID__
+    {
+        bool Android_Motion(float accel[3], float gyro[3]);
+        s_phone = DsuPad{};
+        s_phoneOn = Android_Motion(s_phone.accel, s_phone.gyro);
+    }
+#endif
 }
 
 std::vector<std::string> Devices_List()
@@ -187,6 +198,7 @@ std::vector<std::string> Devices_List()
     out.push_back("Keyboard");
     for (size_t i = 0; i < s_dsuOn.size(); i++)
         if (s_dsuOn[i]) out.push_back(std::format("DSU {}", i + 1));
+    if (s_phoneOn) out.push_back("Phone");
     return out;
 }
 
@@ -206,6 +218,8 @@ std::vector<std::string> Devices_Inputs(const std::string& device)
         for (const char* a : kDsuAxes) out.push_back(a);
         for (const char* m : kDsuMotion) out.push_back(m);
     }
+    else if (device == "Phone")
+        for (const char* m : kDsuMotion) out.push_back(m);
     return out;
 }
 
@@ -227,6 +241,11 @@ float Devices_Read(const std::string& device, const std::string& input)
     {
         std::lock_guard lk(s_mutex);
         return dsu < (int)s_dsuOn.size() && s_dsuOn[dsu] ? DsuValue(s_dsu[dsu], input) : 0.0f;
+    }
+    if (device == "Phone")
+    {
+        std::lock_guard lk(s_mutex);
+        return s_phoneOn ? DsuValue(s_phone, input) : 0.0f;
     }
     return 0.0f;
 }
@@ -252,6 +271,7 @@ std::string Devices_Describe(const std::string& device)
         bool on = dsu < (int)s_dsuOn.size() && s_dsuOn[dsu];
         return device + (on ? ": motion controller (DSU)" : " (not connected)");
     }
+    if (device == "Phone") return "Phone: its motion sensors";
     return device;
 }
 

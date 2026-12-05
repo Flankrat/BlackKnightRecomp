@@ -36,6 +36,13 @@ import java.io.File
  * (GameActivity).
  */
 class MainActivity : AppCompatActivity() {
+    companion object {
+        // the game menu's Reset: start this game again once its process has ended
+        const val EXTRA_RESTART_DATA = "restart_data"
+        const val EXTRA_RESTART_RELEASE = "restart_release"
+        const val EXTRA_RESTART_TITLE = "restart_title"
+    }
+
     /** One installed release (NativeLibrary.listGames' row). */
     private data class Game(val data: String, val folder: String, val id: String, val title: String,
                             val release: String, val codePath: String, val hasCode: Boolean, val experimental: Boolean)
@@ -62,6 +69,7 @@ class MainActivity : AppCompatActivity() {
         val toolbar = MaterialToolbar(this).apply {
             title = getString(R.string.app_name)
             menu.add(R.string.settings).setOnMenuItemClickListener { startActivity(SettingsActivity.intent(this@MainActivity)); true }
+            menu.add(R.string.controllers).setOnMenuItemClickListener { startActivity(ControllersActivity.intent(this@MainActivity)); true }
             menu.add(R.string.wii_key).setOnMenuItemClickListener { wiiKeyDialog(); true }
             menu.add(R.string.share_log).setOnMenuItemClickListener { shareLog(); true }
             menu.add(R.string.update_check).setOnMenuItemClickListener { Updater.checkNow(this@MainActivity); true }
@@ -84,6 +92,21 @@ class MainActivity : AppCompatActivity() {
             insets
         }
         setContentView(root)
+        restartIfAsked(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        restartIfAsked(intent)
+    }
+
+    /** The game menu's Reset: the game's process is ending; start the game again in a new one. */
+    private fun restartIfAsked(intent: Intent?) {
+        val data = intent?.getStringExtra(EXTRA_RESTART_DATA) ?: return
+        val release = intent.getStringExtra(EXTRA_RESTART_RELEASE)
+        val title = intent.getStringExtra(EXTRA_RESTART_TITLE)
+        intent.removeExtra(EXTRA_RESTART_DATA)
+        ui.postDelayed({ startGame(data, release, title) }, 700)   // (once the old process is gone)
     }
 
     override fun onResume() {
@@ -235,8 +258,11 @@ class MainActivity : AppCompatActivity() {
         return MaterialCardView(this).apply { addView(box) }
     }
 
-    private fun play(g: Game) {
-        startActivity(Intent(this, GameActivity::class.java).putExtra(GameActivity.EXTRA_DATA, g.data)
+    private fun play(g: Game) = startGame(g.data, g.id, "${g.title} (${g.release})")
+
+    private fun startGame(data: String, release: String?, title: String?) {
+        startActivity(Intent(this, GameActivity::class.java).putExtra(GameActivity.EXTRA_DATA, data)
+            .putExtra(GameActivity.EXTRA_RELEASE, release).putExtra(GameActivity.EXTRA_TITLE, title)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 

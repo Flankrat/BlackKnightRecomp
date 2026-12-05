@@ -168,11 +168,38 @@ class SettingsActivity : AppCompatActivity() {
                 it.isIconSpaceReserved = false
                 it.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
             })
+            input.addPreference(Preference(ctx).apply {
+                title = getString(R.string.controllers)
+                summary = getString(R.string.controllers_about)
+                isIconSpaceReserved = false
+                setOnPreferenceClickListener { startActivity(ControllersActivity.intent(ctx)); true }
+            })
             switch(input, "input/rumble", R.string.rumble, 0)
+            switch(input, "input/remote_speaker", R.string.remote_speaker, R.string.remote_speaker_about)
             val types = arrayOf(getString(R.string.ctl_auto), getString(R.string.ctl_gamecube), getString(R.string.ctl_wiiremote),
                 getString(R.string.ctl_none))
             for (i in 1..4) list(input, "input/controller$i", getString(R.string.player_n, i), types,
                 arrayOf("auto", "gamecube", "wiiremote", "none"))
+            // a game's own controller profiles (Controllers: saved profiles), as the desktop
+            // game Properties' profile boxes
+            if (release != null) {
+                val none = getString(R.string.profile_port_mapping)
+                val gc = NativeLibrary.mapProfiles("GCPad")
+                val wii = NativeLibrary.mapProfiles("Wiimote")
+                if (gc.isNotEmpty()) for (i in 1..4) list(input, "input/gcpad_profile$i", getString(R.string.gc_profile_n, i),
+                    arrayOf(none) + gc, arrayOf("") + gc)
+                if (wii.isNotEmpty()) for (i in 1..4) list(input, "input/wiimote_profile$i", getString(R.string.wii_profile_n, i),
+                    arrayOf(none) + wii, arrayOf("") + wii)
+            }
+            // DSU (cemuhook) motion servers: phone apps and PC tools that send a controller's motion
+            switch(input, "input/dsu_enabled", R.string.dsu, R.string.dsu_about)
+            input.addPreference(androidx.preference.EditTextPreference(ctx).also {
+                it.key = "input/dsu_servers"
+                it.title = getString(R.string.dsu_servers)
+                it.dialogTitle = it.title
+                it.isIconSpaceReserved = false
+                it.summaryProvider = androidx.preference.EditTextPreference.SimpleSummaryProvider.getInstance()
+            })
 
             val binds = category(screen, R.string.cat_buttons)
             val buttons = arrayOf("A", "B", "X", "Y", "LB", "RB", "LT", "RT", "START", "BACK", "LS", "RS", "UP", "DOWN", "LEFT", "RIGHT", "NONE")

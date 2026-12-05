@@ -43,3 +43,20 @@ void Android_SetSurface(ANativeWindow* window);
 // sticks/triggers, as input.h's PadState
 void Android_SetPad(int index, bool connected, uint16_t buttons, int16_t lx, int16_t ly, int16_t rx, int16_t ry, uint8_t lt,
                     uint8_t rt);
+
+// A finger on the game that isn't on an on-screen control: it aims the Wii Remote pointer, as
+// the mouse does on a PC (platform/window.h Window_Cursor). x, y: 0..1 across the surface.
+void Android_SetPointer(float x, float y, bool down);
+// Where that finger is (false when none is down)
+bool Android_Pointer(float& x, float& y);
+
+// The phone's own motion sensors (the app's Motion controls), as a DSU controller sends them
+// (input/dsu_client.h DsuPad: acceleration in g as the force of gravity in the controller's
+// frame, X right, Y up, Z towards the player; rotation in degrees per second, pitch up, yaw
+// right, roll), the phone held sideways and facing the player like a controller pointing at
+// the screen; on = false when the app stopped reading them
+void Android_SetMotion(bool on, const float accel[3], const float gyro[3]);
+bool Android_Motion(float accel[3], float gyro[3]);
+
+// A screenshot was saved (the app copies it into the phone's pictures)
+void Android_ScreenshotSaved(const std::string& path);

@@ -121,7 +121,23 @@ bool Window_Focused()
     return s_window != nullptr;
 }
 
-bool Window_Cursor(int&, int&) { return false; }   // (no mouse pointer: touch controls are the app's)
-bool Window_CursorInClient(int, int, float&, float&) { return false; }
+// The pointer: a finger on the game that isn't on an on-screen control (the app tells,
+// Android_SetPointer), in ten-thousandths of the surface
+bool Window_Cursor(int& x, int& y)
+{
+    float fx, fy;
+    if (!Android_Pointer(fx, fy)) return false;
+    x = (int)(fx * 10000.0f);
+    y = (int)(fy * 10000.0f);
+    return true;
+}
+
+bool Window_CursorInClient(int x, int y, float& u, float& v)
+{
+    if (x < 0 || y < 0 || x > 10000 || y > 10000) return false;
+    u = x / 10000.0f;
+    v = y / 10000.0f;
+    return true;
+}
 
 void Window_RunEventLoop() {}   // (platform/linux/platform.cpp's desktop loop; the app has the events)

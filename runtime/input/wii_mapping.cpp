@@ -29,7 +29,14 @@ void Defaults(Mapping& m, int port)
     // and the remote then keeps the tilt / swing / shake controls
     {
         std::string dsu = "DSU " + std::to_string(port + 1) + ":";
-        auto imu = [&](const char* key, const char* input) { m.bind[Mapping_Control(k, key)] = { dsu + input }; };
+        auto imu = [&](const char* key, const char* input) {
+            m.bind[Mapping_Control(k, key)] = { dsu + input };
+#ifdef __ANDROID__
+            // (the phone's own sensors too, for the first remote: nothing reads there while the
+            // app's Motion controls are off)
+            if (port == 0) m.bind[Mapping_Control(k, key)].push_back(std::string("Phone:") + input);
+#endif
+        };
         imu("imu_accel_up", "Accel Up");
         imu("imu_accel_down", "Accel Down");
         imu("imu_accel_left", "Accel Left");

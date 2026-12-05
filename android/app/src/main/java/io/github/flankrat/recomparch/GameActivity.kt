@@ -1,7 +1,11 @@
 package io.github.flankrat.recomparch
 
+import android.content.Intent
 import android.os.Bundle
-import android.view.InputDevice
+import android.widget.SeekBar
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import android.view.View
 import android.widget.FrameLayout
 import android.view.KeyEvent
@@ -14,8 +18,6 @@ import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlin.system.exitProcess
 
 /**
@@ -26,38 +28,53 @@ import kotlin.system.exitProcess
 class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     companion object {
         const val EXTRA_DATA = "data"     // the release's data folder (NativeLibrary.listGames)
-        private const val TOUCH = -1      // the on-screen controls' "device"
+        const val EXTRA_RELEASE = "release"   // its release ID (the menu's Settings)
+        const val EXTRA_TITLE = "title"
         private var started = false       // the game thread runs once per process
-
-        // input/gamepad.h's PAD bits
-        const val DPAD_UP = 0x1; const val DPAD_DOWN = 0x2; const val DPAD_LEFT = 0x4; const val DPAD_RIGHT = 0x8
-        const val START = 0x10; const val BACK = 0x20; const val LTHUMB = 0x40; const val RTHUMB = 0x80
-        const val LB = 0x100; const val RB = 0x200; const val HOME = 0x400
-        const val A = 0x1000; const val B = 0x2000; const val X = 0x4000; const val Y = 0x8000
     }
 
-    /** One controller's state as the game reads it. */
-    private class Pad {
-        var keys = 0; var hat = 0
-        var lx = 0; var ly = 0; var rx = 0; var ry = 0; var lt = 0; var rt = 0
-        var digitalLt = false; var digitalRt = false
-    }
-    private val pads = LinkedHashMap<Int, Pad>()   // by input device ID, in the order they were first used
+    private val pads = GamepadInput { controllerUsed() }
+    private val touchExtra = GamepadInput.Extra()
     private lateinit var touch: TouchControls
+    private lateinit var motion: MotionSensors
     private var touchMode = "auto"
-    private var touchState: TouchControls.State? = null
+    private var menuOpen = false
+    private var pausedForBackground = false   // paused because the app left the screen (resumed when it's back)
+
+
+    // the menu's Settings and Controllers: the game takes over what changed when they close
+    private val openSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        NativeLibrary.gameCommand("reload-config")
+        NativeLibrary.gameCommand("reload-controllers")
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NativeLibrary.setAppDir(filesDir.absolutePath)
         NativeLibrary.messageActivity = this
+        NativeLibrary.gameContext = applicationContext
+        motion = MotionSensors(this)
+        pads.extra = touchExtra
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val view = SurfaceView(this)
         view.holder.addCallback(this)
         // the on-screen controls over the game (Settings > Touch controls: shown until a
         // controller is used, always, or never)
         touchMode = AppSettings.touchControls(this)
-        touch = TouchControls(this, { st -> touchState = st; send(TOUCH) }, { gameMenu() })
+        touch = TouchControls(this, { st ->
+            touchExtra.buttons = st.buttons; touchExtra.lx = st.lx; touchExtra.ly = st.ly
+            touchExtra.rx = st.rx; touchExtra.ry = st.ry; touchExtra.lt = st.lt; touchExtra.rt = st.rt
+            pads.sendExtra()
+        }, { gameMenu() },
+            { x, y, down -> NativeLibrary.setPointer(x, y, down) })
+        // (with the on-screen controls hidden, a finger on the game still aims the pointer)
+        view.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> NativeLibrary.setPointer(e.x / v.width, e.y / v.height, true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> NativeLibrary.setPointer(0.5f, 0.5f, false)
+            }
+            true
+        }
         val root = object : FrameLayout(this) {
             // auto: touching the screen brings the controls back after a controller hid them
             override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
@@ -104,34 +121,164 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun showTouch(show: Boolean) {
         if (!show) touch.releaseAll()
         touch.visibility = if (show) View.VISIBLE else View.GONE
+        touchExtra.shown = show
+        pads.sendExtra()
     }
 
-    /** The menu (Back, or the controls' menu button): go on, show or hide the controls, or quit. */
+    /**
+     * The game menu (Back, or the controls' menu button), as the desktop hub's Emulation menu
+     * and Dolphin's in-game menu: the game pauses while it's open (unless the player chose
+     * Pause), and settings and controllers changed from here take effect in the running game.
+     */
     private fun gameMenu() {
-        val items = arrayOf(getString(R.string.resume),
-            getString(if (touch.visibility == View.VISIBLE) R.string.hide_touch else R.string.show_touch),
-            getString(R.string.quit))
+        if (menuOpen) return
+        menuOpen = true
+        val wasPaused = NativeLibrary.gamePaused()
+        if (!wasPaused) NativeLibrary.gameCommand("pause")
+        var stayPaused = wasPaused
+        val shown = touch.visibility == View.VISIBLE
+        val motion = AppSettings.motion(this)
+        val items = listOf<Pair<String, () -> Unit>>(
+            getString(if (wasPaused) R.string.resume else R.string.pause) to { stayPaused = !wasPaused },
+            getString(R.string.screenshot) to { ui { NativeLibrary.gameCommand("screenshot") } },
+            getString(R.string.settings) to { openGameSettings() },
+            getString(R.string.controllers) to { openControllers() },
+            getString(if (shown) R.string.hide_touch else R.string.show_touch) to { showTouch(!shown) },
+            getString(R.string.touch_layout) to { touchLayoutDialog() },
+            getString(if (motion) R.string.motion_off else R.string.motion_on) to { setMotion(!motion) },
+            getString(R.string.reset) to { askReset() },
+            getString(R.string.quit) to { askQuit() },
+        )
         MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.app_name)
-            .setItems(items) { _, which ->
-                when (which) {
-                    1 -> showTouch(touch.visibility != View.VISIBLE)
-                    2 -> askQuit()
-                }
+            .setTitle(intent.getStringExtra(EXTRA_TITLE) ?: getString(R.string.app_name))
+            .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
+            .setOnDismissListener {
+                menuOpen = false
+                // (the game goes on, unless the player paused it; a dialog the item opened
+                // decides for itself)
+                if (!stayPaused && !dialogOpen) NativeLibrary.gameCommand("resume")
             }
             .show()
     }
 
+    private var dialogOpen = false
+    private fun ui(block: () -> Unit) = window.decorView.post(block)
+
+    /** A dialog opened from the menu: the game stays paused until it closes. */
+    private fun menuDialog(b: MaterialAlertDialogBuilder) {
+        dialogOpen = true
+        b.setOnDismissListener {
+            dialogOpen = false
+            NativeLibrary.gameCommand("resume")
+        }.show()
+    }
+
+    private fun openGameSettings() {
+        val release = intent.getStringExtra(EXTRA_RELEASE)
+        openSettings.launch(SettingsActivity.intent(this, release, intent.getStringExtra(EXTRA_TITLE))
+            .putExtra(SettingsActivity.EXTRA_DATA, intent.getStringExtra(EXTRA_DATA)))
+    }
+
+    private fun openControllers() {
+        openSettings.launch(Intent(this, ControllersActivity::class.java))
+    }
+
+    /** Touch controls: their size and opacity, and the buzz, saved for every game. */
+    private fun touchLayoutDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        fun slider(label: Int, key: String, value: Int, min: Int, max: Int) {
+            val title = TextView(this).apply { text = getString(label, value) }
+            box.addView(title)
+            box.addView(SeekBar(this).apply {
+                this.max = max - min
+                progress = value - min
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar, p: Int, fromUser: Boolean) {
+                        title.text = getString(label, p + min)
+                        AppSettings.setInt(this@GameActivity, key, p + min)
+                        touch.reloadSettings()
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar) {}
+                    override fun onStopTrackingTouch(bar: SeekBar) {}
+                })
+            })
+        }
+        slider(R.string.touch_size_n, AppSettings.TOUCH_SCALE, AppSettings.touchScale(this), 50, 150)
+        slider(R.string.touch_opacity_n, AppSettings.TOUCH_OPACITY, AppSettings.touchOpacity(this), 20, 100)
+        box.addView(com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+            text = getString(R.string.touch_haptics)
+            isChecked = AppSettings.haptics(this@GameActivity)
+            setOnCheckedChangeListener { _, on -> AppSettings.setBoolean(this@GameActivity, AppSettings.HAPTICS, on); touch.reloadSettings() }
+        })
+        showTouch(true)
+        menuDialog(MaterialAlertDialogBuilder(this).setTitle(R.string.touch_layout).setView(box)
+            .setPositiveButton(android.R.string.ok, null))
+    }
+
+    private fun askReset() {
+        menuDialog(MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.reset_title)
+            .setMessage(R.string.reset_text)
+            .setPositiveButton(R.string.reset) { _, _ -> restart() }
+            .setNegativeButton(android.R.string.cancel, null))
+    }
+
+    /** Reset: the game starts again from the beginning, in a fresh process (the app's main
+     *  screen starts it once this process has ended, as the desktop hub does). */
+    private fun restart() {
+        startActivity(Intent(this, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_RESTART_DATA, intent.getStringExtra(EXTRA_DATA))
+            .putExtra(MainActivity.EXTRA_RESTART_RELEASE, intent.getStringExtra(EXTRA_RELEASE))
+            .putExtra(MainActivity.EXTRA_RESTART_TITLE, intent.getStringExtra(EXTRA_TITLE))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        finishAndRemoveTask()
+        exitProcess(0)
+    }
+
     private fun askQuit() {
-        MaterialAlertDialogBuilder(this)
+        menuDialog(MaterialAlertDialogBuilder(this)
             .setTitle(R.string.quit_title)
             .setMessage(R.string.quit_text)
             .setPositiveButton(R.string.quit) { _, _ ->
                 finishAndRemoveTask()
                 exitProcess(0)
             }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .setNegativeButton(android.R.string.cancel, null))
+    }
+
+    // ---- motion controls: the phone's accelerometer and gyroscope as player 1's Wii Remote
+    // (input/motion.cpp), read while the game is on screen
+
+    private fun setMotion(on: Boolean) {
+        AppSettings.setBoolean(this, AppSettings.MOTION, on)
+        if (on) motion.start() else motion.stop()
+        android.widget.Toast.makeText(this, if (on) R.string.motion_on_note else R.string.motion_off_note,
+            android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        motion.start()
+        if (pausedForBackground) {
+            pausedForBackground = false
+            if (!menuOpen && !dialogOpen) NativeLibrary.gameCommand("resume")
+        }
+    }
+
+    override fun onPause() {
+        // the game waits while the app isn't on screen (as Dolphin's Android app)
+        if (started && !NativeLibrary.gamePaused()) {
+            NativeLibrary.gameCommand("pause")
+            pausedForBackground = true
+        }
+        motion.stop()
+        touch.releaseAll()
+        pads.releaseAll()
+        super.onPause()
     }
 
     // ---- the surface the game draws on (window.cpp waits for it, and re-creates its Vulkan
@@ -146,109 +293,15 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         super.onDestroy()
     }
 
-    // ---- controllers
-
-    private fun isPad(device: InputDevice?): Boolean {
-        val s = device?.sources ?: return false
-        return s and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD ||
-            s and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK
-    }
-
-    private fun bitOf(keyCode: Int): Int = when (keyCode) {
-        KeyEvent.KEYCODE_BUTTON_A -> A
-        KeyEvent.KEYCODE_BUTTON_B -> B
-        KeyEvent.KEYCODE_BUTTON_X -> X
-        KeyEvent.KEYCODE_BUTTON_Y -> Y
-        KeyEvent.KEYCODE_BUTTON_L1 -> LB
-        KeyEvent.KEYCODE_BUTTON_R1 -> RB
-        KeyEvent.KEYCODE_BUTTON_START -> START
-        KeyEvent.KEYCODE_BUTTON_SELECT -> BACK
-        KeyEvent.KEYCODE_BUTTON_MODE -> HOME
-        KeyEvent.KEYCODE_BUTTON_THUMBL -> LTHUMB
-        KeyEvent.KEYCODE_BUTTON_THUMBR -> RTHUMB
-        KeyEvent.KEYCODE_DPAD_UP -> DPAD_UP
-        KeyEvent.KEYCODE_DPAD_DOWN -> DPAD_DOWN
-        KeyEvent.KEYCODE_DPAD_LEFT -> DPAD_LEFT
-        KeyEvent.KEYCODE_DPAD_RIGHT -> DPAD_RIGHT
-        else -> 0
-    }
-
-    private fun padFor(deviceId: Int): Pad? {
-        pads[deviceId]?.let { return it }
-        if (pads.size >= 4) return null
-        return Pad().also { pads[deviceId] = it }
-    }
-
-    /** A controller's state to the game. Player 1 is the first controller used and the
-     *  on-screen controls together (either can play; a stick moved on one wins). */
-    private fun send(deviceId: Int) {
-        val index = if (deviceId == TOUCH) 0 else pads.keys.indexOf(deviceId)
-        if (index < 0) return
-        val pad = pads.entries.elementAtOrNull(index)?.value
-        var buttons = 0; var lx = 0; var ly = 0; var rx = 0; var ry = 0; var lt = 0; var rt = 0
-        if (pad != null) {
-            buttons = pad.keys or pad.hat
-            lx = pad.lx; ly = pad.ly; rx = pad.rx; ry = pad.ry
-            lt = if (pad.digitalLt) 255 else pad.lt
-            rt = if (pad.digitalRt) 255 else pad.rt
-        }
-        val t = touchState
-        if (index == 0 && t != null) {
-            buttons = buttons or t.buttons
-            if (t.lx != 0 || t.ly != 0) { lx = t.lx; ly = t.ly }
-            if (t.rx != 0 || t.ry != 0) { rx = t.rx; ry = t.ry }
-            lt = maxOf(lt, t.lt); rt = maxOf(rt, t.rt)
-        }
-        NativeLibrary.setPad(index, pad != null || (index == 0 && touch.visibility == View.VISIBLE), buttons, lx, ly, rx, ry, lt, rt)
-    }
+    // ---- controllers (GamepadInput: Pad 1 is the first one used, with the on-screen controls)
 
     /** A controller was used: in "auto" the on-screen controls make way for it. */
     private fun controllerUsed() {
         if (touchMode == "auto" && touch.visibility == View.VISIBLE) showTouch(false)
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (!isPad(event.device)) return super.dispatchKeyEvent(event)
-        val down = when (event.action) {
-            KeyEvent.ACTION_DOWN -> true
-            KeyEvent.ACTION_UP -> false
-            else -> return true
-        }
-        val pad = padFor(event.deviceId) ?: return true
-        controllerUsed()
-        when (event.keyCode) {
-            KeyEvent.KEYCODE_BUTTON_L2 -> pad.digitalLt = down
-            KeyEvent.KEYCODE_BUTTON_R2 -> pad.digitalRt = down
-            else -> {
-                val bit = bitOf(event.keyCode)
-                if (bit == 0) return super.dispatchKeyEvent(event)
-                pad.keys = if (down) pad.keys or bit else pad.keys and bit.inv()
-            }
-        }
-        send(event.deviceId)
-        return true
-    }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = pads.onKey(event) || super.dispatchKeyEvent(event)
 
-    private fun stick(v: Float) = (v * 32767f).roundToInt().coerceIn(-32768, 32767)
-    private fun trigger(v: Float) = (v * 255f).roundToInt().coerceIn(0, 255)
-
-    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        if (!isPad(event.device) || event.action != MotionEvent.ACTION_MOVE) return super.dispatchGenericMotionEvent(event)
-        val pad = padFor(event.deviceId) ?: return true
-        pad.lx = stick(event.getAxisValue(MotionEvent.AXIS_X))
-        pad.ly = -stick(event.getAxisValue(MotionEvent.AXIS_Y))     // (Android: down is +; the game: up is +)
-        pad.rx = stick(event.getAxisValue(MotionEvent.AXIS_Z))
-        pad.ry = -stick(event.getAxisValue(MotionEvent.AXIS_RZ))
-        pad.lt = trigger(maxOf(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE)))
-        pad.rt = trigger(maxOf(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS)))
-        // a d-pad that reports as a hat (most controllers) rather than as key presses
-        val hx = event.getAxisValue(MotionEvent.AXIS_HAT_X)
-        val hy = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
-        pad.hat = (if (hx < -0.5f) DPAD_LEFT else 0) or (if (hx > 0.5f) DPAD_RIGHT else 0) or
-            (if (hy < -0.5f) DPAD_UP else 0) or (if (hy > 0.5f) DPAD_DOWN else 0)
-        if (pad.hat != 0 || maxOf(abs(pad.lx), abs(pad.ly), abs(pad.rx), abs(pad.ry)) > 12000 || pad.lt > 60 || pad.rt > 60)
-            controllerUsed()   // (moved on purpose, not a stick resting off centre)
-        send(event.deviceId)
-        return true
-    }
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+        pads.onMotion(event) || super.dispatchGenericMotionEvent(event)
 }

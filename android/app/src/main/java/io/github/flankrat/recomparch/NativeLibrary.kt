@@ -27,6 +27,13 @@ object NativeLibrary {
     @JvmStatic external fun surfaceDestroyed()
     /** One controller's state: buttons are input/gamepad.h's PAD bits, sticks -32768..32767, triggers 0..255. */
     @JvmStatic external fun setPad(index: Int, connected: Boolean, buttons: Int, lx: Int, ly: Int, rx: Int, ry: Int, lt: Int, rt: Int)
+    /** A finger aiming the Wii Remote pointer: 0..1 across the game's surface; down = false when lifted. */
+    @JvmStatic external fun setPointer(x: Float, y: Float, down: Boolean)
+    /** The phone's motion as a DSU controller sends it (g, gravity's pull: X right, Y up, Z to the player; degrees/s: pitch up, yaw right, roll). */
+    @JvmStatic external fun setMotion(on: Boolean, ax: Float, ay: Float, az: Float, pitch: Float, yaw: Float, roll: Float)
+    /** One of the desktop hub's commands to its game (hub_link.h): pause, resume, screenshot, reload-config, reload-controllers. */
+    @JvmStatic external fun gameCommand(cmd: String)
+    @JvmStatic external fun gamePaused(): Boolean
 
     // ---- the app's screens
     /** One row per installed release: data folder, game folder, release ID, title, release name, code library path, "1" if it's there. */
@@ -87,6 +94,27 @@ object NativeLibrary {
     /** A "Report this game" folder for a release installed in dataDir ("" if it couldn't be made). */
     @JvmStatic external fun reportMakeGame(releaseId: String, dataDir: String): String
 
+    // ---- controller mappings (controllers_jni.cpp; ControllersActivity, MappingActivity)
+    /** "<id>\t<title>\t<ports>" for GCPad, Wiimote, Classic, Hotkeys. */
+    @JvmStatic external fun mapKinds(): Array<String>
+    /** One port's mapping as rows: port / control / setting / column (controllers_jni.cpp). */
+    @JvmStatic external fun mapGet(kind: String, port: Int): Array<String>
+    @JvmStatic external fun mapSetBind(kind: String, port: Int, control: Int, text: String)
+    @JvmStatic external fun mapSetUsed(kind: String, port: Int, used: Boolean)
+    @JvmStatic external fun mapSetDevice(kind: String, port: Int, device: String)
+    @JvmStatic external fun mapSetSetting(kind: String, port: Int, key: String, value: Int)
+    @JvmStatic external fun mapDefault(kind: String, port: Int)
+    @JvmStatic external fun mapClear(kind: String, port: Int)
+    /** "<device>\t<as shown>" for each connected device. */
+    @JvmStatic external fun mapDevices(): Array<String>
+    @JvmStatic external fun mapProfiles(kind: String): Array<String>
+    @JvmStatic external fun mapSaveProfile(kind: String, port: Int, name: String): Boolean
+    @JvmStatic external fun mapLoadProfile(kind: String, port: Int, name: String): Boolean
+    @JvmStatic external fun mapDetectStart(kind: String, port: Int, control: Int, allDevices: Boolean, add: Boolean)
+    /** "" still waiting, "-" gave up, else the binding made. */
+    @JvmStatic external fun mapDetectPoll(kind: String, port: Int): String
+    @JvmStatic external fun mapValues(kind: String, port: Int): FloatArray
+
     /**
      * An HTTPS request for the core (platform/android/http.cpp: sending reports), on the
      * caller's thread: [status (Int, 0 if none), the answer's body (GET), why it failed or null].
@@ -131,6 +159,35 @@ object NativeLibrary {
             arrayOf(0, null, "cannot reach ${url.substringAfter("://").substringBefore('/')} (${e.message ?: e.javaClass.simpleName})")
         } finally {
             c?.disconnect()
+        }
+    }
+
+    /** The game's process's context, for its screenshots (GameActivity sets it). */
+    @Volatile var gameContext: android.content.Context? = null
+
+    /**
+     * A screenshot the game saved (Take screenshot; called on the game's render thread): copied
+     * into the phone's pictures (Pictures/RecompArch), where the gallery shows it.
+     */
+    @JvmStatic
+    fun screenshotSaved(path: String) {
+        val context = gameContext ?: return
+        val file = java.io.File(path)
+        val ok = try {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, file.name)
+                put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/RecompArch")
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            uri != null && (resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) }; true } ?: false)
+        } catch (e: Exception) {
+            false
+        }
+        (messageActivity ?: return).runOnUiThread {
+            android.widget.Toast.makeText(context, if (ok) R.string.screenshot_saved else R.string.screenshot_failed,
+                android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 

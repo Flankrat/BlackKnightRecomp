@@ -1714,7 +1714,12 @@ static void ScreenshotIfAsked(GfxTexture* tex)
     }
     Image_Init();   // (the PNG writer, on this thread)
     if (Image_SavePNG(path, tex->w, tex->h, px.data()))
+    {
         LOG_INFO("screenshot: {}", path.string());
+#ifdef __ANDROID__
+        { void Android_ScreenshotSaved(const std::string&); Android_ScreenshotSaved(path.string()); }   // (into the phone's pictures)
+#endif
+    }
     else
         LOG_WARN("screenshot: cannot write {}", path.string());
 }

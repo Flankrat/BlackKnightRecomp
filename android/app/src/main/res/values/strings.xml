@@ -124,4 +124,67 @@ Install one from your own disc image (ISO, RVZ, WBFS, GCZ, CISO, NFS…) with th
     <string name="update_open_settings">Open settings</string>
     <string name="check_updates">Look for updates at start</string>
     <string name="check_updates_about">Checks GitHub for a newer RecompArch and offers it</string>
+
+    <!-- the game menu -->
+    <string name="pause">Pause</string>
+    <string name="screenshot">Take screenshot</string>
+    <string name="screenshot_saved">Screenshot saved to Pictures/RecompArch</string>
+    <string name="screenshot_failed">The screenshot couldn\'t be saved</string>
+    <string name="controllers">Controllers</string>
+    <string name="touch_layout">Touch controls: size and opacity</string>
+    <string name="touch_size_n">Size: %1$d%%</string>
+    <string name="touch_opacity_n">Opacity: %1$d%%</string>
+    <string name="touch_haptics">Vibrate when pressed</string>
+    <string name="motion_on">Turn motion controls on</string>
+    <string name="motion_off">Turn motion controls off</string>
+    <string name="motion_on_note">Motion controls on: hold the phone sideways facing you and point it at the screen. Tilting and swinging it moves the Wii Remote, turning it aims the pointer.</string>
+    <string name="motion_off_note">Motion controls off</string>
+    <string name="reset">Reset</string>
+    <string name="reset_title">Reset the game?</string>
+    <string name="reset_text">The game starts again from the beginning. Anything it hasn\'t saved yet is lost.</string>
+
+    <!-- controllers -->
+    <string name="ctl_gamecube_ports">GameCube controllers</string>
+    <string name="ctl_wii_remotes">Wii Remotes</string>
+    <string name="ctl_other">Other</string>
+    <string name="port_n">%1$s %2$d</string>
+    <string name="classic_n">Classic Controller %1$d</string>
+    <string name="own_mapping">Own mapping (%1$s)</string>
+    <string name="builtin_mapping">Built-in controls</string>
+    <string name="motion_controls">Motion controls (the phone\'s sensors)</string>
+    <string name="motion_controls_about">The phone\'s accelerometer and gyroscope move player 1\'s Wii Remote and aim its pointer, and can be bound as the \"Phone\" device in any mapping. A finger on the game, away from the on-screen controls, aims the pointer too.</string>
+    <string name="motion_unavailable">This phone has no motion sensors.</string>
+    <string name="controllers_note">Which controller each player is (GameCube controller, Wii Remote or none) is in Settings, Controls. A controller connected to the phone is \"Pad 1\" to \"Pad 4\" in the order it is first used.</string>
+    <string name="map_default">Default</string>
+    <string name="map_clear">Clear all</string>
+    <string name="map_clear_ask">Remove every binding of this mapping?</string>
+    <string name="map_device">Device: %1$s</string>
+    <string name="map_device_title">Device</string>
+    <string name="map_not_connected">%1$s (not connected)</string>
+    <string name="map_refresh">Refresh</string>
+    <string name="map_use">Use this mapping</string>
+    <string name="map_used_about">The game reads this controller through the bindings below.</string>
+    <string name="map_builtin_about">Off: the built-in controls (Settings, Button bindings). Binding something turns this on.</string>
+    <string name="map_hotkeys_about">Buttons for each action; several held together make a combination.</string>
+    <string name="map_all_devices">Listen to every device when binding</string>
+    <string name="map_classic">Configure the Classic Controller</string>
+    <string name="map_press">Press a button or move a stick on this mapping\'s device. Several held together make a combination.</string>
+    <string name="map_press_any">Press a button or move a stick on any device. Several held together make a combination.</string>
+    <string name="map_add">Add another binding</string>
+    <string name="map_type">Type a binding</string>
+    <string name="map_type_hint">e.g. A, LB &amp; A, Phone:Accel Up (| between alternatives)</string>
+    <string name="map_clear_one">Clear</string>
+    <string name="profile_save">Save profile</string>
+    <string name="profile_load">Load profile</string>
+    <string name="profile_name">Profile name</string>
+    <string name="profile_none">No profiles saved yet.</string>
+    <string name="controllers_about">Mappings for GameCube controllers, Wii Remotes and hotkeys, and motion controls</string>
+    <string name="remote_speaker">Wii Remote speaker</string>
+    <string name="remote_speaker_about">Play the sounds a Wii game sends to the remote\'s own speaker</string>
+    <string name="profile_port_mapping">The port\'s own mapping</string>
+    <string name="gc_profile_n">GameCube controller %1$d profile</string>
+    <string name="wii_profile_n">Wii Remote %1$d profile</string>
+    <string name="dsu">DSU motion (cemuhook)</string>
+    <string name="dsu_about">Read motion from DSU servers (phone apps, PC tools): their controllers appear as \"DSU 1\"… in Controllers</string>
+    <string name="dsu_servers">DSU servers (host:port, ; between)</string>
 </resources>

@@ -10,10 +10,20 @@ import androidx.preference.PreferenceDataStore
 object AppSettings {
     private const val FILE = "app"
     const val TOUCH_CONTROLS = "touch_controls"   // auto (until a controller is used), always, off
+    const val TOUCH_SCALE = "touch_scale"         // the on-screen controls' size, percent (50..150)
+    const val TOUCH_OPACITY = "touch_opacity"     // how much they show, percent (20..100)
+    const val MOTION = "motion_controls"          // the phone's motion sensors move player 1's Wii Remote
+    const val HAPTICS = "touch_haptics"           // a short buzz when an on-screen control is pressed
 
     private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     fun touchControls(context: Context): String = prefs(context).getString(TOUCH_CONTROLS, "auto") ?: "auto"
+    fun touchScale(context: Context): Int = prefs(context).getInt(TOUCH_SCALE, 100)
+    fun touchOpacity(context: Context): Int = prefs(context).getInt(TOUCH_OPACITY, 100)
+    fun motion(context: Context): Boolean = prefs(context).getBoolean(MOTION, false)
+    fun haptics(context: Context): Boolean = prefs(context).getBoolean(HAPTICS, true)
+    fun setInt(context: Context, key: String, value: Int) = prefs(context).edit().putInt(key, value).apply()
+    fun setBoolean(context: Context, key: String, value: Boolean) = prefs(context).edit().putBoolean(key, value).apply()
 
     /** For a settings screen's preference that is one of these. */
     class Store(context: Context) : PreferenceDataStore() {
@@ -22,5 +32,7 @@ object AppSettings {
         override fun putString(key: String, value: String?) { p.edit().putString(key, value).apply() }
         override fun getBoolean(key: String, defValue: Boolean) = p.getBoolean(key, defValue)
         override fun putBoolean(key: String, value: Boolean) { p.edit().putBoolean(key, value).apply() }
+        override fun getInt(key: String, defValue: Int) = p.getInt(key, defValue)
+        override fun putInt(key: String, value: Int) { p.edit().putInt(key, value).apply() }
     }
 }
