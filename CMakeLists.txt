@@ -697,6 +697,20 @@ set_target_properties(RecompArch PROPERTIES OUTPUT_NAME ${APP_NAME}
                                                    RUNTIME_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
                                                    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
                                                    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
+# RecompArch-Updater: installs an update the hub downloaded, while the hub is closed
+# (tools/recomparch_updater/main.cpp, runtime/ui/updater.h); built with the program and
+# shipped next to it. No libraries: the standard library and the system only.
+add_executable(RecompArch-Updater WIN32 tools/recomparch_updater/main.cpp)
+if(WIN32)
+    target_sources(RecompArch-Updater PRIVATE data/icons/recomparch.rc)   # RecompArch's icon
+endif()
+if(MSVC_FRONTEND)
+    target_compile_options(RecompArch-Updater PRIVATE /EHsc /utf-8)
+endif()
+set_target_properties(RecompArch-Updater PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
+                                                    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
+                                                    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
+add_dependencies(RecompArch RecompArch-Updater)
 # licences of the libraries in the exe, shipped with it (tools/package.ps1 copies out/licenses)
 set(BKR_LICENSES ${CMAKE_BINARY_DIR}/licenses)
 file(DOWNLOAD https://raw.githubusercontent.com/encounter/nod/v2.0.0-alpha.12/LICENSE-MIT ${BKR_LICENSES}/nod-LICENSE-MIT.txt

@@ -127,7 +127,12 @@ bool Platform_ExecProgram(const fs::path& exe, const std::vector<std::string>& a
 {
     std::wstring cmd = QuoteArg(exe.wstring());
     for (auto& a : args) cmd += L" " + QuoteArg(Wide(a));
+    // (it shows the way this program was asked to show: started minimized, it is too)
+    STARTUPINFOW own{ sizeof(own) };
+    GetStartupInfoW(&own);
     STARTUPINFOW si{ sizeof(si) };
+    si.dwFlags = own.dwFlags & STARTF_USESHOWWINDOW;
+    si.wShowWindow = own.wShowWindow;
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, workDir.c_str(), &si, &pi))
     {

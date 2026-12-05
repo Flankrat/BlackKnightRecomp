@@ -41,8 +41,13 @@ build\pkg-<game>\package.log. Exit code 1 if any game failed.
             whichever game's disc image it is given and builds that game's code
             (build\pub-hub\). This is what players get; the standalone programs are for
             developers.
+  -Release  with -Publish -Hub: the release's version (v0.1.1): also makes its files next
+            to the folder, RecompArch-<version>-windows-x64.zip (the download, and what the
+            hub's updater takes the changed files from) and RecompArch-<version>-windows-x64-files.json
+            (the list of files with their SHA-256), with tools\make_update_files.py, which
+            also writes the list into the folder as update_files.json. Upload both to the release.
 #>
-param([string[]]$Games = @(), [switch]$Help, [switch]$Publish, [string]$OutDir = '', [switch]$Hub)
+param([string[]]$Games = @(), [switch]$Help, [switch]$Publish, [string]$OutDir = '', [switch]$Hub, [string]$Release = '')
 if ($Help) { Get-Help $MyInvocation.MyCommand.Path -Detailed; exit 0 }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -122,6 +127,13 @@ if ($Publish -and $Hub) {
     else {
         & powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'package.ps1') -App RecompArch -From (Join-Path $bin 'out') -Kit -DistDir $publishDir
         if ($LASTEXITCODE -ne 0) { "   packaging FAILED"; $failed += 'hub' }
+        elseif ($Release) {
+            # the release's files: the zip players download (each file stored on its own, so the
+            # updater can take single files out of it) and the list of files
+            $base = Join-Path $publishDir "RecompArch-$Release-windows-x64"
+            & py -3 (Join-Path $PSScriptRoot 'make_update_files.py') --dir (Join-Path $publishDir 'RecompArch') --version $Release --zip "$base.zip" --manifest "$base-files.json"
+            if ($LASTEXITCODE -ne 0) { "   release files FAILED"; $failed += 'hub' }
+        }
     }
 }
 if ($failed.Count) { "failed: $($failed -join ', ')"; exit 1 }

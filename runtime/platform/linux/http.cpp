@@ -30,7 +30,7 @@ constexpr int kOptWriteData = 10001, kOptUrl = 10002, kOptErrorBuffer = 10010, k
               kOptProtocolsStr = 10318, kOptRedirProtocolsStr = 10319,
               // for Http_Post: a POST with this body and these header lines
               kOptPost = 47, kOptPostFields = 10015, kOptPostFieldSizeLarge = 30120, kOptHttpHeader = 10023,
-              kOptTimeout = 13;
+              kOptTimeout = 13, kOptRange = 10007;
 constexpr long kProtoHttps = 1 << 1;
 constexpr int kInfoResponseCode = 0x200000 + 2;
 constexpr long kGlobalDefault = 3;
@@ -90,13 +90,14 @@ struct Transfer
     long status = 0;
     bool sinkFailed = false;
     bool tooLarge = false;
+    long okStatus = 200;   // 206 for a part of the file
 };
 
 size_t OnData(char* p, size_t size, size_t n, void* user)
 {
     auto& t = *(Transfer*)user;
     if (!t.status) t.curl->easy_getinfo(t.h, kInfoResponseCode, &t.status);
-    if (t.status != 200) return 0;   // the body of an error page
+    if (t.status != t.okStatus) return 0;   // the body of an error page
     if (t.progress && t.progress->cancel) return 0;
     t.received += size * n;
     if (t.received > t.maxBytes)
@@ -116,13 +117,13 @@ size_t OnData(char* p, size_t size, size_t n, void* user)
 int OnProgress(void* user, CurlOffT total, CurlOffT, CurlOffT, CurlOffT)
 {
     auto& t = *(Transfer*)user;
-    if (t.progress && total > 0) t.progress->total = (uint64_t)total;
+    if (t.progress && total > 0 && t.okStatus == 200) t.progress->total = (uint64_t)total;
     return t.progress && t.progress->cancel ? 1 : 0;
 }
 }   // namespace
 
 bool Http_Fetch(const std::string& url, const std::function<bool(const uint8_t*, size_t)>& sink, std::string& error,
-                HttpProgress* progress, uint64_t maxBytes)
+                HttpProgress* progress, uint64_t maxBytes, const std::string& range)
 {
     const Curl* c = Load();
     if (!c)
@@ -137,6 +138,12 @@ bool Http_Fetch(const std::string& url, const std::function<bool(const uint8_t*,
         return false;
     }
     Transfer t{ c, h, &sink, progress, maxBytes };
+    if (!range.empty())
+    {
+        // a part of the file only (the updater's changed files, from the release's zip)
+        c->easy_setopt(h, kOptRange, range.c_str());
+        t.okStatus = 206;
+    }
     char message[kErrorSize] = {};
     std::string agent = std::string(AppInfo::kName) + "/" + g_version;
     c->easy_setopt(h, kOptUrl, url.c_str());
@@ -181,7 +188,7 @@ bool Http_Fetch(const std::string& url, const std::function<bool(const uint8_t*,
         error = "cannot write the download";
         return false;
     }
-    if (t.status && t.status != 200)
+    if (t.status && t.status != t.okStatus)
     {
         error = std::format("{} answered with status {}", url, t.status);
         return false;

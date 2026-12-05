@@ -34,7 +34,7 @@ $outDir = if ($From) { (Resolve-Path $From).Path } else { Join-Path $root "out" 
 if (-not $App) {
     # newest program in out/ (not the helper tools)
     $pick = Get-ChildItem $outDir -Filter *.exe -ErrorAction SilentlyContinue |
-        Where-Object { $_.BaseName -notlike 'recomparch_*' } |
+        Where-Object { $_.BaseName -notlike 'recomparch_*' -and $_.BaseName -ne 'RecompArch-Updater' } |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $pick) { throw "build first (cmake --build --preset windows-clang)" }
     $App = $pick.BaseName
@@ -45,6 +45,9 @@ if (-not (Test-Path $exe)) { throw "out\$App.exe does not exist: build it first 
 "packaging $App"
 New-Item -ItemType Directory -Force $dist | Out-Null
 Copy-Item $exe $dist -Force
+# the hub's updater (runtime/ui/updater.h): installs a downloaded update while the hub is closed
+$updater = Join-Path $outDir "RecompArch-Updater.exe"
+if ($App -eq 'RecompArch' -and (Test-Path $updater)) { Copy-Item $updater $dist -Force }
 Copy-Item (Join-Path $root "README.md") $dist -Force
 Copy-Item (Join-Path $root "LICENSE") $dist -Force   # GPL-2.0: the licence travels with the binary
 # licences of the libraries built into the exe (collected by the build)

@@ -13,8 +13,10 @@
 // GET url (redirects followed, never from https to http), passing the body to sink in
 // pieces; false with a message on failure, a non-200 status, a body over maxBytes (by its
 // Content-Length or while reading), a sink that returned false or progress->cancel.
+// range: "first-last" (bytes, both included) asks for that part of the file only, which must
+// come back as one (status 206); progress->total is then left to the caller.
 bool Http_Fetch(const std::string& url, const std::function<bool(const uint8_t*, size_t)>& sink, std::string& error,
-                HttpProgress* progress, uint64_t maxBytes);
+                HttpProgress* progress, uint64_t maxBytes, const std::string& range = {});
 
 #ifndef _WIN32
 #include <vector>

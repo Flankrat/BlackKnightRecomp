@@ -29,7 +29,7 @@ struct Handle
 }   // namespace
 
 bool Http_Fetch(const std::string& url, const std::function<bool(const uint8_t*, size_t)>& sink, std::string& error,
-                HttpProgress* progress, uint64_t maxBytes)
+                HttpProgress* progress, uint64_t maxBytes, const std::string& range)
 {
     std::wstring wurl = Wide(url);
     URL_COMPONENTS uc{};
@@ -68,7 +68,11 @@ bool Http_Fetch(const std::string& url, const std::function<bool(const uint8_t*,
     // never follow a redirect from https to plain http (WinHTTP's default, made explicit)
     DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
     if (req.h) WinHttpSetOption(req.h, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
-    if (!req.h || !WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+    // a part of the file only (the updater's changed files, from the release's zip)
+    std::wstring headers = range.empty() ? L"" : L"Range: bytes=" + Wide(range);
+    if (!req.h ||
+        !WinHttpSendRequest(req.h, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
+                            headers.empty() ? 0 : (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(req.h, nullptr))
     {
         error = std::format("cannot reach {} (error {})", std::string(url.substr(0, url.find('/', 8))), GetLastError());
@@ -77,7 +81,7 @@ bool Http_Fetch(const std::string& url, const std::function<bool(const uint8_t*,
     DWORD status = 0, len = sizeof(status);
     WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
                         &status, &len, WINHTTP_NO_HEADER_INDEX);
-    if (status != 200)
+    if (status != (range.empty() ? 200u : 206u))
     {
         error = std::format("{} answered with status {}", url, status);
         return false;
@@ -92,7 +96,7 @@ bool Http_Fetch(const std::string& url, const std::function<bool(const uint8_t*,
     }
     auto tooLarge = [&] { error = std::format("{} is larger than {} MB", url, maxBytes >> 20); return false; };
     if (length > maxBytes) return tooLarge();
-    if (progress) progress->total = length;
+    if (progress && range.empty()) progress->total = length;
     uint64_t received = 0;
     std::vector<uint8_t> chunk(1 << 16);
     for (;;)

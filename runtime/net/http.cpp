@@ -2,12 +2,27 @@
 #include "../platform/http.h"
 
 #include <cstdio>
+#include <format>
 
 bool Http_Get(const std::string& url, std::string& body, std::string& error, HttpProgress* progress)
 {
     body.clear();
     return Http_Fetch(url, [&](const uint8_t* p, size_t n) { body.append((const char*)p, n); return true; }, error,
                       progress, kHttpMaxGet);
+}
+
+bool Http_GetRange(const std::string& url, uint64_t first, uint64_t last, std::string& body, std::string& error,
+                   HttpProgress* progress)
+{
+    size_t start = body.size();
+    bool ok = Http_Fetch(url, [&](const uint8_t* p, size_t n) { body.append((const char*)p, n); return true; }, error,
+                         progress, last - first + 1, std::format("{}-{}", first, last));
+    if (ok && body.size() - start != last - first + 1)
+    {
+        error = std::format("{} sent {} bytes for a part of {}", url, body.size() - start, last - first + 1);
+        ok = false;
+    }
+    return ok;
 }
 
 bool Http_Download(const std::string& url, const std::filesystem::path& file, std::string& error, HttpProgress* progress,

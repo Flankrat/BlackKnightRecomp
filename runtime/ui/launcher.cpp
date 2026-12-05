@@ -99,6 +99,7 @@ ID3D11DeviceContext* s_ctx = nullptr;
 IDXGISwapChain* s_swap = nullptr;
 ID3D11RenderTargetView* s_rtv = nullptr;
 bool s_quit = false;
+bool s_quitAtStart = false;   // (test aid: BKR_UI_UPDATE=install, after the update)
 
 void CreateRTV()
 {
@@ -119,7 +120,8 @@ struct State
     bool foldersOpen = false;              // the "Game folders" window is to be opened
     bool welcomeOpen = false;              // the hub's first start: the welcome window is to be opened
     bool updateOpen = false;               // the update window is to be opened (Help > Check for updates)
-    bool updateManual = false;             // ... because the player asked (it then also says "up to date")
+    bool updateManual = false;
+    std::string updateError;               // RecompArch-Updater couldn't be started             // ... because the player asked (it then also says "up to date")
     bool propsOpen = false;                // the chosen game's Properties window is open (the hub)
     bool reportsOpen = false;              // the Reports window is open (the hub: Help > Reports)
     bool configOpen = false;               // Options > Configuration (the global settings) is open
@@ -911,7 +913,7 @@ void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
             // updates from the project's GitHub releases (updater.h)
             ImGui::Separator();
             UpdateState us = Updater_State();
-            bool working = us == UpdateState::Checking || us == UpdateState::Downloading || us == UpdateState::Installing;
+            bool working = us == UpdateState::Checking || us == UpdateState::Downloading || us == UpdateState::Preparing;
             if (ImGui::MenuItem("Check for updates...", nullptr, false, !working))
             {
                 if (us != UpdateState::Available && us != UpdateState::Ready) Updater_StartCheck(true);
@@ -1355,22 +1357,28 @@ void DrawUpdate(State& st)
                 ImGui::TextWrapped("An updated build of %s is out (the release was rebuilt with fixes).", u.version.c_str());
             else
                 ImGui::Text("%s is out. You have %s.", u.version.c_str(), g_version);
-            ImGui::TextDisabled("%s  |  published %s  |  %.1f MB", u.title.c_str(), u.published.c_str(), u.size / 1048576.0);
+            ImGui::TextDisabled("%s  |  published %s", u.title.c_str(), u.published.c_str());
             ImGui::Spacing();
             // the release's notes as text (Markdown left as it is)
             std::string notes = u.notes.empty() ? "(no notes)" : u.notes;
             ImGui::BeginChild("notes", ImVec2(0, 220), ImGuiChildFlags_Borders);
             ImGui::TextWrapped("%s", notes.c_str());
             ImGui::EndChild();
+            if (u.filesUrl.empty())
+                ImGui::TextWrapped("This release can't be installed from here: download it from its page.");
+            else if (us == UpdateState::Available)
+                ImGui::TextDisabled("Only the files that changed are downloaded (at most %.1f MB).", u.zipSize / 1048576.0);
             if (us == UpdateState::Downloading)
             {
+                ImGui::Text("Downloading %d changed file%s (%.1f MB)...", u.changedFiles, u.changedFiles == 1 ? "" : "s",
+                            u.downloadBytes / 1048576.0);
                 float p = Updater_Progress();
                 ImGui::ProgressBar(p < 0 ? -1.0f * (float)ImGui::GetTime() : p, ImVec2(-1, 0), p < 0 ? "Downloading..." : nullptr);
             }
-            else if (us == UpdateState::Installing)
-                ImGui::Text("Checking the download and installing it...");
+            else if (us == UpdateState::Preparing)
+                ImGui::Text("Comparing your files with the release's...");
             else if (us == UpdateState::Ready)
-                ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.5f, 1), "Installed. Restart the program to use it.");
+                ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.5f, 1), "Downloaded. Restart to finish installing it (a few seconds).");
             break;
         }
     }
@@ -1380,7 +1388,9 @@ void DrawUpdate(State& st)
     {
         // (a game playing uses the program's files; a build writes the game's code)
         ImGui::BeginDisabled(busy);
+        ImGui::BeginDisabled(u.filesUrl.empty());
         if (ImGui::Button("Download and install")) Updater_StartInstall();
+        ImGui::EndDisabled();
         ImGui::EndDisabled();
         if (busy && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("Stop the game (or wait for the build) first.");
@@ -1396,9 +1406,11 @@ void DrawUpdate(State& st)
         ImGui::BeginDisabled(HubGame_Running());
         if (ImGui::Button("Restart now"))
         {
+            // RecompArch-Updater replaces the files once this program has ended, then starts it
             LOG_INFO("launcher: restarting into the update");
             RememberChosen(st.data);
-            Platform_Restart(false, false);
+            std::string error;
+            if (!Updater_FinishAndRestart(error)) st.updateError = error;
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
@@ -1413,7 +1425,8 @@ void DrawUpdate(State& st)
         if (ImGui::Button("Check again")) Updater_StartCheck(true);
         ImGui::SameLine();
     }
-    bool working = us == UpdateState::Downloading || us == UpdateState::Installing;
+    if (!st.updateError.empty()) ImGui::TextColored(ImVec4(1, 0.55f, 0.45f, 1), "%s", st.updateError.c_str());
+    bool working = us == UpdateState::Downloading || us == UpdateState::Preparing;
     ImGui::BeginDisabled(working);
     if (ImGui::Button(us == UpdateState::Available ? "Later" : "Close")) ImGui::CloseCurrentPopup();
     ImGui::EndDisabled();
@@ -1507,11 +1520,16 @@ void DrawStatusBar(State& st)
     if (kGameCount > 1)
     {
         UpdateState us = Updater_State();
-        if (us == UpdateState::Available || us == UpdateState::Downloading || us == UpdateState::Installing || us == UpdateState::Ready)
+        if (std::string v = Updater_JustInstalled(); !v.empty())
+        {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.5f, 1), "  |  Updated to %s", v.c_str());
+        }
+        if (us == UpdateState::Available || us == UpdateState::Downloading || us == UpdateState::Preparing || us == UpdateState::Ready)
         {
             UpdateInfo u = Updater_Info();
             ImGui::SameLine();
-            const char* what = us == UpdateState::Ready         ? "  |  Update installed:"
+            const char* what = us == UpdateState::Ready         ? "  |  Update ready:"
                                : us == UpdateState::Available   ? "  |  Update available:"
                                                                 : "  |  Updating to";
             ImGui::TextColored(ImVec4(0.45f, 0.8f, 1.0f, 1), "%s %s%s", what, u.version.c_str(), u.sameVersion ? " (updated build)" : "");
@@ -1612,15 +1630,23 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     Rescan(st);
     if (kGameCount > 1) Library_StartScan();   // the game folders' games, found in the background
 #ifndef __ANDROID__
-    // an earlier update's leftovers; then a newer release, looked for in the background (a
-    // release build, unless Help > "Check for updates at start" is off; the status bar says
-    // when there is one). Test aid: BKR_UI_UPDATE=check checks in any build, =install also
-    // installs what it finds and quits once it's installed.
+    // what an update did last time (a failed one: its window says so), its folder removed;
+    // then a newer release, looked for in the background (a release build, unless Help >
+    // "Check for updates at start" is off; the status bar says when there is one).
+    // Test aid: BKR_UI_UPDATE=check checks in any build; =install also downloads what it finds
+    // and restarts through RecompArch-Updater, and the program it starts quits.
     static const char* updateTest = getenv("BKR_UI_UPDATE");
     if (kGameCount > 1)
     {
-        Updater_CleanUp();
-        if (updateTest || (g_config.checkUpdates && Updater_IsReleaseBuild() && !getenv("BKR_UI_SHOT")))
+        std::string failed = Updater_CleanUp();
+        if (updateTest && !strcmp(updateTest, "install") && (!failed.empty() || !Updater_JustInstalled().empty()))
+        {
+            LOG_INFO("launcher: update test ended: {}", failed.empty() ? "installed " + Updater_JustInstalled() : failed);
+            s_quitAtStart = true;
+        }
+        else if (!failed.empty())
+            st.updateOpen = true;
+        else if (updateTest || (g_config.checkUpdates && Updater_IsReleaseBuild() && !getenv("BKR_UI_SHOT")))
             Updater_StartCheck(updateTest != nullptr);
         if (updateTest) st.updateOpen = true;
     }
@@ -1683,7 +1709,7 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     bool hubShotNow = false;
 
     bool play = false;
-    s_quit = false;
+    s_quit = s_quitAtStart;
     int frames = 0;
     while (!s_quit)
     {
@@ -1728,7 +1754,13 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
                 started = true;
                 Updater_StartInstall();
             }
-            else if (us == UpdateState::Ready || us == UpdateState::Failed || us == UpdateState::UpToDate)
+            else if (us == UpdateState::Ready)
+            {
+                std::string error;
+                if (!Updater_FinishAndRestart(error)) LOG_ERROR("launcher: {}", error);
+                s_quit = true;
+            }
+            else if (us == UpdateState::Failed || us == UpdateState::UpToDate)
             {
                 LOG_INFO("launcher: update test ended: {} {}", (int)us, Updater_Error());
                 s_quit = true;

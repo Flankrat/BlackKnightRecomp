@@ -1,7 +1,8 @@
 #!/bin/bash
 # The Linux release of the hub: a portable folder RecompArch/ packed as
 # dist/publish-linux/RecompArch-<version>-linux-x86_64.tar.xz, the Linux twin of the Windows
-# zip (tools/package_all.ps1 -Publish -Hub). No game code and no game data are in it: the
+# zip (tools/package_all.ps1 -Publish -Hub), plus the updater's two files beside it:
+# RecompArch-<version>-linux-x86_64-update.zip and -files.json (upload all three). No game code and no game data are in it: the
 # player installs their own disc and the hub builds the game's code on their PC with the
 # clang, lld and Python the folder carries (tools/stage_build_kit.py --platform linux).
 #
@@ -59,8 +60,8 @@ out=$bin/out
 dist=$outdir/RecompArch
 rm -rf "$dist"
 mkdir -p "$dist/licenses" "$dist/shadercache" "$dist/games"
-cp "$out/RecompArch" "$dist/"
-strip --strip-debug "$dist/RecompArch"
+cp "$out/RecompArch" "$out/RecompArch-Updater" "$dist/"   # (the updater: runtime/ui/updater.h)
+strip --strip-debug "$dist/RecompArch" "$dist/RecompArch-Updater"
 cp -L "$out/libSDL3.so.0" "$out/libdxvk_d3d11.so.0" "$out/libdxvk_dxgi.so.0" "$dist/"
 cp "$root/README.md" "$root/LICENSE" "$dist/"
 cp "$root/data/icons/recomparch.png" "$dist/"               # the window's icon (platform/linux/app_icon.cpp)
@@ -101,6 +102,11 @@ EOF
 
 # xz: about a quarter smaller than gzip for this folder; every Linux desktop's archive tool
 # and tar open it (-9 needs 64 MB of memory to unpack; -T0: compress on every core)
+# the hub's updater: the list of files with their SHA-256 (also written into the folder as
+# update_files.json, so it goes into the .tar.xz) and a zip with each file stored on its own,
+# from which the updater takes only the changed files (tools/make_update_files.py)
+"$python" "$root/tools/make_update_files.py" --dir "$dist" --version "$version" --lzma \
+    --zip "$outdir/RecompArch-$version-linux-x86_64-update.zip" --manifest "$outdir/RecompArch-$version-linux-x86_64-files.json"
 archive=$outdir/RecompArch-$version-linux-x86_64.tar.xz
 command -v xz > /dev/null || { echo "needs xz (package xz-utils)"; exit 1; }
 rm -f "$archive"
