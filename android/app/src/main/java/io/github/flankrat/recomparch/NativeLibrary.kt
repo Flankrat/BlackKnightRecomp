@@ -88,6 +88,10 @@ object NativeLibrary {
     /** [running, step, steps, done, total, what it is doing, finished (once), ok, message, log path]. */
     @JvmStatic external fun buildPoll(releaseId: String): Array<String>
     @JvmStatic external fun buildCancel()
+    /** Build all: the installed games whose code needs building, "<release>\t<title>\t<why>" (reads files: a worker thread). */
+    @JvmStatic external fun buildAllFind(): Array<String>
+    /** Starts building these games one after another (BuildService follows it): "" or why not. */
+    @JvmStatic external fun buildAllStart(releaseIds: Array<String>): String
 
     // ---- reports to the developers (sent only when the player presses Send)
     /** "<folder>\t<kind>\t<what>\t<game>\t<when>\t<files, '|' between>" each, newest first. */

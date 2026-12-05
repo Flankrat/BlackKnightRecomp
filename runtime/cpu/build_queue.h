@@ -1,0 +1,60 @@
+#pragma once
+// "Build all": the code of every installed game that needs it, built one after another
+// (cpu/game_build.h runs one build at a time), as the player's version of the toolbox's
+// allgames_batch. A game needs it when its code library isn't there, was made from older
+// scripts than this program's (its code stamp, tools/code_stamp.py, differs), or isn't built
+// with the code mods that are on in its settings. One game failing doesn't stop the rest; the
+// queue can be paused (after the game being built) or cancelled (that build stops too).
+// The hub (ui/launcher.cpp) and the Android app (app_jni.cpp) drive it from the place that
+// polls the build, since a build's "finished" is reported once.
+#include "../game.h"
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+struct BuildQueueItem
+{
+    const GameInfo* game = nullptr;
+    std::string releaseId;
+    std::filesystem::path data;           // its installed files
+    std::string reason;                   // why it needs building ("Not built yet", ...)
+    enum class State { Waiting, Building, Built, Failed, Cancelled } state = State::Waiting;
+    std::string message;                  // how its build went
+    // BuildQueue_Find: a library to look for this program's stamp in (BuildQueue_CheckStamps)
+    std::filesystem::path stampFile;
+    std::string stamp;
+};
+
+// The installed games (these install folders) whose code may need building, with why. Reads
+// each game's own settings (the code mods that are on; the current game's are back after), so
+// it runs on the thread that owns the settings; quick (it only looks whether files are there).
+// A game whose library is there gets its stamp checked by BuildQueue_CheckStamps.
+std::vector<BuildQueueItem> BuildQueue_Find(const std::vector<std::filesystem::path>& installs);
+// Reads each library's stamp from its file (no loading): a game built from this program's
+// scripts is dropped, the others are "Built by an older version". Blocking (a few seconds for
+// big libraries; files only): a worker thread.
+void BuildQueue_CheckStamps(std::vector<BuildQueueItem>& items);
+
+// Starts building these, in order (the first one at once). false when a build already runs.
+bool BuildQueue_Start(std::vector<BuildQueueItem> items, std::string& error);
+
+struct BuildQueueState
+{
+    bool active = false;                  // started and not over yet
+    bool paused = false;                  // no next build will start (the current one finishes)
+    std::vector<BuildQueueItem> items;
+    int current = -1;                     // the item being built
+    int built = 0, failed = 0;
+    bool finished = false;                // it just ended (once, to the one polling)
+};
+
+// Steps it: takes the running build's "finished" (GameBuild_Poll) and starts the next game.
+// Call it instead of GameBuild_Poll while the queue is active; build gets the build's state.
+BuildQueueState BuildQueue_Poll(struct GameBuildState* build = nullptr);
+// The state without stepping it (for windows that only show it)
+BuildQueueState BuildQueue_Peek();
+bool BuildQueue_Active();
+void BuildQueue_Pause(bool paused);
+// Stops the build under way and the ones after it
+void BuildQueue_Cancel();

@@ -4,6 +4,7 @@
 // app's folder (android.h Android_AppDir).
 #include "android.h"
 #include "../../config.h"
+#include "../../cpu/build_queue.h"
 #include "../../cpu/game_build.h"
 #include "../../cpu/game_dll.h"
 #include "../../cpu/ppc_context.h"
@@ -23,6 +24,7 @@
 
 #include <jni.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <map>
@@ -374,9 +376,25 @@ NATIVE(jstring, buildStart)(JNIEnv* env, jclass, jstring releaseId)
 }
 
 // The build's state: [running 0/1, step, steps, done, total, what it is doing, finished 0/1
-// (once), ok 0/1, message, the log's path]
+// (once), ok 0/1, message, the log's path]; while Build all runs (cpu/build_queue.h) the queue's:
+// running until the last game, finished once at the end, ok when none failed, then [the game
+// being built, its number, how many, built, failed]
 NATIVE(jobjectArray, buildPoll)(JNIEnv* env, jclass, jstring releaseId)
 {
+    if (BuildQueue_Active())
+    {
+        GameBuildState s;
+        BuildQueueState q = BuildQueue_Poll(&s);
+        std::string title = q.current >= 0 ? q.items[q.current].game->title : "";
+        std::string failed;
+        for (auto& it : q.items)
+            if (it.state == BuildQueueItem::State::Failed) failed += std::string(failed.empty() ? "" : ", ") + it.game->title;
+        std::string message = std::format("{} built, {} failed{}", q.built, q.failed, failed.empty() ? "" : " (" + failed + ")");
+        return Strings(env, { q.active ? "1" : "0", std::to_string(s.step), std::to_string(s.steps), std::to_string(s.done),
+                              std::to_string(s.total), s.text, q.finished ? "1" : "0", q.failed == 0 ? "1" : "0", message, "",
+                              title, std::to_string(q.built + q.failed + 1), std::to_string(q.items.size()),
+                              std::to_string(q.built), std::to_string(q.failed) });
+    }
     GameBuildState s = GameBuild_Poll();
     const GameInfo* game = GameOf(Str(env, releaseId));
     return Strings(env, { s.running ? "1" : "0", std::to_string(s.step), std::to_string(s.steps), std::to_string(s.done),
@@ -384,7 +402,42 @@ NATIVE(jobjectArray, buildPoll)(JNIEnv* env, jclass, jstring releaseId)
                           game ? U8(GameBuild_Log(*game)) : "" });
 }
 
-NATIVE(void, buildCancel)(JNIEnv*, jclass) { GameBuild_Cancel(); }
+NATIVE(void, buildCancel)(JNIEnv*, jclass)
+{
+    if (BuildQueue_Active()) BuildQueue_Cancel();
+    else GameBuild_Cancel();
+}
+
+// Build all: the installed games whose code needs building: "<release ID>\t<title>\t<why>"
+// (reads each library's stamp: a worker thread)
+NATIVE(jobjectArray, buildAllFind)(JNIEnv* env, jclass)
+{
+    LocalGames_SetHubDir(Android_AppDir());
+    std::vector<BuildQueueItem> items = BuildQueue_Find(GameFolder_FindInstalls(Android_AppDir() / "game"));
+    BuildQueue_CheckStamps(items);
+    std::vector<std::string> rows;
+    for (auto& it : items) rows.push_back(std::format("{}\t{}\t{}", it.releaseId, it.game->title, it.reason));
+    return Strings(env, rows);
+}
+
+// Starts building these games one after another (BuildService follows it): "" or why not
+NATIVE(jstring, buildAllStart)(JNIEnv* env, jclass, jobjectArray releaseIds)
+{
+    std::vector<std::string> wanted;
+    for (jsize i = 0; i < env->GetArrayLength(releaseIds); i++)
+    {
+        auto s = (jstring)env->GetObjectArrayElement(releaseIds, i);
+        wanted.push_back(Str(env, s));
+        env->DeleteLocalRef(s);
+    }
+    std::vector<BuildQueueItem> items;
+    for (auto& it : BuildQueue_Find(GameFolder_FindInstalls(Android_AppDir() / "game")))
+        if (std::find(wanted.begin(), wanted.end(), it.releaseId) != wanted.end()) items.push_back(it);
+    std::string error;
+    if (items.empty()) error = "Nothing to build.";
+    else if (BuildQueue_Start(items, error)) error.clear();
+    return env->NewStringUTF(error.c_str());
+}
 
 // ---- reports to the developers (report_send.h): the app shows a crash report and asks before
 // sending it, as the desktop launcher does; nothing is sent without the player's Send

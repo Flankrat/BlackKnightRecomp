@@ -87,10 +87,12 @@ class BuildService : Service() {
             val nm = getSystemService(NotificationManager::class.java)
             if (s[6] == "1" || s[0] == "0") {
                 running = false
+                val all = s.size > 10   // (Build all: the queue's summary)
                 if (s[6] == "1") nm.notify(DONE, Notification.Builder(this@BuildService, CHANNEL)
                     .setSmallIcon(if (s[7] == "1") android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error)
-                    .setContentTitle(getString(if (s[7] == "1") R.string.build_done_short else R.string.build_failed_short, title))
-                    .setContentText(if (s[7] == "1") getString(R.string.build_done, title) else s[8])
+                    .setContentTitle(if (all) getString(R.string.build_all_done) else
+                        getString(if (s[7] == "1") R.string.build_done_short else R.string.build_failed_short, title))
+                    .setContentText(if (all) s[8] else if (s[7] == "1") getString(R.string.build_done, title) else s[8])
                     .setContentIntent(open())
                     .setAutoCancel(true)
                     .build())
@@ -99,6 +101,8 @@ class BuildService : Service() {
                 return
             }
             val done = s[3].toLong(); val total = s[4].toLong()
+            // (Build all: which game, of how many)
+            if (s.size > 10) title = getString(R.string.build_all_game, s[10], s[11], s[12])
             nm.notify(ONGOING, progress(if (total > 0) "${s[5]} ($done / $total)" else s[5], done, total))
             ui.postDelayed(this, 500)
         }

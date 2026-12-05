@@ -289,4 +289,11 @@ Install one from your own disc image (ISO, RVZ, WBFS, GCZ, CISO, NFS…) with th
     <string name="wii_pair_none">No Wii Remote in pairing mode was found. Press SYNC (or hold 1+2) and try again.</string>
     <string name="wii_pair_failed">The remote didn\'t accept the pairing. With SYNC, check the phone\'s address; or try holding 1+2.</string>
     <string name="wii_pair_bt_off">Turn Bluetooth on first.</string>
+
+    <!-- build all -->
+    <string name="build_all">Build all games</string>
+    <string name="build_all_none">Every installed game\'s code is built and up to date.</string>
+    <string name="build_all_start">Build them</string>
+    <string name="build_all_game">%1$s (%2$s of %3$s)</string>
+    <string name="build_all_done">Build all games is done</string>
 </resources>

@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity() {
             title = getString(R.string.app_name)
             menu.add(R.string.settings).setOnMenuItemClickListener { startActivity(SettingsActivity.intent(this@MainActivity)); true }
             menu.add(R.string.game_folders).setOnMenuItemClickListener { foldersDialog(); true }
+            menu.add(R.string.build_all).setOnMenuItemClickListener { buildAll(); true }
             menu.add(R.string.controllers).setOnMenuItemClickListener { startActivity(ControllersActivity.intent(this@MainActivity)); true }
             menu.add(R.string.wii_key).setOnMenuItemClickListener { wiiKeyDialog(); true }
             menu.add(R.string.share_log).setOnMenuItemClickListener { shareLog(); true }
@@ -161,6 +162,37 @@ class MainActivity : AppCompatActivity() {
         buildDialog()
     }
 
+    /** Build all: the games whose code needs building (not built, built by an older version, or
+     *  not with their code mods), picked, then built one after another (cpu/build_queue.h). */
+    private fun buildAll() {
+        if (BuildService.running) { buildDialog(); return }
+        val wait = MaterialAlertDialogBuilder(this).setTitle(R.string.build_all)
+            .setView(LinearProgressIndicator(this).apply { isIndeterminate = true; setPadding(dp(24), dp(16), dp(24), 0) })
+            .setCancelable(false).show()
+        Thread {
+            val rows = NativeLibrary.buildAllFind().map { it.split('\t') }.filter { it.size >= 3 }
+            ui.post {
+                wait.dismiss()
+                if (rows.isEmpty()) { message(getString(R.string.build_all), getString(R.string.build_all_none)); return@post }
+                val picked = BooleanArray(rows.size) { true }
+                MaterialAlertDialogBuilder(this).setTitle(R.string.build_all)
+                    .setMultiChoiceItems(rows.map { "${it[1]} (${it[2]})" }.toTypedArray(), picked) { _, i, on -> picked[i] = on }
+                    .setPositiveButton(R.string.build_all_start) { _, _ ->
+                        val ids = rows.filterIndexed { i, _ -> picked[i] }.map { it[0] }.toTypedArray()
+                        if (ids.isEmpty()) return@setPositiveButton
+                        val error = NativeLibrary.buildAllStart(ids)
+                        if (error.isNotEmpty()) { message(getString(R.string.build_all), error); return@setPositiveButton }
+                        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                            askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        BuildService.start(this, "", getString(R.string.build_all))
+                        buildTitle = getString(R.string.build_all)
+                        buildDialog()
+                    }
+                    .setNegativeButton(android.R.string.cancel, null).show()
+            }
+        }.start()
+    }
+
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     private var buildTitle = ""
     private var buildShown: AlertDialog? = null
@@ -201,6 +233,8 @@ class MainActivity : AppCompatActivity() {
                 if (s != null) {
                     val done = s[3].toLong(); val total = s[4].toLong()
                     what.text = if (total > 0) "${s[5]} ($done / $total)" else s[5]
+                    // (Build all: which game, of how many)
+                    if (s.size > 10) what.text = getString(R.string.build_all_game, s[10], s[11], s[12]) + "\n" + what.text
                     if (total > 0) { bar.isIndeterminate = false; bar.max = 1000; bar.progress = (done * 1000 / total).toInt() }
                     else bar.isIndeterminate = true
                 }
@@ -209,7 +243,8 @@ class MainActivity : AppCompatActivity() {
                     buildShown = null
                     window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     refresh()
-                    if (s[6] == "1" && s[7] == "1") message(getString(R.string.build_code), getString(R.string.build_done, buildTitle))
+                    if (s[6] == "1" && s.size > 10) message(getString(R.string.build_all_done), s[8])
+                    else if (s[6] == "1" && s[7] == "1") message(getString(R.string.build_code), getString(R.string.build_done, buildTitle))
                     else if (s[6] == "1") MaterialAlertDialogBuilder(this@MainActivity)
                         .setTitle(R.string.build_code)
                         .setMessage(getString(R.string.build_failed, s[8]))
