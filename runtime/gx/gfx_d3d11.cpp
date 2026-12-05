@@ -6,7 +6,7 @@
 #include "dxbc_fixup.h"
 #include "shadergen.h"
 #include "vertex_loader.h"
-#include "video.h"
+#include "video_d3d11.h"
 #include "../log.h"
 
 #include <d3d11_1.h>

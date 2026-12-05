@@ -620,7 +620,25 @@ else()
 endif()
 list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/sha1[.]cpp$")   # in bkr_installer
 list(APPEND RUNTIME_SOURCES ${PLATFORM_SOURCES})
+# The game's renderer (gx/gfx.h): d3d11 (Windows; Linux through dxvk-native) or vulkan
+# (gx/gfx_vulkan.cpp: Linux now, Android next; no in-game overlay yet). The hub's own window
+# draws with Direct3D 11 either way.
+set(RECOMP_GFX "d3d11" CACHE STRING "The game's renderer: d3d11 or vulkan")
+set_property(CACHE RECOMP_GFX PROPERTY STRINGS d3d11 vulkan)
+if(RECOMP_GFX STREQUAL "vulkan")
+    if(WIN32)
+        message(FATAL_ERROR "RECOMP_GFX=vulkan: Linux (and Android) only for now")
+    endif()
+    list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/runtime/gx/(gfx_d3d11|video_d3d11)[.]cpp$|/runtime/ui/overlay[.]cpp$")
+else()
+    list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/runtime/gx/gfx_vulkan[.]cpp$")
+endif()
+message(STATUS "Game renderer: ${RECOMP_GFX}")
 add_executable(RecompArch ${RUNTIME_SOURCES})
+if(RECOMP_GFX STREQUAL "vulkan")
+    target_compile_definitions(RecompArch PRIVATE RECOMP_GFX_VULKAN)
+    target_include_directories(RecompArch SYSTEM PRIVATE ${vulkan_headers_SOURCE_DIR}/include)
+endif()
 target_include_directories(RecompArch PRIVATE runtime runtime/cpu)
 # A development build also builds the library of each game whose code is in generated/,
 # into <out>/game_code/ where the program looks for it, with the same script the launcher

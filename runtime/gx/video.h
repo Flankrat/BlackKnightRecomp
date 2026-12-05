@@ -1,6 +1,8 @@
 #pragma once
+// The game's picture in its window: the Display settings it follows and where in the window it
+// goes (video.cpp), and the backend's device and swap chain (video_d3d11.cpp for Direct3D 11,
+// gfx_vulkan.cpp for Vulkan; gfx.h's Gfx_Present shows a frame through it).
 #include <cstdint>
-#include <d3d11.h>
 
 struct VideoConfig
 {
@@ -23,13 +25,22 @@ struct Config;
 void Video_TakeDisplaySettings(const Config& c);
 
 extern VideoConfig g_videoConfig;
-extern ID3D11Device* g_device;
-extern ID3D11DeviceContext* g_ctx;
 
+// The window and the backend's device (once, from the GPU thread)
 bool Video_Init();
-// Presents the given texture region (an XFB copy) to the window.
-// scale: texture pixels per game pixel (the internal resolution; 1 for an XFB the CPU wrote)
-void Video_Present(ID3D11ShaderResourceView* srv, float u0, float v0, float u1, float v1, int scale = 1);
+
+// Where the picture goes in a winW x winH window, in window pixels (letterboxed to the
+// picture's shape: Display > Aspect ratio and Crop, as Dolphin's Presenter). texW x texH: the
+// shown region (u0, v0)-(u1, v1) of the texture in its pixels, scale of them per game pixel;
+// the region is cropped in place. Asks the window to take the picture's size when Display >
+// Auto-adjust window size is on.
+struct VideoRect
+{
+    float x, y, w, h;
+};
+VideoRect Video_PlacePicture(int texW, int texH, int scale, float& u0, float& v0, float& u1, float& v1, float winW,
+                             float winH);
+
 // Applied on the window thread (settings changed while the game runs)
 void Video_SetFullscreen(bool on);
 void Video_SetWindowSize(int width, int height);

@@ -5,6 +5,8 @@
 #include "game.h"
 #include "../platform.h"
 #include "sdl.h"
+
+#include <SDL3/SDL_vulkan.h>
 #include "../../config.h"
 #include "../../log.h"
 
@@ -67,6 +69,28 @@ bool Window_Create(int width, int height, bool fullscreen)
 }
 
 void* Window_Handle() { return s_window; }
+
+// Vulkan through SDL (its window was made with SDL_WINDOW_VULKAN, so the loader is loaded)
+void* Window_VulkanGetInstanceProcAddr() { return (void*)SDL_Vulkan_GetVkGetInstanceProcAddr(); }
+
+std::vector<const char*> Window_VulkanInstanceExtensions()
+{
+    Uint32 n = 0;
+    const char* const* names = SDL_Vulkan_GetInstanceExtensions(&n);
+    return names ? std::vector<const char*>(names, names + n) : std::vector<const char*>();
+}
+
+bool Window_VulkanCreateSurface(void* instance, uint64_t* surface)
+{
+    VkSurfaceKHR s{};   // (SDL's Vulkan types: no VK_NULL_HANDLE)
+    if (!SDL_Vulkan_CreateSurface(s_window, (VkInstance)instance, nullptr, &s))
+    {
+        LOG_ERROR("Vulkan: cannot make a surface for the window ({})", SDL_GetError());
+        return false;
+    }
+    *surface = (uint64_t)s;
+    return true;
+}
 
 void Window_ClientSize(int& width, int& height)
 {

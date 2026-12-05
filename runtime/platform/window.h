@@ -1,7 +1,9 @@
 #pragma once
-// The game window. gx/video.cpp renders into it with Direct3D 11; the platform owns the
-// window itself, its events and its thread (Windows: a window thread; Linux: the main
-// thread, see Platform_RunGame).
+// The game window. The renderer draws into it with Direct3D 11 (gx/video_d3d11.cpp) or
+// Vulkan (gx/gfx_vulkan.cpp); the platform owns the window itself, its events and its thread
+// (Windows: a window thread; Linux: the main thread, see Platform_RunGame).
+#include <cstdint>
+#include <vector>
 
 // Render to the hub's main window (ui/hub_game.h): before Window_Create, the hub's window to
 // open the game's inside of, as a child window it places (Windows; elsewhere the game keeps a
@@ -12,6 +14,12 @@ void Window_SetParent(void* parent);
 bool Window_Create(int width, int height, bool fullscreen);
 // What DXGI takes as the HWND (Windows: the HWND; dxvk-native: the SDL_Window*).
 void* Window_Handle();
+// Vulkan (gx/gfx_vulkan.cpp), after Window_Create: the loader's vkGetInstanceProcAddr
+// (nullptr: no Vulkan), the instance extensions a surface for this window needs, and the
+// surface itself (a VkSurfaceKHR, for the VkInstance given). Linux: SDL's; elsewhere none yet.
+void* Window_VulkanGetInstanceProcAddr();
+std::vector<const char*> Window_VulkanInstanceExtensions();
+bool Window_VulkanCreateSurface(void* instance, uint64_t* surface);
 // Size of the area the swap chain covers, in pixels.
 void Window_ClientSize(int& width, int& height);
 // The client area changed size since the last call (the swap chain needs resizing).

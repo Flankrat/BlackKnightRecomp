@@ -269,6 +269,11 @@ bool Window_Create(int width, int height, bool fullscreen)
 
 void* Window_Handle() { return s_hwnd; }
 
+// (Windows renders with Direct3D 11: no Vulkan surface yet)
+void* Window_VulkanGetInstanceProcAddr() { return nullptr; }
+std::vector<const char*> Window_VulkanInstanceExtensions() { return {}; }
+bool Window_VulkanCreateSurface(void*, uint64_t*) { return false; }
+
 void Window_ClientSize(int& width, int& height)
 {
     RECT rc;
