@@ -58,6 +58,7 @@ class MappingActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         NativeLibrary.setAppDir(filesDir.absolutePath)
         kind = intent.getStringExtra(EXTRA_KIND) ?: "GCPad"
         port = intent.getIntExtra(EXTRA_PORT, 0)

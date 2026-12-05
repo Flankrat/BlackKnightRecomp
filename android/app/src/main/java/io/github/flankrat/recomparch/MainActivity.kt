@@ -63,6 +63,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         NativeLibrary.setAppDir(filesDir.absolutePath)
         NativeLibrary.setBuildEnv(applicationInfo.nativeLibraryDir, cacheDir.absolutePath)
         UsbHid.context = applicationContext
@@ -522,6 +523,7 @@ class MainActivity : AppCompatActivity() {
     private fun shareLog() {
         val files = ArrayList<File>()
         File(filesDir, "RecompArch.log").takeIf { it.isFile }?.let { files.add(it) }
+        File(filesDir, CrashLog.FILE).takeIf { it.isFile }?.let { files.add(it) }   // the app's own crashes
         File(filesDir, "crash_reports").listFiles()?.filter { it.isDirectory }?.maxByOrNull { it.lastModified() }
             ?.listFiles()?.filter { it.isFile && it.length() < (32L shl 20) }?.let { files.addAll(it) }
         // the newest game code build's log (games/<game>/game_code/<id>-build.log)

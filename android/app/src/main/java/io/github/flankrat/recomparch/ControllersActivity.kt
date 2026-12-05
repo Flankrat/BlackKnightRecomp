@@ -32,6 +32,7 @@ class ControllersActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         NativeLibrary.setAppDir(filesDir.absolutePath)
         UsbHid.context = applicationContext
         motion = MotionSensors(this)

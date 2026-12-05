@@ -39,6 +39,7 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         NativeLibrary.setAppDir(filesDir.absolutePath)
         val release = intent.getStringExtra(EXTRA_RELEASE)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }

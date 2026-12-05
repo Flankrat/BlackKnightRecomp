@@ -58,7 +58,17 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         NativeLibrary.setAppDir(filesDir.absolutePath)
+        // A game process left over from before: the app was closed (swiped away from the
+        // recent apps) while a game ran, which ends the screen but Android may keep the
+        // process and its game thread. The game thread runs once per process, so a new screen
+        // here would start nothing (a black screen). End this process and let the main screen
+        // start the game in a fresh one, as Restart does.
+        if (started) {
+            restart()
+            return
+        }
         NativeLibrary.messageActivity = this
         NativeLibrary.gameContext = applicationContext
         UsbHid.context = applicationContext
