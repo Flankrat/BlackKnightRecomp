@@ -1,10 +1,17 @@
-// Process, paths, time, threads and dialogs on Linux (POSIX; SDL3 for message boxes).
+// Process, paths, time, threads and dialogs on Linux (POSIX; SDL3 for message boxes), and on
+// Android (the same POSIX code; the app's folder, its dialogs and its threads come from the
+// Kotlin app instead of SDL: platform/android/android.h).
 #include "../platform.h"
 #include "app_info.h"
 #include "../../log.h"
 #include "../../crash_report.h"
 
+#ifdef __ANDROID__
+#include "../android/android.h"
+#include <sys/system_properties.h>
+#else
 #include <SDL3/SDL.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -35,12 +42,14 @@ static std::string s_sdlError;   // SDL_Init failed (logged once the log is open
 void Platform_Init(int argc, char** argv)
 {
     s_args.assign(argv, argv + argc);
+#ifndef __ANDROID__   // (Android: no SDL; the Kotlin app has the window and the input)
     // dxvk-native presents through SDL3 windows
     setenv("DXVK_WSI_DRIVER", "SDL3", 0);
     // SDL on the main thread: windows and their events stay here (Platform_RunGame)
     SDL_SetAppMetadata(AppInfo::kTitle, nullptr, AppInfo::kName);
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");   // controllers read while unfocused, as XInput
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) s_sdlError = SDL_GetError();
+#endif
 }
 
 static void (*s_game)() = nullptr;
@@ -53,6 +62,19 @@ static void* GameThread(void*)
 
 void Platform_RunGame(void (*game)())
 {
+#ifdef __ANDROID__
+    // the game's own thread with a big stack; this one (NativeLibrary.runGame's) waits for it.
+    // The Android window's events are the app's (Kotlin), not ours.
+    s_game = game;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 256u << 20);
+    pthread_t t;
+    if (pthread_create(&t, &attr, GameThread, nullptr) != 0) FATAL("cannot start the game thread");
+    pthread_attr_destroy(&attr);
+    pthread_join(t, nullptr);
+    Platform_Terminate(0);
+#else
     // Guest code runs on a thread with a 256 MiB stack, as the main thread has on Windows
     // (the main guest thread uses the host stack). This thread pumps the window events.
     s_game = game;
@@ -64,10 +86,22 @@ void Platform_RunGame(void (*game)())
     pthread_attr_destroy(&attr);
     Window_RunEventLoop();
     Platform_Terminate(0);
+#endif
 }
 
 void Platform_LogHost()
 {
+#ifdef __ANDROID__
+    char model[PROP_VALUE_MAX] = {}, maker[PROP_VALUE_MAX] = {}, release[PROP_VALUE_MAX] = {}, sdk[PROP_VALUE_MAX] = {},
+         soc[PROP_VALUE_MAX] = {};
+    __system_property_get("ro.product.model", model);
+    __system_property_get("ro.product.manufacturer", maker);
+    __system_property_get("ro.build.version.release", release);
+    __system_property_get("ro.build.version.sdk", sdk);
+    __system_property_get("ro.soc.model", soc);
+    LOG_INFO("running on Android {} (API {}), {} {} ({})", release, sdk, maker, model, soc);
+    return;
+#else
     if (FILE* f = fopen("/etc/os-release", "r"))
     {
         char line[256];
@@ -84,6 +118,7 @@ void Platform_LogHost()
     if (!s_sdlError.empty()) LOG_ERROR("SDL_Init failed: {}", s_sdlError);
     LOG_INFO("SDL {}.{}.{}, video driver {}", SDL_VERSIONNUM_MAJOR(SDL_GetVersion()), SDL_VERSIONNUM_MINOR(SDL_GetVersion()),
              SDL_VERSIONNUM_MICRO(SDL_GetVersion()), SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "(none)");
+#endif
 }
 
 // the program ending on purpose: no crash report for this session (crash_report.h)
@@ -100,6 +135,10 @@ void Platform_OpenConsole() {}   // (output goes to the terminal it was started 
 
 void Platform_Restart(bool skipLauncher, bool)
 {
+#ifdef __ANDROID__
+    (void)skipLauncher;
+    Platform_Terminate(0);   // (the app starts the game again: it runs in a process of its own)
+#else
     // Replace the process image (same PID): a child would outlive us, and an AppImage is
     // unmounted when its first process exits.
     std::vector<std::string> args = s_args;
@@ -112,6 +151,7 @@ void Platform_Restart(bool skipLauncher, bool)
     execv("/proc/self/exe", argv.data());
     LOG_WARN("restart failed ({})", strerror(errno));
     Platform_Terminate(0);
+#endif
 }
 
 bool Platform_ExecProgram(const fs::path& exe, const std::vector<std::string>& args, const fs::path& workDir,
@@ -315,6 +355,9 @@ fs::path Platform_FindProgram(const std::string& name)
 // ---------------------------------------------------------------- paths and files
 fs::path Platform_ExeDir()
 {
+#ifdef __ANDROID__
+    return Android_AppDir();   // (the process is the app's app_process: its folder means nothing)
+#endif
     static fs::path dir = [] {
         std::error_code ec;
         fs::path exe = fs::read_symlink("/proc/self/exe", ec);
@@ -325,6 +368,9 @@ fs::path Platform_ExeDir()
 
 fs::path Platform_ExePath()
 {
+#ifdef __ANDROID__
+    return {};
+#endif
     std::error_code ec;
     fs::path exe = fs::read_symlink("/proc/self/exe", ec);
     return ec ? fs::path() : exe;
@@ -340,6 +386,9 @@ static fs::path XdgDir(const char* var, const char* fallback)
 
 fs::path Platform_UserDir()
 {
+#ifdef __ANDROID__
+    return Android_AppDir();
+#endif
     static fs::path dir = [] {
         fs::path exe = Platform_ExeDir();
         if (!getenv("APPIMAGE") && access(exe.c_str(), W_OK) == 0) return exe;
@@ -369,6 +418,9 @@ bool Platform_ReplaceFile(const std::string& from, const std::string& to) { retu
 
 std::string Platform_UiFont()
 {
+#ifdef __ANDROID__
+    return {};   // (no ImGui window on Android: the app's own UI)
+#endif
     static const char* const kFonts[] = {
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",   // Debian, Ubuntu
         "/usr/share/fonts/noto/NotoSans-Regular.ttf",            // Arch, SteamOS
@@ -517,6 +569,9 @@ void* Platform_AllocPages(size_t bytes)
 // ---------------------------------------------------------------- dialogs
 MsgResult Platform_MessageBox(const std::string& title, const std::string& text, MsgButtons buttons, MsgIcon icon)
 {
+#ifdef __ANDROID__
+    return Android_MessageBox(title, text, buttons, icon);
+#else
     std::vector<SDL_MessageBoxButtonData> b;
     auto add = [&](MsgResult r, const char* label, SDL_MessageBoxButtonFlags flags) { b.push_back({ flags, (int)r, label }); };
     switch (buttons)
@@ -545,10 +600,15 @@ MsgResult Platform_MessageBox(const std::string& title, const std::string& text,
         return buttons == MsgButtons::Ok ? MsgResult::Ok : MsgResult::Cancel;
     }
     return pressed < 0 ? MsgResult::Cancel : (MsgResult)pressed;
+#endif
 }
 
 void Platform_ErrorBox(const std::string& title, const std::string& text)
 {
+#ifdef __ANDROID__
+    Android_MessageBox(title, text, MsgButtons::Ok, MsgIcon::Error);
+#else
     if (!SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), text.c_str(), nullptr))
         fprintf(stderr, "%s: %s\n", title.c_str(), text.c_str());
+#endif
 }

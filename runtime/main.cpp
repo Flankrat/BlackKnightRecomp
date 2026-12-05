@@ -84,7 +84,12 @@ static void RunGame()
     Threads_RunMain(entry);
 }
 
+#ifdef __ANDROID__
+// (Android: the app calls this on its game thread, platform/android/jni.cpp NativeLibrary.runGame)
+int RecompArch_Main(int argc, char** argv)
+#else
 int main(int argc, char** argv)
+#endif
 {
     Platform_Init(argc, argv);
     // --console: the log in a console too (the program is a windowed one without a command

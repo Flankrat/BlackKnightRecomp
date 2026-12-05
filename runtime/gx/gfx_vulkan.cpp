@@ -1328,6 +1328,16 @@ VkFormat s_swapFormat = VK_FORMAT_UNDEFINED;
 VkExtent2D s_swapExtent{};
 bool s_swapDirty = false;
 bool s_swapVsync = false;
+int s_surfaceGeneration = 0;   // the window's surface the Vulkan surface was made for (window.h)
+
+void DestroySwapchain()
+{
+    if (s_swapchain) vkDestroySwapchainKHR(s_dev, s_swapchain, nullptr);
+    for (VkSemaphore sem : s_rendered) vkDestroySemaphore(s_dev, sem, nullptr);
+    s_swapchain = VK_NULL_HANDLE;
+    s_rendered.clear();
+    s_swapImages.clear();
+}
 
 bool CreateSwapchain()
 {
@@ -1421,6 +1431,31 @@ void SwapImageBarrier(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkI
 void Gfx_Present(GfxTexture* tex, float u0, float v0, float u1, float v1, int scale)
 {
     EndRendering();
+    // Android: no surface while the app is in the background (the frame's work still goes to
+    // the GPU), and a new one when it comes back (a new Vulkan surface and swap chain)
+    int generation = Window_SurfaceGeneration();
+    if (generation < 0)
+    {
+        SubmitAndAdvance(VK_NULL_HANDLE, VK_NULL_HANDLE);
+        return;
+    }
+    if (generation != s_surfaceGeneration)
+    {
+        vkDeviceWaitIdle(s_dev);
+        DestroySwapchain();
+        vkDestroySurfaceKHR(s_instance, s_surface, nullptr);
+        s_surface = VK_NULL_HANDLE;
+        uint64_t surface = 0;
+        if (!Window_VulkanCreateSurface(s_instance, &surface))
+        {
+            SubmitAndAdvance(VK_NULL_HANDLE, VK_NULL_HANDLE);
+            return;
+        }
+        s_surface = (VkSurfaceKHR)surface;
+        s_surfaceGeneration = generation;
+        s_swapDirty = true;
+        LOG_INFO("Vulkan: a new surface for the window");
+    }
     if (Window_TakeResized() || s_swapVsync != g_videoConfig.vsync) s_swapDirty = true;
     if (s_swapDirty || !s_swapchain)
     {
@@ -1548,6 +1583,7 @@ bool CreateDevice()
     VK_INSTANCE_FUNCS(VK_LOAD_INSTANCE)
 #undef VK_LOAD_INSTANCE
     uint64_t surface = 0;
+    s_surfaceGeneration = Window_SurfaceGeneration();
     if (!Window_VulkanCreateSurface(s_instance, &surface)) return false;
     s_surface = (VkSurfaceKHR)surface;
 

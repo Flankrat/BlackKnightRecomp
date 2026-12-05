@@ -20,6 +20,10 @@ void* Window_Handle();
 void* Window_VulkanGetInstanceProcAddr();
 std::vector<const char*> Window_VulkanInstanceExtensions();
 bool Window_VulkanCreateSurface(void* instance, uint64_t* surface);
+// Which surface the window has: -1 while it has none (Android: the app in the background);
+// another number than last time: the surface was made again, and the Vulkan surface and swap
+// chain with it (Android). Elsewhere always 0.
+int Window_SurfaceGeneration();
 // Size of the area the swap chain covers, in pixels.
 void Window_ClientSize(int& width, int& height);
 // The client area changed size since the last call (the swap chain needs resizing).

@@ -6,6 +6,9 @@
 
 #include <cstdlib>
 #include <mutex>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 static std::mutex s_logMutex;
 static FILE* s_logFile = nullptr;
@@ -24,7 +27,13 @@ void Log_Write(int level, const std::string& s)
         return;
     static const char* kTag[] = { "D", "I", "W", "E" };
     std::lock_guard<std::mutex> lk(s_logMutex);
+#ifdef __ANDROID__
+    // (logcat: an app's stdout goes nowhere)
+    static const int kPrio[] = { ANDROID_LOG_DEBUG, ANDROID_LOG_INFO, ANDROID_LOG_WARN, ANDROID_LOG_ERROR };
+    __android_log_write(kPrio[level & 3], AppInfo::kName, s.c_str());
+#else
     fprintf(stdout, "[%s] %s\n", kTag[level & 3], s.c_str());
+#endif
     if (s_logFile)
     {
         fprintf(s_logFile, "[%s] %s\n", kTag[level & 3], s.c_str());

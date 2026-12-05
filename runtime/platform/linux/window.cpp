@@ -73,6 +73,7 @@ void* Window_Handle() { return s_window; }
 // Vulkan through SDL (its window was made with SDL_WINDOW_VULKAN, so the loader is loaded)
 void* Window_VulkanGetInstanceProcAddr() { return (void*)SDL_Vulkan_GetVkGetInstanceProcAddr(); }
 
+int Window_SurfaceGeneration() { return 0; }   // (one window, one surface)
 std::vector<const char*> Window_VulkanInstanceExtensions()
 {
     Uint32 n = 0;

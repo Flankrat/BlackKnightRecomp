@@ -80,8 +80,8 @@ struct PPCStackSwitch { uint32_t target, oldSp, nextPc, entrySp, entryLr, how, r
 // Win64, so these are written out: they keep the registers a callee must preserve (Win64:
 // rbx, rbp, rdi, rsi, r12-r15, xmm6-xmm15; System V: rbx, rbp, r12-r15), the stack pointer
 // and the return address, and the jump puts them back and returns there again with `val`.
-// No unwinding: the recompiled frames it leaves have nothing to clean up. x86-64 (clang;
-// the program and the game's library build with clang only).
+// No unwinding: the recompiled frames it leaves have nothing to clean up. x86-64 and ARM64
+// (clang; the program and the game's library build with clang only).
 #if (defined(__clang__) || defined(__GNUC__)) && (defined(__x86_64__) || defined(_M_X64))
 #define PPC_HOST_SETJMP 1
 struct PPCHostJmpBuf { uint64_t gpr[10]; uint8_t xmm[160]; uint32_t mxcsr, fpcw; };   // 256 bytes
@@ -149,6 +149,51 @@ __attribute__((naked, noreturn, noinline, used)) static void ppc_host_longjmp(PP
         "movq 16(" PPC_SJ_BUF "), %rdi\n\t"   // (last: on System V the buffer is in rdi/rsi)
         "movq 24(" PPC_SJ_BUF "), %rsi\n\t"
         "jmpq *%rdx\n\t");
+}
+#elif (defined(__clang__) || defined(__GNUC__)) && defined(__aarch64__)
+// ARM64 (AAPCS64; Linux and Android): the callee-saved x19-x28, the frame pointer x29, the
+// return address x30, the stack pointer, d8-d15 and the FPCR (rounding, flush-to-zero)
+#define PPC_HOST_SETJMP 1
+struct PPCHostJmpBuf { uint64_t gpr[13]; uint64_t d[8]; uint64_t fpcr; uint8_t pad[72]; };   // 256 bytes, as on x86-64
+__attribute__((naked, returns_twice, noinline, used)) static int ppc_host_setjmp(PPCHostJmpBuf*)
+{
+    __asm__ volatile(
+        "stp x19, x20, [x0, #0]\n\t"
+        "stp x21, x22, [x0, #16]\n\t"
+        "stp x23, x24, [x0, #32]\n\t"
+        "stp x25, x26, [x0, #48]\n\t"
+        "stp x27, x28, [x0, #64]\n\t"
+        "stp x29, x30, [x0, #80]\n\t"     // frame pointer, return address
+        "mov x16, sp\n\t"
+        "str x16, [x0, #96]\n\t"
+        "stp d8, d9, [x0, #104]\n\t"
+        "stp d10, d11, [x0, #120]\n\t"
+        "stp d12, d13, [x0, #136]\n\t"
+        "stp d14, d15, [x0, #152]\n\t"
+        "mrs x16, fpcr\n\t"
+        "str x16, [x0, #168]\n\t"
+        "mov w0, #0\n\t"
+        "ret\n\t");
+}
+__attribute__((naked, noreturn, noinline, used)) static void ppc_host_longjmp(PPCHostJmpBuf*, int)
+{
+    __asm__ volatile(
+        "ldp x19, x20, [x0, #0]\n\t"
+        "ldp x21, x22, [x0, #16]\n\t"
+        "ldp x23, x24, [x0, #32]\n\t"
+        "ldp x25, x26, [x0, #48]\n\t"
+        "ldp x27, x28, [x0, #64]\n\t"
+        "ldp x29, x30, [x0, #80]\n\t"
+        "ldr x16, [x0, #96]\n\t"
+        "mov sp, x16\n\t"
+        "ldp d8, d9, [x0, #104]\n\t"
+        "ldp d10, d11, [x0, #120]\n\t"
+        "ldp d12, d13, [x0, #136]\n\t"
+        "ldp d14, d15, [x0, #152]\n\t"
+        "ldr x16, [x0, #168]\n\t"
+        "msr fpcr, x16\n\t"
+        "mov w0, w1\n\t"                  // setjmp returns val (as on x86-64: the caller passes 1)
+        "ret\n\t");                        // to x30: just after the setjmp call
 }
 #endif
 

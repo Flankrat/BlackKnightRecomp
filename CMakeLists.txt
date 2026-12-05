@@ -12,6 +12,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(LINUX ON)
     enable_language(C)   # the libraries built from source (SDL3, vkd3d, libarchive, ...)
 endif()
+# Android (the NDK's toolchain file sets ANDROID; arm64-v8a): the game's core as a shared library
+# the Kotlin app (android/) loads, with the Vulkan renderer, AAudio, and the app's window and
+# controllers (runtime/platform/android). No desktop hub, no installer (nod isn't built for
+# Android yet), no Sentry.
+if(ANDROID)
+    enable_language(C)
+    set(RECOMP_GFX "vulkan" CACHE STRING "" FORCE)
+    set(RECOMP_BUILD_GAME_CODE OFF CACHE BOOL "" FORCE)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -404,6 +413,14 @@ if(WIN32 OR LINUX)
     set_target_properties(recomparch_mods_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
                                                    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
                                                    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
+elseif(ANDROID)
+    # the game list and checks without the disc reader (platform/android/no_disc.cpp answers no)
+    add_library(bkr_installer STATIC runtime/install/verify.cpp runtime/install/releases.cpp
+                              runtime/install/local_games.cpp runtime/install/xbox_disc.cpp ${GAME_REGISTRY}
+                              runtime/platform/linux/sha1.cpp runtime/platform/android/no_disc.cpp)
+    target_include_directories(bkr_installer PUBLIC runtime)
+    target_compile_options(bkr_installer PRIVATE -include ${CMAKE_SOURCE_DIR}/runtime/platform/compat.h)
+    include(cmake/mod_deps.cmake)
 endif()
 
 # ---------------------------------------------------------------- SDL3
@@ -443,7 +460,8 @@ endif()
 #     structure definitions only, see its include/dxvk/README.md)
 #   vkd3d-shader (https://gitlab.winehq.org/wine/vkd3d, LGPL-2.1+): compiles the generated
 #     HLSL to DXBC (the D3DCompile of Wine and Proton), linked statically
-if(LINUX)
+if(LINUX OR ANDROID)
+  if(LINUX)
     FetchContent_Declare(dxvk_native
         URL https://github.com/doitsujin/dxvk/releases/download/v3.1.1/dxvk-native-3.1.1-steamrt-sniper.tar.gz
         URL_HASH SHA256=506fa1ea5bb6ce9a89e11436f7ab5191bc0196e8a577e0cf0b16a45bbc9991b7
@@ -453,6 +471,7 @@ if(LINUX)
     add_library(dxvk INTERFACE)
     target_include_directories(dxvk SYSTEM INTERFACE ${dxvk_native_SOURCE_DIR}/include/dxvk)
     target_link_libraries(dxvk INTERFACE ${DXVK_LIBS})
+  endif()
 
     # autotools build; needs bison, flex and Perl's JSON module. It wants newer Vulkan and
     # SPIR-V headers than older distributions have (Khronos, Apache-2.0/MIT, headers only).
@@ -468,13 +487,23 @@ if(LINUX)
         SOURCE_SUBDIR none)
     FetchContent_MakeAvailable(vulkan_headers spirv_headers)
     include(ExternalProject)
+    # (Android: cross-compiled with the NDK's clang for its target)
+    if(ANDROID)
+        set(VKD3D_HOST --host=aarch64-linux-android)
+        set(VKD3D_CC "${CMAKE_C_COMPILER} --target=${CMAKE_C_COMPILER_TARGET}")
+        set(VKD3D_TOOLS AR=${CMAKE_AR} RANLIB=${CMAKE_RANLIB})
+    else()
+        set(VKD3D_HOST "")
+        set(VKD3D_CC ${CMAKE_C_COMPILER})
+        set(VKD3D_TOOLS "")
+    endif()
     ExternalProject_Add(vkd3d_build
         URL https://dl.winehq.org/vkd3d/source/vkd3d-1.19.tar.xz
         URL_HASH SHA256=034613605baab8ba84674f8d272cf22b5e86bc6bc03fc5728ef9bce07308baa6
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE   # the archive's times: else make reruns autotools
-        CONFIGURE_COMMAND <SOURCE_DIR>/configure --disable-tests --disable-demos --disable-doxygen-doc --enable-static
+        CONFIGURE_COMMAND <SOURCE_DIR>/configure ${VKD3D_HOST} --disable-tests --disable-demos --disable-doxygen-doc --enable-static
                           --without-ncurses --without-opengl --without-xcb --with-spirv-tools=no
-                          CC=${CMAKE_C_COMPILER} "CFLAGS=-O2 -fPIC -fno-lto"
+                          "CC=${VKD3D_CC}" ${VKD3D_TOOLS} "CFLAGS=-O2 -fPIC -fno-lto"
                           "CPPFLAGS=-I${vulkan_headers_SOURCE_DIR}/include -I${spirv_headers_SOURCE_DIR}/include"
         BUILD_COMMAND make -j8
         INSTALL_COMMAND ""
@@ -484,7 +513,7 @@ if(LINUX)
     add_library(vkd3d_shader INTERFACE)
     add_dependencies(vkd3d_shader vkd3d_build)
     target_include_directories(vkd3d_shader SYSTEM INTERFACE ${SOURCE_DIR}/include)
-    target_link_libraries(vkd3d_shader INTERFACE ${BINARY_DIR}/.libs/libvkd3d-shader.a m pthread)
+    target_link_libraries(vkd3d_shader INTERFACE ${BINARY_DIR}/.libs/libvkd3d-shader.a m $<$<NOT:$<BOOL:${ANDROID}>>:pthread>)   # (Android's libc has the threads)
 endif()
 
 # ---------------------------------------------------------------- Dear ImGui (launcher / hub, in-game notices)
@@ -602,8 +631,8 @@ if(EXTERNAL_GAMES)
     message(STATUS "Games run by their own program (cores/x360, cores/xbox): ${EXTERNAL_GAMES}")
 endif()
 
-if(NOT WIN32 AND NOT LINUX)
-    message(STATUS "The runtime supports Windows and Linux only")
+if(NOT WIN32 AND NOT LINUX AND NOT ANDROID)
+    message(STATUS "The runtime supports Windows, Linux and Android only")
     return()
 endif()
 
@@ -615,6 +644,15 @@ list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/runtime/(install|platform)/")
 list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/game_dll_support[.]cpp$")
 if(WIN32)
     file(GLOB PLATFORM_SOURCES CONFIGURE_DEPENDS runtime/platform/win32/*.cpp)
+elseif(ANDROID)
+    # Android: the POSIX files of platform/linux, and platform/android for what SDL does there
+    file(GLOB PLATFORM_SOURCES CONFIGURE_DEPENDS runtime/platform/android/*.cpp)
+    list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/no_disc[.]cpp$")   # (in bkr_installer)
+    foreach(f platform fiber memory net md5 host_info crash http image_decode)
+        list(APPEND PLATFORM_SOURCES ${CMAKE_SOURCE_DIR}/runtime/platform/linux/${f}.cpp)
+    endforeach()
+    # the desktop hub, its dialogs and report sending (the app has its own screens)
+    list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/runtime/ui/|/runtime/install_ui[.]cpp$|/runtime/report_send[.]cpp$")
 else()
     file(GLOB PLATFORM_SOURCES CONFIGURE_DEPENDS runtime/platform/linux/*.cpp)
 endif()
@@ -634,7 +672,11 @@ else()
     list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/runtime/gx/gfx_vulkan[.]cpp$")
 endif()
 message(STATUS "Game renderer: ${RECOMP_GFX}")
-add_executable(RecompArch ${RUNTIME_SOURCES})
+if(ANDROID)
+    add_library(RecompArch SHARED ${RUNTIME_SOURCES})   # librecomparch.so, for the app
+else()
+    add_executable(RecompArch ${RUNTIME_SOURCES})
+endif()
 if(RECOMP_GFX STREQUAL "vulkan")
     target_compile_definitions(RecompArch PRIVATE RECOMP_GFX_VULKAN)
     target_include_directories(RecompArch SYSTEM PRIVATE ${vulkan_headers_SOURCE_DIR}/include)
@@ -704,20 +746,31 @@ if(WIN32)
     # (runtime/platform/win32/bluetooth.cpp); SDL3: non-XInput controllers; ws2_32: the DSU
     # motion client's UDP socket (runtime/platform/win32/net.cpp)
     target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json bkr_xdelta winhttp windowscodecs bcrypt d3d11 dxgi d3dcompiler xinput SDL3::SDL3-static winmm ole32 uuid shell32 xaudio2 dbghelp hid setupapi bthprops ws2_32)
+elseif(ANDROID)
+    # log: logcat; android: the app's surface; aaudio: sound (Vulkan is loaded at run time)
+    target_link_libraries(RecompArch PRIVATE bkr_installer bkr_archive bkr_json bkr_xdelta vkd3d_shader log android aaudio dl m)
+    # every symbol defined (a shared library otherwise links with missing ones)
+    target_link_options(RecompArch PRIVATE -Wl,--no-undefined)
 else()
     target_link_libraries(RecompArch PRIVATE bkr_installer imgui bkr_archive bkr_json bkr_xdelta SDL3::SDL3 dxvk vkd3d_shader pthread dl)
 endif()
 # sending reports the player chooses to send (runtime/report_send.cpp)
-target_link_libraries(RecompArch PRIVATE sentry::sentry)
+if(NOT ANDROID)
+    target_link_libraries(RecompArch PRIVATE sentry::sentry)
+endif()
 target_compile_definitions(RecompArch PRIVATE BKR_SENTRY_DSN="${RECOMPARCH_SENTRY_DSN}")
 # the scripts in tools/ and the shader cache expect the game in out/
-set_target_properties(RecompArch PROPERTIES OUTPUT_NAME ${APP_NAME}
+if(ANDROID)
+    set(APP_NAME recomparch)   # (librecomparch.so; the app's log and files keep RecompArch's names)
+endif()
+set_target_properties(RecompArch PROPERTIES OUTPUT_NAME ${APP_NAME} LIBRARY_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
                                                    RUNTIME_OUTPUT_DIRECTORY ${RECOMP_OUT_DIR}
                                                    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
                                                    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
 # RecompArch-Updater: installs an update the hub downloaded, while the hub is closed
 # (tools/recomparch_updater/main.cpp, runtime/ui/updater.h); built with the program and
 # shipped next to it. No libraries: the standard library and the system only.
+if(NOT ANDROID)   # (the app updates as an app does)
 add_executable(RecompArch-Updater WIN32 tools/recomparch_updater/main.cpp)
 if(WIN32)
     target_sources(RecompArch-Updater PRIVATE data/icons/recomparch.rc)   # RecompArch's icon
@@ -729,6 +782,7 @@ set_target_properties(RecompArch-Updater PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${R
                                                     RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
                                                     RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
 add_dependencies(RecompArch RecompArch-Updater)
+endif()
 # licences of the libraries in the exe, shipped with it (tools/package.ps1 copies out/licenses)
 set(BKR_LICENSES ${CMAKE_BINARY_DIR}/licenses)
 file(DOWNLOAD https://raw.githubusercontent.com/encounter/nod/v2.0.0-alpha.12/LICENSE-MIT ${BKR_LICENSES}/nod-LICENSE-MIT.txt
@@ -739,9 +793,6 @@ add_custom_command(TARGET RecompArch POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory ${RECOMP_OUT_DIR}/licenses
     COMMAND ${CMAKE_COMMAND} -E copy ${BKR_LICENSES}/nod-LICENSE-MIT.txt ${BKR_LICENSES}/nlohmann-json-LICENSE.MIT.txt
             ${RECOMP_OUT_DIR}/licenses/
-    COMMAND ${CMAKE_COMMAND} -E copy ${sdl3_SOURCE_DIR}/LICENSE.txt ${RECOMP_OUT_DIR}/licenses/SDL3-LICENSE.txt
-    COMMAND ${CMAKE_COMMAND} -E copy ${imgui_SOURCE_DIR}/LICENSE.txt ${RECOMP_OUT_DIR}/licenses/imgui-LICENSE.txt
-    COMMAND ${CMAKE_COMMAND} -E copy ${sentry_SOURCE_DIR}/LICENSE ${RECOMP_OUT_DIR}/licenses/sentry-native-LICENSE.txt
     # the boot ROM font the runtime gives GameCube games is drawn from DejaVu Sans (runtime/hw/exi.cpp)
     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/runtime/hw/rom_font_LICENSE.txt ${RECOMP_OUT_DIR}/licenses/rom-font-DejaVu-LICENSE.txt
     COMMAND ${CMAKE_COMMAND} -E copy ${BKR_DEPS_PREFIX}/libarchive/src/bkr_libarchive/COPYING ${RECOMP_OUT_DIR}/licenses/libarchive-COPYING.txt
@@ -751,6 +802,13 @@ add_custom_command(TARGET RecompArch POST_BUILD
     # (the Apache-2.0 xdelta3's licence from older builds: that version isn't in the program any more)
     COMMAND ${CMAKE_COMMAND} -E rm -f ${RECOMP_OUT_DIR}/licenses/xdelta3-LICENSE.txt
     VERBATIM)
+if(NOT ANDROID)   # (not in the Android library)
+    add_custom_command(TARGET RecompArch POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy ${sdl3_SOURCE_DIR}/LICENSE.txt ${RECOMP_OUT_DIR}/licenses/SDL3-LICENSE.txt
+        COMMAND ${CMAKE_COMMAND} -E copy ${imgui_SOURCE_DIR}/LICENSE.txt ${RECOMP_OUT_DIR}/licenses/imgui-LICENSE.txt
+        COMMAND ${CMAKE_COMMAND} -E copy ${sentry_SOURCE_DIR}/LICENSE ${RECOMP_OUT_DIR}/licenses/sentry-native-LICENSE.txt
+        VERBATIM)
+endif()
 # a built-in game's options under their own licence (recipes/<console>/<game>/options/LICENSE,
 # e.g. Melee's Slippi codes, GPL-3.0): shipped next to the others as <game>-options-LICENSE.txt
 foreach(json ${GAME_JSONS})
@@ -793,10 +851,12 @@ if(MSVC_FRONTEND)
     # starts it (the hub's game, test scripts) still arrives.
     target_link_options(RecompArch PRIVATE /STACK:268435456 /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
 endif()
-if(LINUX)
+if(LINUX OR ANDROID)
     # MSVC runtime names (compat.h) everywhere; type punning as with MSVC
     target_compile_options(RecompArch PRIVATE -include ${CMAKE_SOURCE_DIR}/runtime/platform/compat.h
                            -fno-strict-aliasing -Wno-unused-function -Wno-unused-variable)
+endif()
+if(LINUX)
     # the C++ runtime inside the exe: it runs on distributions with an older libstdc++
     target_link_options(RecompArch PRIVATE -static-libstdc++ -static-libgcc)
     # finds libSDL3 and dxvk next to itself (out/ and the AppImage)

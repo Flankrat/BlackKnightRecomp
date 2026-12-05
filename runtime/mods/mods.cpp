@@ -173,7 +173,7 @@ uint64_t InputsHash(uint64_t h, const fs::path& p)
 {
     std::error_code ec;
     std::string s = Utf8(p) + "|" + std::to_string(fs::file_size(p, ec)) + "|" +
-                    std::to_string(fs::last_write_time(p, ec).time_since_epoch().count()) + ";";
+                    std::to_string((long long)fs::last_write_time(p, ec).time_since_epoch().count()) + ";";   // (libc++: a 128-bit count)
     for (unsigned char c : s) h = (h ^ c) * 0x100000001B3ull;
     return h;
 }

@@ -413,7 +413,7 @@ struct PendingLongjmp
 }
 // back to the recompiled caller's ppc_host_setjmp (cpu/ppc_context.h)
 #ifndef PPC_HOST_SETJMP
-#error "ppc_host_setjmp (cpu/ppc_context.h) is for clang on x86-64"
+#error "ppc_host_setjmp (cpu/ppc_context.h) is for clang on x86-64 and ARM64"
 #endif
 #define GAME_LONGJMP(buf) ppc_host_longjmp((PPCHostJmpBuf*)(buf), 1)
 static std::unordered_map<uint32_t, GameJmpBuf> s_gameJmpBufs;      // by guest buffer (8-aligned)

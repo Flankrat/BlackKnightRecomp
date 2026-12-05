@@ -28,6 +28,11 @@ set(BKR_DEPS_ARGS
     -DCMAKE_POLICY_DEFAULT_CMP0091=NEW
     -DCMAKE_MSVC_RUNTIME_LIBRARY=${BKR_DEPS_RUNTIME}
     -DBUILD_SHARED_LIBS=OFF)
+# Android: the same NDK toolchain and target for each of them
+if(ANDROID)
+    list(APPEND BKR_DEPS_ARGS -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE} -DANDROID_ABI=${ANDROID_ABI}
+                              -DANDROID_PLATFORM=${ANDROID_PLATFORM} -DANDROID_STL=${ANDROID_STL})
+endif()
 # Linux: static libraries named lib*.a in lib/ (not lib64/), linkable into the PIE executable
 if(WIN32)
     set(BKR_ZLIB_LIB_NAMES ${BKR_DEPS_INSTALL}/lib/zs.lib ${BKR_DEPS_INSTALL}/lib/zsd.lib)

@@ -1,0 +1,128 @@
+// The game's side of the Kotlin app (android.h): io.github.flankrat.recomparch.NativeLibrary's
+// native methods, and the app's methods the game calls back (message boxes). The game runs in
+// a process of its own (the app's ":game" process, GameActivity), so ending it (exit) never
+// takes the app's other screens with it.
+#include "android.h"
+#include "../../log.h"
+
+#include <android/log.h>
+#include <android/native_window_jni.h>
+#include <jni.h>
+
+#include <mutex>
+#include <string>
+#include <vector>
+
+int RecompArch_Main(int argc, char** argv);   // main.cpp (main() on the other platforms)
+
+namespace
+{
+JavaVM* s_vm = nullptr;
+jclass s_native = nullptr;          // NativeLibrary (a global reference: found once, on the app's thread)
+jmethodID s_showMessage = nullptr;  // static int showMessage(String title, String text, int buttons, int icon)
+std::mutex s_dirLock;
+std::filesystem::path s_appDir;
+
+// The JNI environment of this thread, attached to the VM if it isn't yet (the game's threads)
+JNIEnv* Env()
+{
+    if (!s_vm) return nullptr;
+    JNIEnv* env = nullptr;
+    if (s_vm->GetEnv((void**)&env, JNI_VERSION_1_6) == JNI_EDETACHED) s_vm->AttachCurrentThread(&env, nullptr);
+    return env;
+}
+
+std::string Str(JNIEnv* env, jstring s)
+{
+    if (!s) return {};
+    const char* c = env->GetStringUTFChars(s, nullptr);
+    std::string out = c ? c : "";
+    if (c) env->ReleaseStringUTFChars(s, c);
+    return out;
+}
+}   // namespace
+
+std::filesystem::path Android_AppDir()
+{
+    std::lock_guard lk(s_dirLock);
+    return s_appDir;
+}
+
+void Android_SetAppDir(const std::string& dir)
+{
+    std::lock_guard lk(s_dirLock);
+    s_appDir = std::filesystem::path(std::u8string(dir.begin(), dir.end()));
+}
+
+MsgResult Android_MessageBox(const std::string& title, const std::string& text, MsgButtons buttons, MsgIcon icon)
+{
+    __android_log_print(icon == MsgIcon::Error ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO, "RecompArch", "%s: %s", title.c_str(),
+                        text.c_str());
+    MsgResult fallback = buttons == MsgButtons::Ok ? MsgResult::Ok : MsgResult::Cancel;
+    JNIEnv* env = Env();
+    if (!env || !s_native || !s_showMessage) return fallback;
+    jstring t = env->NewStringUTF(title.c_str()), m = env->NewStringUTF(text.c_str());
+    jint r = env->CallStaticIntMethod(s_native, s_showMessage, t, m, (jint)buttons, (jint)icon);
+    env->DeleteLocalRef(t);
+    env->DeleteLocalRef(m);
+    if (env->ExceptionCheck())
+    {
+        env->ExceptionClear();
+        return fallback;
+    }
+    return (MsgResult)r;   // (the app answers with MsgResult's values)
+}
+
+extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*)
+{
+    s_vm = vm;
+    JNIEnv* env = nullptr;
+    if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+    // (classes can be found by name only from the app's own threads: here, once)
+    if (jclass c = env->FindClass("io/github/flankrat/recomparch/NativeLibrary"))
+    {
+        s_native = (jclass)env->NewGlobalRef(c);
+        s_showMessage = env->GetStaticMethodID(c, "showMessage", "(Ljava/lang/String;Ljava/lang/String;II)I");
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    }
+    else
+        env->ExceptionClear();
+    return JNI_VERSION_1_6;
+}
+
+#define NATIVE(ret, name) extern "C" JNIEXPORT ret JNICALL Java_io_github_flankrat_recomparch_NativeLibrary_##name
+
+NATIVE(void, setAppDir)(JNIEnv* env, jclass, jstring dir) { Android_SetAppDir(Str(env, dir)); }
+
+// Runs the game with these command line arguments (as RecompArch's: --data <folder>,
+// --skip-launcher, ...) on the calling thread (the app's game thread) until it ends; the
+// process ends with it
+NATIVE(jint, runGame)(JNIEnv* env, jclass, jobjectArray args)
+{
+    std::vector<std::string> a = { "recomparch" };
+    jsize n = args ? env->GetArrayLength(args) : 0;
+    for (jsize i = 0; i < n; i++)
+    {
+        auto s = (jstring)env->GetObjectArrayElement(args, i);
+        a.push_back(Str(env, s));
+        env->DeleteLocalRef(s);
+    }
+    std::vector<char*> argv;
+    for (auto& s : a) argv.push_back(s.data());
+    argv.push_back(nullptr);
+    return RecompArch_Main((int)a.size(), argv.data());
+}
+
+NATIVE(void, surfaceChanged)(JNIEnv* env, jclass, jobject surface)
+{
+    Android_SetSurface(surface ? ANativeWindow_fromSurface(env, surface) : nullptr);
+}
+
+NATIVE(void, surfaceDestroyed)(JNIEnv*, jclass) { Android_SetSurface(nullptr); }
+
+NATIVE(void, setPad)(JNIEnv*, jclass, jint index, jboolean connected, jint buttons, jint lx, jint ly, jint rx, jint ry, jint lt,
+                     jint rt)
+{
+    Android_SetPad(index, connected, (uint16_t)buttons, (int16_t)lx, (int16_t)ly, (int16_t)rx, (int16_t)ry, (uint8_t)lt,
+                   (uint8_t)rt);
+}
