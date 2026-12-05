@@ -56,6 +56,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NativeLibrary.setAppDir(filesDir.absolutePath)
+        NativeLibrary.setBuildEnv(applicationInfo.nativeLibraryDir, cacheDir.absolutePath)
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val toolbar = MaterialToolbar(this).apply {
@@ -87,6 +88,78 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        if (BuildKit.inApk(this) && !unpacking) Thread {
+            if (!BuildKit.upToDate(this)) ui.post { unpackKit() }
+        }.start()
+    }
+
+    // ---- the build kit: unpacked from the APK into the app's folder when it changed
+
+    private var unpacking = false
+
+    private fun unpackKit() {
+        if (unpacking) return
+        unpacking = true
+        val bar = LinearProgressIndicator(this).apply { isIndeterminate = true; setPadding(dp(24), dp(16), dp(24), 0) }
+        val dialog = MaterialAlertDialogBuilder(this).setTitle(R.string.unpacking_kit).setView(bar).setCancelable(false).show()
+        Thread {
+            val error = try {
+                BuildKit.unpack(this) { done, total -> ui.post { bar.isIndeterminate = false; bar.max = total; bar.progress = done } }
+                null
+            } catch (e: Exception) { e.toString() }
+            ui.post {
+                dialog.dismiss()
+                unpacking = false
+                if (error != null) message(getString(R.string.unpacking_kit), error)
+                refresh()
+            }
+        }.start()
+    }
+
+    // ---- building a game's code on the phone (cpu/game_build.h through the core)
+
+    private fun build(g: Game) {
+        val error = NativeLibrary.buildStart(g.id)
+        if (error.isNotEmpty()) { message(getString(R.string.build_code), error); return }
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val bar = LinearProgressIndicator(this).apply { isIndeterminate = true }
+        val what = TextView(this).apply { setPadding(0, 0, 0, dp(8)) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(16), dp(24), 0)
+            addView(what); addView(bar)
+            addView(TextView(this@MainActivity).apply {
+                text = getString(R.string.build_keep_open)
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+                setPadding(0, dp(12), 0, 0)
+            })
+        }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.building_title, g.title))
+            .setView(box)
+            .setCancelable(false)
+            .setNegativeButton(R.string.cancel) { _, _ -> NativeLibrary.buildCancel() }
+            .show()
+        val poll = object : Runnable {
+            override fun run() {
+                val s = NativeLibrary.buildPoll(g.id)
+                // [running, step, steps, done, total, text, finished, ok, message, log]
+                val done = s[3].toLong(); val total = s[4].toLong()
+                what.text = if (total > 0) "${s[5]} ($done / $total)" else s[5]
+                if (total > 0) { bar.isIndeterminate = false; bar.max = 1000; bar.progress = (done * 1000 / total).toInt() }
+                else bar.isIndeterminate = true
+                if (s[6] == "1" || s[0] == "0") {
+                    dialog.dismiss()
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    refresh()
+                    if (s[6] == "1") message(getString(R.string.build_code),
+                        if (s[7] == "1") getString(R.string.build_done, g.title) else getString(R.string.build_failed, s[8]))
+                    return
+                }
+                ui.postDelayed(this, 300)
+            }
+        }
+        ui.postDelayed(poll, 300)
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -123,15 +196,23 @@ class MainActivity : AppCompatActivity() {
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
         })
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
-        if (!g.hasCode) buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
-            text = getString(R.string.import_code)
-            setOnClickListener { importFor = g; pickCode.launch(arrayOf("*/*")) }
-        })
+        if (!g.hasCode) {
+            // the game's code: built here from the installed disc, or (for testing) one built on a PC
+            val canBuild = BuildKit.inApk(this)
+            buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+                text = getString(R.string.import_code)
+                setOnClickListener { importFor = g; pickCode.launch(arrayOf("*/*")) }
+            })
+            if (canBuild) buttons.addView(MaterialButton(this).apply {
+                text = getString(R.string.build_code)
+                setOnClickListener { build(g) }
+            })
+        }
         buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
             text = getString(R.string.settings)
             setOnClickListener { startActivity(SettingsActivity.intent(this@MainActivity, g.id, "${g.title} (${g.release})")) }
         })
-        buttons.addView(MaterialButton(this).apply {
+        if (g.hasCode) buttons.addView(MaterialButton(this).apply {
             text = getString(R.string.play)
             isEnabled = g.hasCode
             setOnClickListener { play(g) }

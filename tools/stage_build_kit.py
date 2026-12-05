@@ -20,7 +20,7 @@ Only files committed to git are copied: the project's own source (GPL-2.0), neve
 local such as game data, generated code or dumps.
 
 Usage:
-  python tools/stage_build_kit.py --dest <app folder> [--app BrawlRecomp] [--platform windows|linux]
+  python tools/stage_build_kit.py --dest <app folder> [--app BrawlRecomp] [--platform windows|linux|android]
 """
 import argparse
 import os
@@ -55,7 +55,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--dest', required=True, help='the program folder (next to the exe)')
     ap.add_argument('--app', default='the program', help="the program's name (licenses/README-tools.txt)")
-    ap.add_argument('--platform', choices=sorted(fetch_toolchain.FILES), default='windows')
+    # android: the project files only; the Android app brings its own Python and clang/lld
+    # (tools/package_android.sh, tools/build_android_toolchain.sh)
+    ap.add_argument('--platform', choices=sorted([*fetch_toolchain.FILES, 'android']), default='windows')
     ap.add_argument('--cache', default=os.path.join(REPO, 'build', 'toolchain-cache'))
     a = ap.parse_args()
     files = kit_files()
@@ -68,6 +70,8 @@ def main():
     with open(os.path.join(a.dest, code_stamp.KIT_LIST), 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(sorted(files)) + '\n')
     print(f'{len(files)} project files in {a.dest}')
+    if a.platform == 'android':
+        return
     sys.argv = [sys.argv[0], '--dest', a.dest, '--app', a.app, '--platform', a.platform, '--cache', a.cache]
     fetch_toolchain.main()
 

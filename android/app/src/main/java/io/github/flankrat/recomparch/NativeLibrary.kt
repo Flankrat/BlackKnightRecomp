@@ -66,6 +66,18 @@ object NativeLibrary {
     @JvmStatic external fun setWiiKeyText(text: String): String
     @JvmStatic external fun haveWiiKey(): Boolean
 
+    // ---- building a game's code on the phone (the build kit: scripts in filesDir, Python and
+    // clang/lld in the native library folder)
+    /** The kit's programs' folder and a temporary folder; sets the environment its scripts run in. */
+    @JvmStatic external fun setBuildEnv(nativeDir: String, cacheDir: String)
+    /** "" when the game's code can be built here, else why not. */
+    @JvmStatic external fun buildAvailable(): String
+    /** Starts building a release's game's code: "" or why not. */
+    @JvmStatic external fun buildStart(releaseId: String): String
+    /** [running, step, steps, done, total, what it is doing, finished (once), ok, message, log path]. */
+    @JvmStatic external fun buildPoll(releaseId: String): Array<String>
+    @JvmStatic external fun buildCancel()
+
     /** The activity a message from the game is shown over (GameActivity sets it). */
     @Volatile var messageActivity: Activity? = null
 

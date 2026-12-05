@@ -13,7 +13,6 @@ fn_XXXXXXXX forwards to the runtime's ovr_NAME.
 import copy
 import hashlib
 import json
-import multiprocessing
 import os
 import re
 import struct
@@ -26,6 +25,7 @@ from game_addrs import load_inc
 from regions import REGIONS, ROOT, WORK, Executable, by_id
 from game_config import CONFIG, GAME, load_hooks, load_stack_jumps
 from ppc import decode
+from pool import process_pool   # (threads on Android, tools/pool.py)
 
 # C++ namespace of this game's recompiled code (fn_XXXXXXXX), so its names can't clash
 # with another game's or the runtime's in a debugger or crash report
@@ -2414,7 +2414,7 @@ def main():
     rels = [Release(r) for r in regions]
     gen = Generator(rels)
     gen.pair()
-    with multiprocessing.Pool(len(rels)) as pool:
+    with process_pool(len(rels)) as pool:
         bodies = pool.map(release_bodies, [(r.region.game_id, r.names) for r in rels])
     saved = gen.share_modules(bodies) if len(rels) > 1 else 0
     files = gen.write(bodies, os.path.join(WORK, 'generated', GAME))   # one folder per game (recipes.WORK)

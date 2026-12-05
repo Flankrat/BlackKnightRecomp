@@ -4,6 +4,7 @@
 // app's folder (android.h Android_AppDir).
 #include "android.h"
 #include "../../config.h"
+#include "../../cpu/game_build.h"
 #include "../../cpu/game_dll.h"
 #include "../../cpu/ppc_context.h"
 #include "../../game.h"
@@ -21,6 +22,7 @@
 #include <filesystem>
 #include <format>
 #include <map>
+#include <mutex>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -85,7 +87,8 @@ NATIVE(jstring, installDisc)(JNIEnv* env, jclass, jstring imagePath)
     s_progress.cancel = false;
     std::string id = Install_GameId(image), error;
     const GameRelease* r = id.empty() ? nullptr : Release_Find(id);
-    if (id.empty()) error = "That file isn't a GameCube or Wii disc image this app can read.";
+    if (id.empty())
+        error = "That file isn't a GameCube or Wii disc image this app can read (" + Install_OpenError(image) + ").";
     else if (!r) error = std::format("{} ({}) isn't one of the games this version can play yet.", Install_GameTitle(image), id);
     else
     {
@@ -286,3 +289,70 @@ NATIVE(jstring, setWiiKeyText)(JNIEnv* env, jclass, jstring text)
 
 // Whether the Wii common key is saved
 NATIVE(jboolean, haveWiiKey)(JNIEnv*, jclass) { return WiiKey_Have(); }
+
+// ---- building a game's code on the phone, as the desktop hub does (cpu/game_build.h): the
+// build kit's scripts in the app's folder, its Python and clang/lld in the native library folder
+
+namespace
+{
+std::mutex s_nativeLock;
+fs::path s_nativeDir;
+}   // namespace
+
+fs::path Android_NativeDir()
+{
+    std::lock_guard lk(s_nativeLock);
+    return s_nativeDir;
+}
+
+// The kit's programs and the environment its scripts run in (inherited by the build's
+// processes): Python's home (its standard library, unpacked into the app's folder), the
+// libraries Python's modules load (the native library folder), clang/lld as one program
+// (tools/build_game_dll.py RECOMP_LLVM_DRIVER) with its headers, and a temporary folder
+NATIVE(void, setBuildEnv)(JNIEnv* env, jclass, jstring nativeDir, jstring cacheDir)
+{
+    std::string native = Str(env, nativeDir), cache = Str(env, cacheDir), app = U8(Android_AppDir());
+    {
+        std::lock_guard lk(s_nativeLock);
+        s_nativeDir = P(native);
+    }
+    setenv("PYTHONHOME", (app + "/python").c_str(), 1);
+    setenv("PYTHONDONTWRITEBYTECODE", "", 0);
+    setenv("PYTHONUTF8", "1", 1);
+    setenv("LD_LIBRARY_PATH", native.c_str(), 1);
+    setenv("RECOMP_LLVM_DRIVER", (native + "/libllvm.so").c_str(), 1);
+    setenv("RECOMP_CLANG_RESOURCE_DIR", (app + "/llvm").c_str(), 1);
+    setenv("TMPDIR", cache.c_str(), 1);
+    setenv("HOME", app.c_str(), 1);
+}
+
+// Whether the game's code can be built here: "" or why not
+NATIVE(jstring, buildAvailable)(JNIEnv* env, jclass)
+{
+    std::string why;
+    if (GameBuild_Available(why)) why.clear();
+    return env->NewStringUTF(why.c_str());
+}
+
+// Starts building the release's game's code (the library the game loads): "" or why not
+NATIVE(jstring, buildStart)(JNIEnv* env, jclass, jstring releaseId)
+{
+    std::string error;
+    const GameInfo* game = GameOf(Str(env, releaseId));
+    if (!game) error = "Not an installed game.";
+    else if (GameBuild_Start(*game, error)) error.clear();
+    return env->NewStringUTF(error.c_str());
+}
+
+// The build's state: [running 0/1, step, steps, done, total, what it is doing, finished 0/1
+// (once), ok 0/1, message, the log's path]
+NATIVE(jobjectArray, buildPoll)(JNIEnv* env, jclass, jstring releaseId)
+{
+    GameBuildState s = GameBuild_Poll();
+    const GameInfo* game = GameOf(Str(env, releaseId));
+    return Strings(env, { s.running ? "1" : "0", std::to_string(s.step), std::to_string(s.steps), std::to_string(s.done),
+                          std::to_string(s.total), s.text, s.finished ? "1" : "0", s.ok ? "1" : "0", s.message,
+                          game ? U8(GameBuild_Log(*game)) : "" });
+}
+
+NATIVE(void, buildCancel)(JNIEnv*, jclass) { GameBuild_Cancel(); }

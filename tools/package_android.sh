@@ -4,34 +4,43 @@
 # dist/publish-android/RecompArch-<version>-android-arm64.apk. No game code and no game data are
 # in it: the player installs their own disc in the app.
 #
-# For now the APK is signed with the Android SDK's debug key (installable by hand, not on a
-# store), and a game's code is built on a PC and imported in the app (MainActivity "Import game
-# code") until the app carries its own build kit.
+# The app builds a game's code on the phone, as the desktop hub does on the PC, with its build
+# kit: the scripts, recipes and runtime sources (tools/stage_build_kit.py --platform android),
+# Python from python.org's Android release (fetch_toolchain.py PYTHON_VERSION) with a small
+# program to start it (android/python/python_main.c), and clang/lld built for Android
+# (tools/build_android_toolchain.sh, run once: its output in dist/android-toolchain). Programs go
+# into jniLibs as lib*.so (Android runs programs only from an app's native library folder); the
+# rest is one zip in the assets (kit.zip), which the app unpacks into its folder when it changes.
+#
+# The APK is signed with a debug-style key (installable by hand, not on a store).
 #
 # Usage:
-#   tools/package_android.sh [-v version] [-n nod dir] [-k keystore] [-o out dir] [-s]
+#   tools/package_android.sh [-v version] [-n nod dir] [-k keystore] [-t toolchain] [-o out dir] [-s]
 #     -v  version string (default: $BKR_VERSION, else git describe)
 #     -n  libnod built for Android arm64 (its install folder, with lib/cmake/nod): the disc
 #         installer (default $RECOMP_NOD_ANDROID; without it the app can't install games)
 #     -k  the key to sign with (a debug-style keystore, password "android"), the same on every
 #         machine so a newer APK installs over the old one (default $RECOMP_KEYSTORE; without
 #         it the SDK's debug key of this machine)
+#     -t  clang/lld for Android (tools/build_android_toolchain.sh's output; default
+#         dist/android-toolchain): without it the APK has no build kit
 #     -o  where the APK goes (default dist/publish-android)
 #     -s  skip building the core (use build/android as it is)
 #   tools/package_android.sh -h      this text
 # Needs: ANDROID_HOME (or ~/android-sdk) with the NDK, platform android-36 and build-tools; a JDK
-# 17+; cmake and ninja. Gradle comes from the wrapper (android/gradlew).
+# 17+; cmake, ninja, curl and zip. Gradle comes from the wrapper (android/gradlew).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-version="${BKR_VERSION:-}" nod="${RECOMP_NOD_ANDROID:-}" key="${RECOMP_KEYSTORE:-}" outdir=$root/dist/publish-android skipBuild=0
-while getopts "v:n:k:o:sh" o; do
+version="${BKR_VERSION:-}" nod="${RECOMP_NOD_ANDROID:-}" key="${RECOMP_KEYSTORE:-}" toolchain=$root/dist/android-toolchain outdir=$root/dist/publish-android skipBuild=0
+while getopts "v:n:k:t:o:sh" o; do
     case $o in
         v) version=$OPTARG ;;
         n) nod=$OPTARG ;;
         k) key=$OPTARG ;;
+        t) toolchain=$OPTARG ;;
         o) outdir=$OPTARG ;;
         s) skipBuild=1 ;;
-        *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     esac
 done
 [ -n "$version" ] || version=$(git -C "$root" describe --tags --always 2>/dev/null | sed 's/^v//' || echo dev)
@@ -54,7 +63,47 @@ libs=$root/android/app/src/main/jniLibs/arm64-v8a
 mkdir -p "$libs"
 "$ndk"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-debug -o "$libs/librecomparch.so" "$build/out/librecomparch.so"
 
-# 3. the APK
+# 3. the build kit (when clang/lld for Android are there)
+assets=$root/android/app/src/main/assets
+rm -rf "$assets"
+if [ -x "$toolchain/llvm" ]; then
+    pyver=$(python3 -c "import sys; sys.path.insert(0, '$root/tools'); import fetch_toolchain; print(fetch_toolchain.PYTHON_VERSION)")
+    pymm=${pyver%.*}
+    cache=$HOME/.cache/recomparch
+    pydir=$cache/python-$pyver-android
+    if [ ! -d "$pydir/prefix" ]; then
+        mkdir -p "$pydir"
+        curl -fL -o "$pydir.tar.gz" "https://www.python.org/ftp/python/$pyver/python-$pyver-aarch64-linux-android.tar.gz"
+        tar -xzf "$pydir.tar.gz" -C "$pydir"
+        rm "$pydir.tar.gz"
+    fi
+    # programs and the libraries they load: the native library folder
+    for f in libpython$pymm.so libssl_python.so libcrypto_python.so libsqlite3_python.so; do
+        cp "$pydir/prefix/lib/$f" "$libs/"
+    done
+    "$ndk"/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=aarch64-linux-android33 -O2 -fPIE -pie \
+        -I"$pydir/prefix/include/python$pymm" "$root/android/python/python_main.c" -L"$libs" -lpython$pymm \
+        -o "$libs/libpython_exe.so"
+    cp "$toolchain/llvm" "$libs/libllvm.so"
+    # the rest: kit.zip (the scripts, Python's standard library without its tests and GUI parts,
+    # clang's headers), unpacked by the app into its folder
+    kit=$build/kit
+    rm -rf "$kit"
+    python3 "$root/tools/stage_build_kit.py" --dest "$kit" --platform android
+    mkdir -p "$kit/python/lib" "$kit/llvm"
+    cp -r "$pydir/prefix/lib/python$pymm" "$kit/python/lib/"
+    (cd "$kit/python/lib/python$pymm" && rm -rf test idlelib tkinter turtledemo ensurepip pydoc_data lib2to3 \
+        site-packages config-$pymm-* && find . -name __pycache__ -prune -exec rm -rf {} +)
+    cp -r "$toolchain/include" "$kit/llvm/include"
+    echo "$version $(date -u +%Y%m%d%H%M%S)" > "$kit/kit_version.txt"
+    mkdir -p "$assets"
+    (cd "$kit" && rm -f "$assets/kit.zip" && zip -q -r -9 "$assets/kit.zip" .)
+    ls -la "$assets/kit.zip" "$libs"
+else
+    echo "Warning: no clang/lld for Android in $toolchain (tools/build_android_toolchain.sh): no build kit in the APK" >&2
+fi
+
+# 4. the APK
 export ANDROID_HOME=$sdk
 (cd "$root/android" && ./gradlew --no-daemon -q assembleRelease -PrecompVersion="$version" ${key:+-PrecompKeystore="$key"})
 mkdir -p "$outdir"

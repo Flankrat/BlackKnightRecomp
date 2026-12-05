@@ -6,6 +6,9 @@
 #include "../install/releases.h"
 #include "../log.h"
 #include "../platform/platform.h"
+#ifdef __ANDROID__
+#include "../platform/android/android.h"
+#endif
 
 #include <cstdio>
 #include <format>
@@ -37,6 +40,14 @@ bool FindKit(fs::path& root, fs::path& python, std::vector<std::string>& pyArgs)
 {
     std::error_code ec;
     fs::path exeDir = Platform_ExeDir();
+#ifdef __ANDROID__
+    // the app: the scripts in its folder (unpacked from its assets), Python in its native
+    // library folder (programs can only run from there; android.h Android_NativeDir)
+    pyArgs.clear();
+    root = exeDir;
+    python = Android_NativeDir() / "libpython_exe.so";
+    return fs::exists(python, ec) && fs::exists(exeDir / "tools" / "build_game_code.py", ec);
+#endif
 #ifdef _WIN32
     fs::path kitPython = exeDir / "python" / "python.exe";
 #else
@@ -168,7 +179,11 @@ bool GameBuild_Start(const GameInfo& game, std::string& error, const std::vector
 #else
         fs::path self = Platform_ExeDir() / AppInfo::kName;
 #endif
+#ifndef __ANDROID__   // (the app has no program to try it with: no probe there)
         args.insert(args.end(), { "--probe-exe", Utf8(self) });
+#else
+        (void)self;
+#endif
     }
     s_child = Platform_StartChild(python, args, root, log, error);
     if (!s_child) return false;

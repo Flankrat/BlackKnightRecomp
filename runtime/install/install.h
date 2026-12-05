@@ -40,6 +40,8 @@ enum class InstallResult
 // Game ID of the image (for an Xbox / Xbox 360 game: its release ID, or the title ID in hex
 // when it is no supported game), or an empty string if it cannot be opened
 std::string Install_GameId(const std::filesystem::path& image);
+// Why a GameCube/Wii image can't be opened (nod's error), or "" when it can
+std::string Install_OpenError(const std::filesystem::path& image);
 // The game name in a GameCube/Wii image's disc header (UTF-8), or an empty string (an Xbox
 // game, or an image that cannot be opened): names an experimental game's folder
 std::string Install_GameTitle(const std::filesystem::path& image);

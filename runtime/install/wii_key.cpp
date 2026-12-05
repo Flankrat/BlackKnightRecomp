@@ -1,6 +1,9 @@
 #include "wii_key.h"
 
 #include <nod.h>
+#ifdef __ANDROID__
+#include "../platform/android/android.h"
+#endif
 
 #include <cctype>
 #include <cstdio>
@@ -114,10 +117,14 @@ bool WiiKey_Check(const uint8_t key[16])
     return memcmp(h, kKeySha256, 32) == 0;
 }
 
-// the program's own folder (the installer tool, recomparch_install, sits next to it too)
+// the program's own folder (the installer tool, recomparch_install, sits next to it too). The
+// Android app: its own folder (the process is Android's app_process in /system/bin, which
+// nothing may write to)
 static fs::path ExeDir()
 {
-#ifdef _WIN32
+#if defined(__ANDROID__)
+    return Android_AppDir();
+#elif defined(_WIN32)
     wchar_t buf[MAX_PATH];
     DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
     return n ? fs::path(std::wstring(buf, n)).parent_path() : fs::current_path();

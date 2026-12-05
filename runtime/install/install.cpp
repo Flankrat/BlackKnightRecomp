@@ -17,6 +17,11 @@
 #include <new>
 #include <span>
 #include <vector>
+#ifndef _WIN32
+#include <cerrno>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -43,6 +48,40 @@ NodPtr OpenDisc(const fs::path& image, std::string& error)
     NodDiscOptions opt{};
     opt.preloader_threads = 1;   // read ahead while files are written
     NodHandle* h = nullptr;
+#ifndef _WIN32
+    // a file given as an open descriptor (/proc/self/fd/<n>: the Android app passes the file
+    // the player picked this way, as it may not open the file's own path): read through a dup
+    // of the descriptor itself, as nod would otherwise open the path again by its name
+    std::string path = image.string();
+    if (path.starts_with("/proc/self/fd/"))
+    {
+        int fd = dup(atoi(path.c_str() + 14));
+        if (fd < 0)
+        {
+            error = "the file can't be read";
+            return nullptr;
+        }
+        NodDiscStream st{};
+        st.user_data = (void*)(intptr_t)fd;
+        st.read_at = [](void* u, uint64_t off, void* out, size_t len) -> int64_t {
+            ssize_t n;
+            do n = pread((int)(intptr_t)u, out, len, (off_t)off);
+            while (n < 0 && errno == EINTR);
+            return n;
+        };
+        st.stream_len = [](void* u) -> int64_t {
+            struct stat sb;
+            return fstat((int)(intptr_t)u, &sb) == 0 ? (int64_t)sb.st_size : -1;
+        };
+        st.close = [](void* u) { close((int)(intptr_t)u); };
+        if (nod_disc_open_stream(&st, &opt, &h) != NOD_RESULT_OK)
+        {
+            error = NodError();
+            return nullptr;
+        }
+        return NodPtr(h);
+    }
+#endif
     if (nod_disc_open((const char*)image.u8string().c_str(), &opt, &h) != NOD_RESULT_OK)
     {
         error = NodError();
@@ -188,6 +227,13 @@ std::string Install_GameId(const fs::path& image)
     NodDiscHeader h{};
     if (!disc || nod_disc_header(disc.get(), &h) != NOD_RESULT_OK) return {};
     return std::string(h.game_id, 6);
+}
+
+std::string Install_OpenError(const fs::path& image)
+{
+    std::string error;
+    NodPtr disc = OpenDisc(image, error);
+    return disc ? "" : (error.empty() ? "unknown error" : error);
 }
 
 std::string Install_GameTitle(const fs::path& image)

@@ -68,6 +68,18 @@ def exe(name):
     return name + ('.exe' if os.name == 'nt' else '')
 
 
+def tool(llvm, name):
+    """How to run one of LLVM's programs: [program] and the executable to start it with. On
+    Android clang and lld are one program (LLVM's multicall driver, RECOMP_LLVM_DRIVER: the app's
+    libllvm.so, tools/build_android_toolchain.sh) that does what the name it is started as says,
+    so it runs under the tool's name (argv[0]) rather than its own file name."""
+    driver = os.environ.get('RECOMP_LLVM_DRIVER')
+    if driver:
+        return [name], driver
+    path = os.path.join(llvm, exe(name))
+    return [path], path
+
+
 def find_llvm(given):
     """The folder with clang and lld: --llvm, $RECOMP_LLVM, the copy shipped next to the
     program (tools/llvm/bin), Visual Studio's LLVM, or PATH."""
@@ -158,8 +170,12 @@ def main():
     ap.add_argument('--runtime', default=os.path.join(REPO, 'runtime'), help='the runtime sources (ppc_context.h)')
     ap.add_argument('--objs', help='object files folder (default <out>.objs)')
     ap.add_argument('--llvm', help='folder with clang and lld')
-    ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
-    ap.add_argument('--target', choices=sorted(TARGET), default='windows' if os.name == 'nt' else 'linux')
+    # (a phone: half its cores, at most 4: the biggest files take a lot of memory to optimise,
+    # and a phone that runs short ends the app)
+    ap.add_argument('--jobs', type=int, default=max(1, min(4, (os.cpu_count() or 2) // 2)) if sys.platform == 'android'
+                    else os.cpu_count() or 4)
+    ap.add_argument('--target', choices=sorted(TARGET),
+                    default='windows' if os.name == 'nt' else 'android' if sys.platform == 'android' else 'linux')
     ap.add_argument('--call-counts', action='store_true',
                     help='count calls to every main.dol function, for the TAS "calls" command (docs/tas.md)')
     a = ap.parse_args()
@@ -170,12 +186,16 @@ def main():
     gen = a.generated or os.path.join(os.environ.get('RECOMP_WORK') or REPO, 'generated', a.game)
     objs = a.objs or a.out + '.objs'
     os.makedirs(objs, exist_ok=True)
-    llvm = find_llvm(a.llvm)
-    clang = os.path.join(llvm, exe('clang++'))
+    llvm = '' if os.environ.get('RECOMP_LLVM_DRIVER') else find_llvm(a.llvm)
+    clang_cmd, clang = tool(llvm, 'clang++')
     if not os.path.exists(clang):
-        clang = os.path.join(llvm, exe('clang'))
+        clang_cmd, clang = tool(llvm, 'clang')
     cpu = os.path.join(a.runtime, 'cpu')
     flags = COMMON + TARGET[a.target] + ['-I' + cpu, '-I' + a.runtime, '-I' + gen]
+    # clang's own headers (stdint.h ...), where clang wouldn't find them from its own path (the
+    # Android app: its program is in the app's library folder, its headers in the app's files)
+    if os.environ.get('RECOMP_CLANG_RESOURCE_DIR'):
+        flags += ['-resource-dir', os.environ['RECOMP_CLANG_RESOURCE_DIR']]
     if a.call_counts:   # (part of the flags signature: switching it compiles everything again)
         flags.append('-DBKR_CALL_COUNTS')
     srcs = sources(gen) + [os.path.join(cpu, 'game_dll_support.cpp'), write_stamp(gen, a.runtime, objs)]
@@ -195,8 +215,8 @@ def main():
         obj = obj_of(src)
         # the support file's own memcpy/memset must stay loops, not calls to themselves
         extra = ['-fno-builtin'] if src.endswith('game_dll_support.cpp') else []
-        r = subprocess.run([clang, *flags, *extra, '-MD', '-MF', obj + '.d', '-c', src, '-o', obj],
-                           capture_output=True, text=True)
+        r = subprocess.run([*clang_cmd, *flags, *extra, '-MD', '-MF', obj + '.d', '-c', src, '-o', obj],
+                           executable=clang, capture_output=True, text=True)
         return src, r.returncode, r.stderr
 
     total, done, failed = len(todo), 0, []
@@ -223,11 +243,12 @@ def main():
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)   # (the linker writes there)
     if a.target == 'windows':
         # (no import library: nothing links against it, the program finds RecompGame_Init itself)
-        cmd = [os.path.join(llvm, exe('lld-link')), '/dll', '/noentry', '/nodefaultlib', '/noimplib',
-               '/out:' + tmp, '@' + rsp]
+        cmd, linker = tool(llvm, 'lld-link')
+        cmd += ['/dll', '/noentry', '/nodefaultlib', '/noimplib', '/out:' + tmp, '@' + rsp]
     else:
-        cmd = [os.path.join(llvm, exe('ld.lld')), '-shared', '-z', 'defs', '-z', 'now', *LINK[a.target], '-o', tmp, '@' + rsp]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+        cmd, linker = tool(llvm, 'ld.lld')
+        cmd += ['-shared', '-z', 'defs', '-z', 'now', *LINK[a.target], '-o', tmp, '@' + rsp]
+    r = subprocess.run(cmd, executable=linker, capture_output=True, text=True)
     if r.returncode:
         sys.exit(f'build_game_dll: link failed:\n{(r.stdout + r.stderr)[:4000]}')
     install(tmp, a.out)

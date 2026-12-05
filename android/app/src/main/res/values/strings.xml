@@ -4,7 +4,9 @@
     <string name="install_disc">Install a game from a disc image</string>
     <string name="wii_key">Wii common key</string>
     <string name="import_code">Import game code…</string>
-    <string name="no_games">No games installed yet.\n\nInstall one from your own disc image (ISO, RVZ, WBFS, GCZ, CISO, NFS…) with the button below.</string>
+    <string name="no_games">No games installed yet.
+
+Install one from your own disc image (ISO, RVZ, WBFS, GCZ, CISO, NFS…) with the button below. Its card then appears here, with Play, Settings and, until its code is built, the button for its game code.</string>
     <string name="installing">Installing…</string>
     <string name="cancel">Cancel</string>
     <string name="yes">Yes</string>
@@ -88,4 +90,10 @@
     <string name="resume">Resume</string>
     <string name="show_touch">Show touch controls</string>
     <string name="hide_touch">Hide touch controls</string>
+    <string name="unpacking_kit">Setting up the game code builder…</string>
+    <string name="build_code">Build game code</string>
+    <string name="building_title">Building %1$s\'s code</string>
+    <string name="build_keep_open">This takes a few minutes. Keep the app open: Android may stop it in the background.</string>
+    <string name="build_done">%1$s\'s code is built. Tap Play.</string>
+    <string name="build_failed">The build failed: %1$s\n\nShare log in the menu has its details.</string>
 </resources>

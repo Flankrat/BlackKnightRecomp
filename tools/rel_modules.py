@@ -32,7 +32,6 @@ the file and this tool's version are unchanged) and out/<id>/relmods/index.json.
 """
 import hashlib
 import json
-import multiprocessing
 import os
 import struct
 import sys
@@ -43,6 +42,7 @@ if __name__ == '__main__' and ('-h' in sys.argv or '--help' in sys.argv):
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import brawl_arc                                                  # noqa: E402
 import rel_link                                                   # noqa: E402
+from pool import process_pool   # noqa: E402  (threads on Android, tools/pool.py)
 from rel_link import (R_PPC_ADDR16, R_PPC_ADDR16_HA, R_PPC_ADDR16_HI, R_PPC_ADDR16_LO,   # noqa: E402
                       R_PPC_REL24, R_DOLPHIN_END, R_DOLPHIN_NOP, R_DOLPHIN_SECTION)
 
@@ -379,7 +379,7 @@ def main():
              {f'{a:08x}': v for a, v in fn_names.get(p, {}).items()})
             for p, n in zip(files, names)]
     if jobs:
-        with multiprocessing.Pool(max(1, min(len(jobs), (os.cpu_count() or 2) - 1))) as pool:
+        with process_pool(max(1, min(len(jobs), (os.cpu_count() or 2) - 1))) as pool:
             for path, what, _ in pool.imap(build, jobs):
                 print(f'{region.game_id}: {path}: {what}')
     if not jobs and not os.path.exists(region.out('relmods')):

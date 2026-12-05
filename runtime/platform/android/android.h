@@ -17,6 +17,12 @@ struct ANativeWindow;
 std::filesystem::path Android_AppDir();
 void Android_SetAppDir(const std::string& dir);
 
+// The app's native library folder (ApplicationInfo.nativeLibraryDir): the only place Android
+// lets an app run programs from, so the build kit's Python and clang/lld are there as
+// libpython_exe.so and libllvm.so (tools/package_android.sh). Set with the environment the
+// kit's scripts need (NativeLibrary.setBuildEnv).
+std::filesystem::path Android_NativeDir();
+
 // A message box: the app shows it (NativeLibrary.showMessage, from any thread; it waits for
 // the answer). Without the app (no Java VM attached): logged, and the default answer.
 MsgResult Android_MessageBox(const std::string& title, const std::string& text, MsgButtons buttons, MsgIcon icon);

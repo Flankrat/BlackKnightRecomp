@@ -2,5 +2,6 @@
 build/
 app/build/
 local.properties
-# the core library, copied in by tools/android_build.sh
+# the core library and the build kit, put in by tools/package_android.sh
 app/src/main/jniLibs/
+app/src/main/assets/
