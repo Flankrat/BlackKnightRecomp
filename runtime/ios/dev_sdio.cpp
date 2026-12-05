@@ -1,8 +1,13 @@
 // The SD card slot, /dev/sdio/slot0: a card image (sd.raw in the game's data folder, made by
 // tools/sd_image.py from its sd/ folder) the game's own FAT driver reads and writes a block
-// at a time, through the SD commands IOS passes on. Without an image the slot is empty (the
-// device doesn't open), as before. Follows Dolphin's SDIOSlot0Device (IOS/SDIO/SDIOSlot0.cpp,
-// GPL-2.0-or-later) for which commands and replies the SDK's driver expects.
+// at a time, through the SD commands IOS passes on. Without an image the slot is there but
+// empty, as on a Wii with no card in it: the device opens and its status says no card is
+// inserted, so a game's SD code takes its "no card" path. (Excite Truck stopped at boot when
+// the device didn't open at all: its SD driver reported a failed mount, and its MP3 player,
+// for the player's own music on SD, then gave up with "ABEND: mp3: can't get info".) Follows
+// Dolphin's SDIOSlot0Device (IOS/SDIO/SDIOSlot0.cpp, GPL-2.0-or-later) for which commands and
+// replies the SDK's driver expects, and for the empty slot: the device always opens, the
+// status is CARD_NOT_EXIST (0) when there is no card.
 #include "ios.h"
 #include "disc.h"
 #include "../kernel/memory.h"
@@ -70,7 +75,13 @@ public:
         {
             std::filesystem::path p = ImagePath();
             m_card = _wfopen(p.c_str(), L"r+b");
-            if (!m_card) return { IPC_ENOENT };
+            if (!m_card)
+            {
+                // no image: the empty slot (status: no card; reads and writes fail)
+                if (!m_emptyLogged) LOG_INFO("SD card: none (no {} in the game's folder): the slot is empty", p.filename().string());
+                m_emptyLogged = true;
+                return { IPC_SUCCESS };
+            }
             _fseeki64(m_card, 0, SEEK_END);
             m_size = (uint64_t)_ftelli64(m_card);
             m_sdhc = m_size > kSdscMax;
@@ -114,6 +125,11 @@ public:
             return { IPC_SUCCESS };
         }
         case IOCTL_RESETCARD:
+            if (!m_card)
+            {
+                Write32(out, 0);   // (the empty slot: no card to reset, as Dolphin's status reply)
+                return { IPC_SUCCESS };
+            }
             Write32(out, 0x9F620000);   // the card's address (RCA) and 0: success
             m_status |= CARD_INITIALIZED;
             return { IPC_SUCCESS };
@@ -122,11 +138,19 @@ public:
         case IOCTL_SENDCMD:
             return Command(r, in, 0, 0, out);
         case IOCTL_GETSTATUS:
+        {
+            std::lock_guard<std::mutex> g(m_lock);
+            if (!m_card)
+            {
+                Write32(out, 0);   // CARD_NOT_EXIST: the slot is empty
+                return { IPC_SUCCESS };
+            }
             // IOS sets a standard card up itself: it reads as ready from the start (an SDHC
             // card on IOS versions without SDHC support is set up by the game's commands)
             if (!m_sdhc) m_status |= CARD_INITIALIZED;
             Write32(out, m_status | CARD_INSERTED | (m_sdhc ? CARD_SDHC : 0));
             return { IPC_SUCCESS };
+        }
         case IOCTL_GETOCR:
             Write32(out, Ocr());
             return { IPC_SUCCESS };
@@ -269,6 +293,7 @@ private:
 
     std::mutex m_lock;
     FILE* m_card = nullptr;
+    bool m_emptyLogged = false;
     uint64_t m_size = 0;
     bool m_sdhc = false;
     uint32_t m_status = 0;
@@ -278,10 +303,5 @@ private:
 };
 }   // namespace
 
-// The slot, or nullptr when the game's data folder has no card image (the slot is empty).
-std::shared_ptr<IOSDevice> MakeSDIODevice()
-{
-    std::error_code ec;
-    if (!std::filesystem::exists(ImagePath(), ec)) return nullptr;
-    return std::make_shared<SDIODevice>();
-}
+// The slot: always there, as on a real Wii; with no card image in the game's data folder it is empty.
+std::shared_ptr<IOSDevice> MakeSDIODevice() { return std::make_shared<SDIODevice>(); }
