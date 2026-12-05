@@ -52,7 +52,17 @@ struct Remote
     bool sentRumble = false;
 };
 
+// The hub (WiimoteReal_SetHubMode): it holds the remotes itself while no game plays, as
+// Dolphin does from the moment one connects (its player LED lit, so it stays connected), and
+// lets go of them while its game plays (WiimoteReal_HubRelease), when the game's process
+// drives them and the hub shows what the game reports about them, per player.
+bool s_hubMode = false;
+std::atomic<bool> s_hubReleased{ false };
+std::atomic<int> s_reportedBattery[4] = { -1, -1, -1, -1 }, s_reportedExt[4] = {};
+bool HubReleased() { return s_hubMode && s_hubReleased; }
+
 std::mutex s_lock;                                  // guards s_remotes
+std::mutex s_openLock;   // held while the manager opens remotes (the hub's release waits for it)
 std::vector<std::shared_ptr<Remote>> s_remotes;     // in the order they were found
 std::once_flag s_started;
 
@@ -317,7 +327,8 @@ void ManagerThread()
     for (;;)
     {
         int playerOf[4] = { -1, -1, -1, -1 };
-        int wanted = WantedRemotes(playerOf);
+        // (the hub while a game plays: the game drives the remotes, the hub opens none)
+        int wanted = HubReleased() ? 0 : WantedRemotes(playerOf);
         {
             std::lock_guard<std::mutex> g(s_lock);
             // drop remotes that stopped answering
@@ -346,6 +357,7 @@ void ManagerThread()
             StartScan(false, true);
         if ((int)open < wanted)
         {
+            std::lock_guard<std::mutex> opening(s_openLock);
             for (const HidDeviceInfo& d : Hid_Enumerate(kVendor, 0))
             {
                 if (d.product != kProductOld && d.product != kProductTR) continue;
@@ -356,6 +368,7 @@ void ManagerThread()
                     for (auto& r : s_remotes) known |= r->path == d.path;
                 }
                 if (known) continue;
+                if (HubReleased()) break;   // (the hub let go of them meanwhile)
                 HidDevice* dev = Hid_Open(d.path);
                 if (!dev)
                 {
@@ -376,13 +389,8 @@ void ManagerThread()
     }
 }
 
-// the hub (WiimoteReal_SetHubMode): what its game reports, per player
-bool s_hubMode = false;
-std::atomic<int> s_reportedBattery[4] = { -1, -1, -1, -1 }, s_reportedExt[4] = {};
-
 void EnsureStarted()
 {
-    if (s_hubMode) return;
     std::call_once(s_started, [] { std::thread(ManagerThread).detach(); });
 }
 
@@ -405,7 +413,7 @@ bool WiimoteReal_IsConnected(int chan) { return RemoteFor(chan) != nullptr; }
 
 RealExt WiimoteReal_Extension(int chan)
 {
-    if (s_hubMode) return (RealExt)s_reportedExt[chan & 3].load();
+    if (HubReleased()) return (RealExt)s_reportedExt[chan & 3].load();
     auto r = RemoteFor(chan);
     return r ? (RealExt)r->ext.load() : RealExt::None;
 }
@@ -415,7 +423,33 @@ void WiimoteReal_SetRumble(int chan, bool on)
     if (auto r = RemoteFor(chan)) r->rumble = on;
 }
 
-void WiimoteReal_SetHubMode() { s_hubMode = true; }
+void WiimoteReal_SetHubMode()
+{
+    s_hubMode = true;
+    EnsureStarted();   // (remotes paired before, or connected by a scan, are opened at once)
+}
+
+void WiimoteReal_HubRelease(bool release)
+{
+    if (!s_hubMode) return;
+    s_hubReleased = release;
+    if (!release) return;
+    // closed now, before the game's process starts and opens them: one program at a time
+    // drives a remote (its reports go to one reader, and two would fight over its LEDs)
+    std::lock_guard<std::mutex> opening(s_openLock);   // (no remote half-opened meanwhile)
+    std::vector<std::shared_ptr<Remote>> held;
+    {
+        std::lock_guard<std::mutex> g(s_lock);
+        held.swap(s_remotes);
+    }
+    for (auto& r : held) r->dead = true;
+    for (auto& r : held)
+    {
+        if (r->thread.joinable()) r->thread.join();   // (its read returns within 50 ms)
+        Hid_Close(r->dev);
+    }
+    if (!held.empty()) LOG_INFO("Wii Remote: the hub lets go of {} remote(s) for its game", held.size());
+}
 
 void WiimoteReal_SetReported(int chan, int battery, int ext)
 {
@@ -425,7 +459,7 @@ void WiimoteReal_SetReported(int chan, int battery, int ext)
 
 int WiimoteReal_Battery(int chan)
 {
-    if (s_hubMode) return s_reportedBattery[chan & 3];
+    if (HubReleased()) return s_reportedBattery[chan & 3];
     auto r = RemoteFor(chan);
     return r ? r->battery.load() : -1;
 }
@@ -446,7 +480,7 @@ std::string WiimoteReal_ScanMessage()
 
 int WiimoteReal_Count()
 {
-    if (s_hubMode)
+    if (HubReleased())
     {
         int n = 0;
         for (auto& b : s_reportedBattery) n += b >= 0;

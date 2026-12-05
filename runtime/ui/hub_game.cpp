@@ -67,8 +67,14 @@ bool HubGame_Start(const std::filesystem::path& data, void* parentWindow, std::s
     s_fullscreenRequest = -1;
     s_onTop = false;
     s_adapterPorts = -1;
+    // the real Wii Remotes the hub holds go to the game (it opens them itself)
+    WiimoteReal_HubRelease(true);
     s_child = Platform_StartChildPiped(Platform_ExePath(), args, Platform_ExeDir(), error);
-    if (!s_child) return false;
+    if (!s_child)
+    {
+        WiimoteReal_HubRelease(false);
+        return false;
+    }
     s_data = data;
     s_paused = s_stopping = false;
     s_status.clear();
@@ -92,6 +98,7 @@ void HubGame_Poll()
         s_lastEnd = s_stopping || code == 0 ? "stopped" : std::format("ended with code {}", code);
         LOG_INFO("hub: the game {}", s_lastEnd);
         for (int c = 0; c < 4; c++) WiimoteReal_SetReported(c, -1, 0);
+        WiimoteReal_HubRelease(false);   // (the hub holds the remotes again)
     }
 }
 

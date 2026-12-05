@@ -1679,8 +1679,8 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     st.promptInstall = st.status != DataStatus::Ok && !shot && !(kGameCount > 1 && st.installs.empty());
 
     // the hub plays games in their own process and stays open (hub_game.h): settings and
-    // controller mappings it saves go to the playing game, and it never opens real Wii
-    // Remotes itself (the game does)
+    // controller mappings it saves go to the playing game, and it holds the real Wii Remotes
+    // only while no game plays (the game drives them meanwhile)
     WiimoteReal_SetHubMode();
     SettingsUI_SetLiveHook(HubGame_SettingsChanged);
     Mapping_SetSavedHook(HubGame_ControllersChanged);
