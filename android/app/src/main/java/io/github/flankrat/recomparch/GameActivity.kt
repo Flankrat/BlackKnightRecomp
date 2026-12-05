@@ -64,6 +64,8 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         UsbHid.context = applicationContext
         motion = MotionSensors(this)
         pads.extra = touchExtra
+        pads.wiiSideways = intent.getStringExtra(EXTRA_LAYOUT) == "wii-sideways"
+        GamepadInput.active = pads
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val view = SurfaceView(this)
         view.holder.addCallback(this)

@@ -104,6 +104,27 @@ class ControllersActivity : AppCompatActivity() {
         }
         note(getString(R.string.usb_about))
 
+        // Wii Remotes paired over Bluetooth (experimental): what's connected, and pairing one
+        header(getString(R.string.ctl_bt_wii))
+        val remotes = ArrayList<android.view.InputDevice>()
+        for (id in android.view.InputDevice.getDeviceIds()) {
+            val d: android.view.InputDevice = android.view.InputDevice.getDevice(id) ?: continue
+            val n = d.name
+            if (GamepadInput.isWiiRemote(d) && !n.contains("Nunchuk") && !n.contains("Accelerometer") && !n.contains(" IR") &&
+                !n.contains("Motion Plus")) remotes.add(d)
+        }
+        if (remotes.isEmpty()) note(getString(R.string.bt_wii_none))
+        for (r in remotes) {
+            val b: android.hardware.BatteryState = r.batteryState
+            val battery = if (b.isPresent && !b.capacity.isNaN()) " (${(b.capacity * 100).toInt()}%)" else ""
+            note(getString(R.string.bt_wii_connected, r.name + battery))
+        }
+        list.addView(com.google.android.material.button.MaterialButton(this).apply {
+            text = getString(R.string.wii_pair)
+            setOnClickListener { pairDialog() }
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(16), 0, dp(16), 0) })
+        note(getString(R.string.bt_wii_about))
+
         // the phone's own motion sensors
         list.addView(MaterialSwitch(this).apply {
             text = getString(R.string.motion_controls)
@@ -117,6 +138,68 @@ class ControllersActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         note(getString(if (motion.available) R.string.motion_controls_about else R.string.motion_unavailable))
         note(getString(R.string.controllers_note))
+    }
+
+    // ---- pairing a Wii Remote over Bluetooth (WiiPairing)
+
+    private var pairing: WiiPairing? = null
+    private var pendingPair: (() -> Unit)? = null
+    private val askBluetooth = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        if (r.values.all { it }) pendingPair?.invoke()
+        pendingPair = null
+    }
+
+    /** How the remote is put in pairing mode decides its PIN: the red SYNC button (the phone's
+     *  address, which the player copies from the phone's settings) or 1+2 (the remote's own). */
+    private fun pairDialog() {
+        val field = com.google.android.material.textfield.TextInputEditText(this).apply {
+            setText(AppSettings.btAddress(this@ControllersActivity))
+            isSingleLine = true
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(TextView(this@ControllersActivity).apply { text = getString(R.string.wii_pair_about) })
+            addView(com.google.android.material.textfield.TextInputLayout(this@ControllersActivity).apply {
+                hint = getString(R.string.wii_pair_address)
+                addView(field)
+            })
+        }
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.wii_pair)
+            .setView(box)
+            .setPositiveButton(R.string.wii_pair_sync) { _, _ ->
+                val a = field.text?.toString()?.trim()?.uppercase() ?: ""
+                if (!Regex("([0-9A-F]{2}:){5}[0-9A-F]{2}").matches(a)) {
+                    com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setMessage(R.string.wii_pair_bad_address)
+                        .setPositiveButton(android.R.string.ok, null).show()
+                } else {
+                    AppSettings.setBtAddress(this, a)
+                    pair(a)
+                }
+            }
+            .setNeutralButton(R.string.wii_pair_12) { _, _ -> pair(null) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun pair(phoneAddress: String?) {
+        val perms = arrayOf(android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.BLUETOOTH_CONNECT)
+        if (perms.any { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }) {
+            pendingPair = { pair(phoneAddress) }
+            askBluetooth.launch(perms)
+            return
+        }
+        val line = TextView(this).apply { setPadding(dp(24), dp(16), dp(24), 0) }
+        val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.wii_pair).setView(line)
+            .setNegativeButton(R.string.close) { _, _ -> pairing?.cancel() }
+            .setCancelable(false).show()
+        pairing = WiiPairing(this, phoneAddress) { text, done ->
+            line.text = text
+            if (done) { pairing = null; build() }
+        }.also { it.start() }
+        dialog.setOnDismissListener { pairing?.cancel(); pairing = null; build() }
     }
 
     private fun header(text: String) {

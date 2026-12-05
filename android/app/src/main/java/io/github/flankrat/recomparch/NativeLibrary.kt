@@ -199,6 +199,11 @@ object NativeLibrary {
     @JvmStatic fun usbRead(handle: Int, buf: ByteArray, timeoutMs: Int): Int = UsbHid.read(handle, buf, timeoutMs)
     @JvmStatic fun usbWrite(handle: Int, buf: ByteArray, len: Int): Boolean = UsbHid.write(handle, buf, len)
 
+    /** The core's rumble for a controller (input.cpp Pad_SetRumble; 0..65535, 0: off). */
+    @JvmStatic fun padRumble(index: Int, strength: Int) {
+        GamepadInput.active?.let { pads -> messageActivity?.runOnUiThread { pads.rumble(index, strength) } }
+    }
+
     /** A PNG the core writes (screenshots): ARGB pixels, Android's encoder. */
     @JvmStatic
     fun savePng(path: String, width: Int, height: Int, argb: IntArray): Boolean = try {

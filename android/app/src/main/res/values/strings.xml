@@ -271,4 +271,22 @@ Install one from your own disc image (ISO, RVZ, WBFS, GCZ, CISO, NFS…) with th
     <string name="mods_needs_image_about">%1$s\n\nIt is a patch for the whole disc image: pick your disc image of this game, and the files it changes are made into a mod (your image isn\'t changed). This can take a few minutes and needs free space.</string>
     <string name="mods_pick_image">Pick the disc image</string>
     <string name="mods_patching_image">Patching the disc image</string>
+
+    <!-- Bluetooth Wii Remotes (experimental) -->
+    <string name="ctl_bt_wii">Wii Remotes over Bluetooth (experimental)</string>
+    <string name="bt_wii_none">None connected.</string>
+    <string name="bt_wii_connected">Connected: %1$s</string>
+    <string name="bt_wii_about">Without a DolphinBar: the phone\'s Bluetooth with Android\'s own Wii Remote driver. The remote is then a controller like any other (\"Pad 1\"…): leave the player on Auto or Wii Remote, not \"Real Wii Remote\". Its buttons and Nunchuk work; its own motion sensor, pointer camera and speaker don\'t reach apps this way, so aim with touch or the phone\'s motion controls. Works on phones whose kernel has that driver (most recent ones).</string>
+    <string name="wii_pair">Pair a Wii Remote</string>
+    <string name="wii_pair_about">Open the battery cover and press the red SYNC button (the remote then reconnects later with any button). For that the remote needs this phone\'s Bluetooth address: Settings, About device, Status (or Bluetooth address). Or hold 1 and 2 to pair it for now without the address.</string>
+    <string name="wii_pair_address">This phone\'s Bluetooth address (AA:BB:CC:DD:EE:FF)</string>
+    <string name="wii_pair_bad_address">That isn\'t a Bluetooth address: six pairs of 0-9/A-F with : between.</string>
+    <string name="wii_pair_sync">I pressed SYNC</string>
+    <string name="wii_pair_12">I\'m holding 1+2</string>
+    <string name="wii_pair_searching">Looking for the Wii Remote… keep its lights blinking.</string>
+    <string name="wii_pair_found">Found %1$s, pairing…</string>
+    <string name="wii_pair_done">Paired. If its lights keep blinking, press a button (SYNC pairing) or 1+2 again to connect.</string>
+    <string name="wii_pair_none">No Wii Remote in pairing mode was found. Press SYNC (or hold 1+2) and try again.</string>
+    <string name="wii_pair_failed">The remote didn\'t accept the pairing. With SYNC, check the phone\'s address; or try holding 1+2.</string>
+    <string name="wii_pair_bt_off">Turn Bluetooth on first.</string>
 </resources>

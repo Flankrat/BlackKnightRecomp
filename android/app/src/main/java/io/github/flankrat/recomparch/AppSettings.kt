@@ -38,6 +38,10 @@ object AppSettings {
     fun setTouchLayoutFor(context: Context, release: String, layout: String) =
         prefs(context).edit().putString("touch_layout_$release", layout).apply()
 
+    /** The phone's Bluetooth address as the player copied it (pairing a Wii Remote with its SYNC button). */
+    fun btAddress(context: Context): String = prefs(context).getString("bt_address", "") ?: ""
+    fun setBtAddress(context: Context, address: String) = prefs(context).edit().putString("bt_address", address).apply()
+
     fun setInt(context: Context, key: String, value: Int) = prefs(context).edit().putInt(key, value).apply()
     fun setBoolean(context: Context, key: String, value: Boolean) = prefs(context).edit().putBoolean(key, value).apply()
 

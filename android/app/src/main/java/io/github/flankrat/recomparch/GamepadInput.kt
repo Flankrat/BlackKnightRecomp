@@ -26,9 +26,23 @@ class GamepadInput(private val onUsed: () -> Unit = {}) {
         fun isPad(device: InputDevice?): Boolean {
             val s = device?.sources ?: return false
             return s and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD ||
-                s and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK
+                s and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK || isWiiRemote(device)
         }
+
+        /** A Wii Remote paired with the phone over Bluetooth (experimental): Linux's Wii Remote
+         *  driver makes it an input device, and its Nunchuk another one, both Nintendo 057e:0306/0330. */
+        fun isWiiRemote(device: InputDevice?): Boolean =
+            device != null && device.vendorId == 0x057E && (device.productId == 0x0306 || device.productId == 0x0330)
+
+        private fun isNunchuk(device: InputDevice) = device.name.contains("Nunchuk", ignoreCase = true)
+
+        /** The screen reading controllers now (the game's): the core's rumble goes to its controllers. */
+        @Volatile var active: GamepadInput? = null
     }
+
+    /** A Bluetooth Wii Remote held sideways (the game's motion profile): its buttons as the core's
+     *  built-in controls expect them then (input/motion.cpp SidewaysButtons). */
+    var wiiSideways = false
 
     /** One controller's state as the game reads it. */
     private class Pad {
@@ -64,6 +78,34 @@ class GamepadInput(private val onUsed: () -> Unit = {}) {
         KeyEvent.KEYCODE_DPAD_DOWN -> DPAD_DOWN
         KeyEvent.KEYCODE_DPAD_LEFT -> DPAD_LEFT
         KeyEvent.KEYCODE_DPAD_RIGHT -> DPAD_RIGHT
+        else -> 0
+    }
+
+    // a Wii Remote's Nunchuk is an input device of its own: it plays with the remote it was
+    // plugged into (the newest remote device made before it: the driver makes it after its remote)
+    private fun ownerOf(device: InputDevice): Int {
+        if (!isWiiRemote(device) || !isNunchuk(device)) return device.id
+        return InputDevice.getDeviceIds().filter { it < device.id }.mapNotNull { InputDevice.getDevice(it) }
+            .filter { isWiiRemote(it) && !isNunchuk(it) && !it.name.contains("Accelerometer") && !it.name.contains("IR") &&
+                !it.name.contains("Motion Plus") }
+            .maxByOrNull { it.id }?.id ?: device.id
+    }
+
+    /**
+     * A Bluetooth Wii Remote's button (by its Linux code: Android's key layout names few of them)
+     * as the gamepad input the core's built-in Wii Remote controls turn into that button
+     * (input/motion.cpp: A, B, 1 = LS, 2 = RS, − = Back, + = Start, HOME, C = LB, Z = RB; held
+     * sideways: 2 = A, 1 = X, A = Y and the D-pad as the screen's directions).
+     */
+    private fun wiiBit(scanCode: Int): Int = if (!wiiSideways) when (scanCode) {
+        304 -> A; 305 -> B; 257 -> LTHUMB; 258 -> RTHUMB; 412 -> BACK; 407 -> START; 316 -> HOME
+        306 -> LB; 309 -> RB
+        103 -> DPAD_UP; 108 -> DPAD_DOWN; 105 -> DPAD_LEFT; 106 -> DPAD_RIGHT
+        else -> 0
+    } else when (scanCode) {
+        304 -> Y; 305 -> B; 257 -> X; 258 -> A; 412 -> BACK; 407 -> START; 316 -> HOME
+        // (sideways, D-pad on the left: the remote's right is the screen's up)
+        106 -> DPAD_UP; 105 -> DPAD_DOWN; 103 -> DPAD_LEFT; 108 -> DPAD_RIGHT
         else -> 0
     }
 
@@ -105,6 +147,16 @@ class GamepadInput(private val onUsed: () -> Unit = {}) {
             KeyEvent.ACTION_UP -> false
             else -> return true
         }
+        if (isWiiRemote(event.device)) {
+            val owner = ownerOf(event.device!!)
+            val pad = padFor(owner) ?: return true
+            val bit = wiiBit(event.scanCode)
+            if (bit == 0) return true
+            pad.keys = if (down) pad.keys or bit else pad.keys and bit.inv()
+            onUsed()
+            send(pads.keys.indexOf(owner))
+            return true
+        }
         val pad = padFor(event.deviceId) ?: return true
         when (event.keyCode) {
             KeyEvent.KEYCODE_BUTTON_L2 -> pad.digitalLt = down
@@ -126,6 +178,18 @@ class GamepadInput(private val onUsed: () -> Unit = {}) {
     /** A joystick event: true when it was a controller's. */
     fun onMotion(event: MotionEvent): Boolean {
         if (!isPad(event.device) || event.action != MotionEvent.ACTION_MOVE) return false
+        if (isWiiRemote(event.device)) {
+            // a Nunchuk's stick (the driver's HAT axes) is the left stick, as the built-in
+            // controls take the Nunchuk's
+            val owner = ownerOf(event.device!!)
+            val pad = padFor(owner) ?: return true
+            if (!isNunchuk(event.device!!)) return true
+            pad.lx = stick(event.getAxisValue(MotionEvent.AXIS_HAT_X))
+            pad.ly = -stick(event.getAxisValue(MotionEvent.AXIS_HAT_Y))
+            if (maxOf(abs(pad.lx), abs(pad.ly)) > 12000) onUsed()
+            send(pads.keys.indexOf(owner))
+            return true
+        }
         val pad = padFor(event.deviceId) ?: return true
         pad.lx = stick(event.getAxisValue(MotionEvent.AXIS_X))
         pad.ly = -stick(event.getAxisValue(MotionEvent.AXIS_Y))     // (Android: down is +; the game: up is +)
@@ -142,6 +206,16 @@ class GamepadInput(private val onUsed: () -> Unit = {}) {
             onUsed()   // (moved on purpose, not a stick resting off centre)
         send(pads.keys.indexOf(event.deviceId))
         return true
+    }
+
+    /** The core's rumble for controller [index] (0: off): the controller's own vibrator, if it has one. */
+    fun rumble(index: Int, strength: Int) {
+        val id = pads.keys.elementAtOrNull(index) ?: return
+        val vib = InputDevice.getDevice(id)?.vibratorManager?.defaultVibrator ?: return
+        if (!vib.hasVibrator()) return
+        if (strength <= 0) vib.cancel()
+        else vib.vibrate(android.os.VibrationEffect.createOneShot(10_000,
+            (strength * 255 / 65535).coerceIn(1, 255).takeIf { vib.hasAmplitudeControl() } ?: android.os.VibrationEffect.DEFAULT_AMPLITUDE))
     }
 
     /** Every controller let go (the screen left). */

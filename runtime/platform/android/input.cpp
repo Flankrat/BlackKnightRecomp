@@ -4,7 +4,9 @@
 #include "android.h"
 #include "../input.h"
 
+#include <algorithm>
 #include <atomic>
+#include <jni.h>
 #include <mutex>
 
 namespace
@@ -77,7 +79,26 @@ bool Android_Motion(float accel[3], float gyro[3])
     return s_motionOn;
 }
 
-void Pad_SetRumble(int, uint16_t, uint16_t) {}    // (the app's vibration: later)
+// A controller's motors: the app runs them (NativeLibrary.padRumble: the controller's own
+// vibrator, Android's InputDevice vibrators), only when the strength changes
+void Pad_SetRumble(int index, uint16_t low, uint16_t high)
+{
+    if (index < 0 || index >= 4) return;
+    static std::atomic<int> last[4] = { -1, -1, -1, -1 };
+    int strength = std::max(low, high);
+    if (last[index].exchange(strength) == strength) return;
+    JNIEnv* env = Android_Env();
+    jclass cls = Android_NativeClass();
+    static jmethodID m = nullptr;
+    if (env && cls && !m) m = env->GetStaticMethodID(cls, "padRumble", "(II)V");
+    if (!env || !cls || !m)
+    {
+        if (env && env->ExceptionCheck()) env->ExceptionClear();
+        return;
+    }
+    env->CallStaticVoidMethod(cls, m, (jint)index, (jint)strength);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+}
 bool Pad_PlayStation(int) { return false; }
 // A keyboard or mouse connected to the phone: the app tells which keys and buttons are down,
 // as Windows virtual-key codes (platform/keys.h; UsbKeys in the app turns Android's into them)
