@@ -1,6 +1,6 @@
 // Custom texture packs in Dolphin's format (see hires.h).
 #include "hires.h"
-#include "video.h"
+#include "gfx.h"
 #include "texture_decode.h"
 #include "../log.h"
 #include "../region.h"
@@ -59,7 +59,7 @@ uint64_t XXH64(const uint8_t* p, size_t len, uint64_t seed = 0)
 }
 
 std::unordered_map<std::string, fs::path> s_files;                    // lowercase name -> file
-std::unordered_map<std::string, ID3D11ShaderResourceView*> s_loaded;   // name -> texture (nullptr = failed)
+std::unordered_map<std::string, GfxTexture*> s_loaded;   // name -> texture (nullptr = failed)
 
 std::string Lower(std::string s)
 {
@@ -85,49 +85,29 @@ void Scan(const fs::path& dir)
     }
 }
 
-ID3D11ShaderResourceView* MakeTexture(uint32_t w, uint32_t h, DXGI_FORMAT fmt, const std::vector<std::vector<uint8_t>>& levels,
-                                      const std::vector<uint32_t>& pitches, bool genMips)
+// (pitches: each level's rows are packed, as gfx.h takes them)
+GfxTexture* MakeTexture(uint32_t w, uint32_t h, GfxFormat fmt, const std::vector<std::vector<uint8_t>>& levels, bool genMips)
 {
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = w;
-    td.Height = h;
-    td.MipLevels = genMips ? 0 : (UINT)levels.size();
-    td.ArraySize = 1;
-    td.Format = fmt;
-    td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_DEFAULT;
-    td.BindFlags = D3D11_BIND_SHADER_RESOURCE | (genMips ? D3D11_BIND_RENDER_TARGET : 0);
-    td.MiscFlags = genMips ? D3D11_RESOURCE_MISC_GENERATE_MIPS : 0;
-    ID3D11Texture2D* tex = nullptr;
-    if (genMips)
-    {
-        if (FAILED(g_device->CreateTexture2D(&td, nullptr, &tex))) return nullptr;
-        g_ctx->UpdateSubresource(tex, 0, nullptr, levels[0].data(), pitches[0], 0);
-    }
-    else
-    {
-        std::vector<D3D11_SUBRESOURCE_DATA> init(levels.size());
-        for (size_t i = 0; i < levels.size(); i++) init[i] = { levels[i].data(), pitches[i], 0 };
-        if (FAILED(g_device->CreateTexture2D(&td, init.data(), &tex))) return nullptr;
-    }
-    ID3D11ShaderResourceView* srv = nullptr;
-    g_device->CreateShaderResourceView(tex, nullptr, &srv);
-    tex->Release();
-    if (genMips && srv) g_ctx->GenerateMips(srv);
-    return srv;
+    if (fmt != GfxFormat::RGBA8 && !Gfx_Caps().bcTextures) return nullptr;   // (a backend without BC formats)
+    std::vector<const void*> ptrs;
+    for (auto& l : levels) ptrs.push_back(l.data());
+    return Gfx_CreateTexture(w, h, genMips ? 1 : (uint32_t)levels.size(), fmt, genMips ? GfxTex_GenerateMips : 0, ptrs.data());
 }
 
-ID3D11ShaderResourceView* LoadPNG(const fs::path& path, bool mipmapped)
+GfxTexture* LoadPNG(const fs::path& path, bool mipmapped)
 {
     uint32_t w = 0, h = 0;
     std::vector<std::vector<uint8_t>> lv(1);
     if (!Image_LoadPNG(path, w, h, lv[0])) return nullptr;
-    return MakeTexture(w, h, DXGI_FORMAT_R8G8B8A8_UNORM, lv, { w * 4 }, mipmapped);
+    return MakeTexture(w, h, GfxFormat::RGBA8, lv, mipmapped);
 }
 
 // Minimal DDS reader: BC1/BC2/BC3/BC7 (FourCC or DX10 header) and RGBA8, with mips.
-ID3D11ShaderResourceView* LoadDDS(const fs::path& path)
+GfxTexture* LoadDDS(const fs::path& path)
 {
+    // DXGI format numbers (a DDS file's DX10 header names its format by them)
+    enum : uint32_t { RGBA8 = 28, RGBA8_SRGB = 29, BC1 = 71, BC1_SRGB = 72, BC2 = 74, BC2_SRGB = 75, BC3 = 77, BC3_SRGB = 78,
+                      BGRA8 = 87, BC7 = 98, BC7_SRGB = 99 };
     std::ifstream f(path, std::ios::binary);
     std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     if (d.size() < 128 || memcmp(d.data(), "DDS ", 4) != 0) return nullptr;
@@ -135,32 +115,34 @@ ID3D11ShaderResourceView* LoadDDS(const fs::path& path)
     uint32_t h = u32(12), w = u32(16), mips = std::max(1u, u32(28));
     uint32_t pfFlags = u32(80), fourcc = u32(84), bpp = u32(88);
     size_t off = 128;
-    DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
+    uint32_t dxgi = 0;
     if (pfFlags & 4)
     {
-        if (fourcc == FOURCC('D', 'X', 'T', '1')) fmt = DXGI_FORMAT_BC1_UNORM;
-        else if (fourcc == FOURCC('D', 'X', 'T', '3')) fmt = DXGI_FORMAT_BC2_UNORM;
-        else if (fourcc == FOURCC('D', 'X', 'T', '5')) fmt = DXGI_FORMAT_BC3_UNORM;
+        if (fourcc == FOURCC('D', 'X', 'T', '1')) dxgi = BC1;
+        else if (fourcc == FOURCC('D', 'X', 'T', '3')) dxgi = BC2;
+        else if (fourcc == FOURCC('D', 'X', 'T', '5')) dxgi = BC3;
         else if (fourcc == FOURCC('D', 'X', '1', '0') && d.size() >= 148)
         {
-            fmt = (DXGI_FORMAT)u32(128);
+            dxgi = u32(128);
             off = 148;
         }
     }
     else if ((pfFlags & 0x40) && bpp == 32)
-        fmt = u32(92) == 0xFF ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
-    bool bc = false;
+        dxgi = u32(92) == 0xFF ? RGBA8 : BGRA8;
+    // (sRGB files are read as plain: the GX textures they replace aren't sRGB either)
+    GfxFormat fmt;
     uint32_t blockBytes = 0;
-    switch (fmt)
+    switch (dxgi)
     {
-    case DXGI_FORMAT_BC1_UNORM: case DXGI_FORMAT_BC1_UNORM_SRGB: bc = true; blockBytes = 8; break;
-    case DXGI_FORMAT_BC2_UNORM: case DXGI_FORMAT_BC3_UNORM: case DXGI_FORMAT_BC7_UNORM: case DXGI_FORMAT_BC7_UNORM_SRGB:
-    case DXGI_FORMAT_BC2_UNORM_SRGB: case DXGI_FORMAT_BC3_UNORM_SRGB: bc = true; blockBytes = 16; break;
-    case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: break;
+    case BC1: case BC1_SRGB: fmt = GfxFormat::BC1; blockBytes = 8; break;
+    case BC2: case BC2_SRGB: fmt = GfxFormat::BC2; blockBytes = 16; break;
+    case BC3: case BC3_SRGB: fmt = GfxFormat::BC3; blockBytes = 16; break;
+    case BC7: case BC7_SRGB: fmt = GfxFormat::BC7; blockBytes = 16; break;
+    case RGBA8: case RGBA8_SRGB: case BGRA8: fmt = GfxFormat::RGBA8; break;
     default: return nullptr;
     }
+    bool bc = blockBytes != 0;
     std::vector<std::vector<uint8_t>> lv;
-    std::vector<uint32_t> pitches;
     uint32_t lw = w, lh = h;
     for (uint32_t i = 0; i < mips; i++)
     {
@@ -169,13 +151,14 @@ ID3D11ShaderResourceView* LoadDDS(const fs::path& path)
         size_t size = (size_t)pitch * rows;
         if (off + size > d.size()) break;
         lv.emplace_back(d.begin() + off, d.begin() + off + size);
-        pitches.push_back(pitch);
+        if (dxgi == BGRA8)   // B, G, R, A -> R, G, B, A
+            for (size_t p = 0; p + 3 < lv.back().size(); p += 4) std::swap(lv.back()[p], lv.back()[p + 2]);
         off += size;
         lw = std::max(1u, lw / 2);
         lh = std::max(1u, lh / 2);
     }
     if (lv.empty()) return nullptr;
-    return MakeTexture(w, h, fmt, lv, pitches, false);
+    return MakeTexture(w, h, fmt, lv, false);
 }
 }   // namespace
 
@@ -242,8 +225,8 @@ static void MakeNames(const uint8_t* data, uint32_t dataSize, const uint8_t* tlu
         names[0] = std::format("{}_{}", base, fmt);
 }
 
-ID3D11ShaderResourceView* HiRes_Find(const uint8_t* data, uint32_t dataSize, const uint8_t* tlut, uint32_t tlutSize,
-                                     uint32_t fmt, uint32_t w, uint32_t h, bool mipmapped)
+GfxTexture* HiRes_Find(const uint8_t* data, uint32_t dataSize, const uint8_t* tlut, uint32_t tlutSize, uint32_t fmt, uint32_t w,
+                       uint32_t h, bool mipmapped)
 {
     std::string names[2];
     MakeNames(data, dataSize, tlut, tlutSize, fmt, w, h, mipmapped, names);
@@ -253,7 +236,7 @@ ID3D11ShaderResourceView* HiRes_Find(const uint8_t* data, uint32_t dataSize, con
         auto f = s_files.find(n);
         if (f == s_files.end()) continue;
         auto l = s_loaded.find(n);
-        ID3D11ShaderResourceView* srv;
+        GfxTexture* srv;
         if (l != s_loaded.end())
             srv = l->second;
         else
@@ -263,7 +246,7 @@ ID3D11ShaderResourceView* HiRes_Find(const uint8_t* data, uint32_t dataSize, con
             if (!srv) LOG_WARN("texture pack: failed to load {}", f->second.string());
             s_loaded[n] = srv;
         }
-        if (srv) srv->AddRef();
+        Gfx_AddRef(srv);
         return srv;
     }
     return nullptr;

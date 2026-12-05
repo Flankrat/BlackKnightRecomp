@@ -1,0 +1,672 @@
+// The Direct3D 11 backend of gfx.h (Windows; Linux through dxvk-native). What used to be
+// written straight into renderer.cpp: textures, state objects, buffers, shader compilation
+// with D3DCompile (vkd3d-shader's reimplementation under Wine/dxvk-native), drawing.
+// The device and swap chain are video.cpp's (g_device, g_ctx).
+#include "gfx.h"
+#include "dxbc_fixup.h"
+#include "shadergen.h"
+#include "vertex_loader.h"
+#include "video.h"
+#include "../log.h"
+
+#include <d3d11_1.h>
+#include <d3dcompiler.h>
+
+#include <algorithm>
+#include <cstring>
+#include <mutex>
+#include <unordered_map>
+
+namespace
+{
+struct D3DTexture : GfxTexture
+{
+    ID3D11Texture2D* tex = nullptr;
+    ID3D11ShaderResourceView* srv = nullptr;
+    ID3D11RenderTargetView* rtv = nullptr;   // GfxTex_RenderTarget
+    ID3D11DepthStencilView* dsv = nullptr;   // GfxTex_DepthTarget
+    ~D3DTexture() override
+    {
+        if (dsv) dsv->Release();
+        if (rtv) rtv->Release();
+        if (srv) srv->Release();
+        if (tex) tex->Release();
+    }
+};
+
+DXGI_FORMAT ToDxgi(GfxFormat f)
+{
+    switch (f)
+    {
+    case GfxFormat::RGBA8: return DXGI_FORMAT_R8G8B8A8_UNORM;
+    case GfxFormat::Depth32: return DXGI_FORMAT_R32_TYPELESS;   // views: D32_FLOAT / R32_FLOAT
+    case GfxFormat::R32F: return DXGI_FORMAT_R32_FLOAT;
+    case GfxFormat::BC1: return DXGI_FORMAT_BC1_UNORM;
+    case GfxFormat::BC2: return DXGI_FORMAT_BC2_UNORM;
+    case GfxFormat::BC3: return DXGI_FORMAT_BC3_UNORM;
+    case GfxFormat::BC7: return DXGI_FORMAT_BC7_UNORM;
+    }
+    return DXGI_FORMAT_R8G8B8A8_UNORM;
+}
+
+bool IsBC(GfxFormat f) { return f >= GfxFormat::BC1; }
+
+// bytes in one row of a level: 4 per pixel, or whole 4x4 blocks
+uint32_t RowPitch(GfxFormat f, uint32_t w)
+{
+    if (!IsBC(f)) return w * 4;
+    uint32_t blocks = std::max(1u, (w + 3) / 4);
+    return blocks * (f == GfxFormat::BC1 ? 8 : 16);
+}
+
+D3DTexture* D3D(GfxTexture* t) { return static_cast<D3DTexture*>(t); }
+
+// ------------------------------------------------------------ state objects, cached by description
+template <typename T>
+uint64_t HashOf(const T& v)
+{
+    uint64_t h = 0xcbf29ce484222325ull;
+    const uint8_t* p = (const uint8_t*)&v;
+    for (size_t i = 0; i < sizeof(T); i++) h = (h ^ p[i]) * 0x100000001B3ull;
+    return h;
+}
+
+std::unordered_map<uint64_t, ID3D11BlendState*> s_blends;
+std::unordered_map<uint64_t, ID3D11DepthStencilState*> s_depths;
+std::unordered_map<uint64_t, ID3D11RasterizerState*> s_rasters;
+std::unordered_map<uint64_t, ID3D11SamplerState*> s_samplers;
+ID3D11Device1* s_dev1 = nullptr;   // D3D11.1, for logic ops
+GfxCaps s_caps;
+
+D3D11_BLEND ToD3D(GfxBlendFactor f)
+{
+    switch (f)
+    {
+    case GfxBlendFactor::Zero: return D3D11_BLEND_ZERO;
+    case GfxBlendFactor::One: return D3D11_BLEND_ONE;
+    case GfxBlendFactor::SrcColor: return D3D11_BLEND_SRC_COLOR;
+    case GfxBlendFactor::InvSrcColor: return D3D11_BLEND_INV_SRC_COLOR;
+    case GfxBlendFactor::SrcAlpha: return D3D11_BLEND_SRC_ALPHA;
+    case GfxBlendFactor::InvSrcAlpha: return D3D11_BLEND_INV_SRC_ALPHA;
+    case GfxBlendFactor::DstColor: return D3D11_BLEND_DEST_COLOR;
+    case GfxBlendFactor::InvDstColor: return D3D11_BLEND_INV_DEST_COLOR;
+    case GfxBlendFactor::DstAlpha: return D3D11_BLEND_DEST_ALPHA;
+    case GfxBlendFactor::InvDstAlpha: return D3D11_BLEND_INV_DEST_ALPHA;
+    case GfxBlendFactor::Src1Alpha: return D3D11_BLEND_SRC1_ALPHA;
+    case GfxBlendFactor::InvSrc1Alpha: return D3D11_BLEND_INV_SRC1_ALPHA;
+    }
+    return D3D11_BLEND_ONE;
+}
+
+UINT8 ToD3DMask(uint8_t m)
+{
+    return (UINT8)(((m & GfxWrite_R) ? D3D11_COLOR_WRITE_ENABLE_RED : 0) | ((m & GfxWrite_G) ? D3D11_COLOR_WRITE_ENABLE_GREEN : 0) |
+                   ((m & GfxWrite_B) ? D3D11_COLOR_WRITE_ENABLE_BLUE : 0) | ((m & GfxWrite_A) ? D3D11_COLOR_WRITE_ENABLE_ALPHA : 0));
+}
+
+ID3D11BlendState* GetBlend(const GfxBlend& b)
+{
+    uint64_t key = HashOf(b);
+    if (auto it = s_blends.find(key); it != s_blends.end()) return it->second;
+    ID3D11BlendState* s = nullptr;
+    if (b.logicEnable && s_dev1)
+    {
+        // native logic ops (D3D11.1, UNORM targets); GX's order is D3D11's
+        D3D11_BLEND_DESC1 d1{};
+        auto& r1 = d1.RenderTarget[0];
+        r1.LogicOpEnable = TRUE;
+        r1.LogicOp = (D3D11_LOGIC_OP)(b.logicOp & 15);
+        r1.SrcBlend = r1.SrcBlendAlpha = D3D11_BLEND_ONE;
+        r1.DestBlend = r1.DestBlendAlpha = D3D11_BLEND_ZERO;
+        r1.BlendOp = r1.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        r1.RenderTargetWriteMask = ToD3DMask(b.writeMask);
+        ID3D11BlendState1* s1 = nullptr;
+        if (SUCCEEDED(s_dev1->CreateBlendState1(&d1, &s1))) s = s1;
+    }
+    if (!s)
+    {
+        D3D11_BLEND_DESC d{};
+        auto& rt = d.RenderTarget[0];
+        rt.RenderTargetWriteMask = ToD3DMask(b.writeMask);
+        if (b.enable)
+        {
+            rt.BlendEnable = TRUE;
+            rt.SrcBlend = ToD3D(b.srcColor);
+            rt.DestBlend = ToD3D(b.dstColor);
+            rt.BlendOp = b.colorOp == GfxBlendOp::RevSubtract ? D3D11_BLEND_OP_REV_SUBTRACT : D3D11_BLEND_OP_ADD;
+            rt.SrcBlendAlpha = ToD3D(b.srcAlpha);
+            rt.DestBlendAlpha = ToD3D(b.dstAlpha);
+            rt.BlendOpAlpha = b.alphaOp == GfxBlendOp::RevSubtract ? D3D11_BLEND_OP_REV_SUBTRACT : D3D11_BLEND_OP_ADD;
+        }
+        g_device->CreateBlendState(&d, &s);
+    }
+    s_blends[key] = s;
+    return s;
+}
+
+ID3D11DepthStencilState* GetDepth(const GfxDepth& z)
+{
+    uint64_t key = HashOf(z);
+    if (auto it = s_depths.find(key); it != s_depths.end()) return it->second;
+    static const D3D11_COMPARISON_FUNC funcs[8] = {
+        D3D11_COMPARISON_NEVER, D3D11_COMPARISON_LESS, D3D11_COMPARISON_EQUAL, D3D11_COMPARISON_LESS_EQUAL,
+        D3D11_COMPARISON_GREATER, D3D11_COMPARISON_NOT_EQUAL, D3D11_COMPARISON_GREATER_EQUAL, D3D11_COMPARISON_ALWAYS,
+    };
+    D3D11_DEPTH_STENCIL_DESC d{};
+    d.DepthEnable = z.test ? TRUE : FALSE;
+    d.DepthFunc = funcs[z.func & 7];
+    d.DepthWriteMask = z.write ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
+    ID3D11DepthStencilState* s = nullptr;
+    g_device->CreateDepthStencilState(&d, &s);
+    s_depths[key] = s;
+    return s;
+}
+
+ID3D11RasterizerState* GetRaster(GfxCull cull)
+{
+    uint64_t key = (uint64_t)cull;
+    if (auto it = s_rasters.find(key); it != s_rasters.end()) return it->second;
+    D3D11_RASTERIZER_DESC d{};
+    d.FillMode = D3D11_FILL_SOLID;
+    d.CullMode = cull == GfxCull::Back ? D3D11_CULL_BACK : cull == GfxCull::Front ? D3D11_CULL_FRONT : D3D11_CULL_NONE;
+    d.FrontCounterClockwise = FALSE;   // GX front faces are clockwise in screen space
+    d.ScissorEnable = TRUE;
+    d.DepthClipEnable = FALSE;
+    ID3D11RasterizerState* s = nullptr;
+    g_device->CreateRasterizerState(&d, &s);
+    s_rasters[key] = s;
+    return s;
+}
+
+ID3D11SamplerState* GetSampler(const GfxSampler& g)
+{
+    uint64_t key = HashOf(g);
+    if (auto it = s_samplers.find(key); it != s_samplers.end()) return it->second;
+    static const D3D11_TEXTURE_ADDRESS_MODE addr[3] = { D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_WRAP,
+                                                        D3D11_TEXTURE_ADDRESS_MIRROR };
+    D3D11_SAMPLER_DESC d{};
+    d.AddressU = addr[(int)g.u];
+    d.AddressV = addr[(int)g.v];
+    d.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    int f = (g.minLinear ? 0x10 : 0) | (g.magLinear ? 0x4 : 0) | (g.mipLinear ? 0x1 : 0);
+    d.Filter = (D3D11_FILTER)f;
+    if (g.anisotropy > 1 && g.minLinear && g.magLinear)
+    {
+        d.Filter = D3D11_FILTER_ANISOTROPIC;
+        d.MaxAnisotropy = std::min<UINT>(16, g.anisotropy);
+    }
+    d.MipLODBias = g.lodBias;
+    d.MinLOD = g.minLod;
+    d.MaxLOD = g.maxLod;
+    d.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    ID3D11SamplerState* s = nullptr;
+    g_device->CreateSamplerState(&d, &s);
+    s_samplers[key] = s;
+    return s;
+}
+
+// ------------------------------------------------------------ buffers
+ID3D11InputLayout* s_layout = nullptr;
+ID3D11Buffer* s_vb = nullptr;
+ID3D11Buffer* s_ib = nullptr;
+UINT s_vbCap = 0, s_ibCap = 0, s_vbPos = 0, s_ibPos = 0;
+ID3D11Buffer* s_vsCB = nullptr;   // sized for the largest constants seen
+ID3D11Buffer* s_psCB = nullptr;
+UINT s_vsCBSize = 0, s_psCBSize = 0;
+ID3D11Buffer* s_xfBuf = nullptr;
+ID3D11ShaderResourceView* s_xfSRV = nullptr;
+ID3D11ShaderResourceView* s_dummySRV = nullptr;   // unbound texture slots read white
+ID3D11RenderTargetView* s_curRTV = nullptr;
+ID3D11DepthStencilView* s_curDSV = nullptr;
+
+void EnsureCB(ID3D11Buffer*& cb, UINT& cap, UINT bytes)
+{
+    bytes = (bytes + 15) & ~15u;
+    if (cb && bytes <= cap) return;
+    if (cb) cb->Release();
+    D3D11_BUFFER_DESC bd{};
+    bd.Usage = D3D11_USAGE_DYNAMIC;
+    bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    bd.ByteWidth = bytes;
+    g_device->CreateBuffer(&bd, nullptr, &cb);
+    cap = bytes;
+}
+
+void UploadCB(ID3D11Buffer*& cb, UINT& cap, const void* data, uint32_t bytes)
+{
+    EnsureCB(cb, cap, bytes);
+    D3D11_MAPPED_SUBRESOURCE m;
+    g_ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
+    memcpy(m.pData, data, bytes);
+    g_ctx->Unmap(cb, 0);
+}
+
+void EnsureGeometryBuffers(uint32_t vbytes, uint32_t ibytes)
+{
+    if (vbytes > s_vbCap)
+    {
+        if (s_vb) s_vb->Release();
+        s_vbCap = std::max(vbytes, 32u << 20);
+        s_vbPos = s_vbCap;   // force a discard on first use
+        D3D11_BUFFER_DESC d{ s_vbCap, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+        g_device->CreateBuffer(&d, nullptr, &s_vb);
+    }
+    if (ibytes > s_ibCap)
+    {
+        if (s_ib) s_ib->Release();
+        s_ibCap = std::max(ibytes, 8u << 20);
+        s_ibPos = s_ibCap;
+        D3D11_BUFFER_DESC d{ s_ibCap, D3D11_USAGE_DYNAMIC, D3D11_BIND_INDEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+        g_device->CreateBuffer(&d, nullptr, &s_ib);
+    }
+}
+
+void BindDrawState(const GfxDraw& d, bool quad)
+{
+    ID3D11ShaderResourceView* srvs[8];
+    ID3D11SamplerState* samps[8];
+    for (int i = 0; i < 8; i++)
+    {
+        D3DTexture* t = i < (int)d.numTextures ? D3D(d.textures[i]) : nullptr;
+        srvs[i] = t && t->srv ? t->srv : s_dummySRV;
+        samps[i] = GetSampler(d.samplers[i]);
+    }
+    g_ctx->VSSetShader((ID3D11VertexShader*)d.vs, nullptr, 0);
+    g_ctx->PSSetShader((ID3D11PixelShader*)d.ps, nullptr, 0);
+    if (quad)
+    {
+        // the utility quad: one constant buffer for both stages
+        UploadCB(s_vsCB, s_vsCBSize, d.vsConstants, d.vsConstantsSize);
+        g_ctx->VSSetConstantBuffers(0, 1, &s_vsCB);
+        g_ctx->PSSetConstantBuffers(0, 1, &s_vsCB);
+    }
+    else
+    {
+        UploadCB(s_vsCB, s_vsCBSize, d.vsConstants, d.vsConstantsSize);
+        UploadCB(s_psCB, s_psCBSize, d.psConstants, d.psConstantsSize);
+        g_ctx->VSSetConstantBuffers(0, 1, &s_vsCB);
+        g_ctx->VSSetShaderResources(0, 1, &s_xfSRV);
+        g_ctx->PSSetConstantBuffers(0, 1, &s_psCB);
+    }
+    UINT n = std::max<UINT>(d.numTextures, quad ? 2 : 8);
+    g_ctx->PSSetShaderResources(0, n, srvs);
+    g_ctx->PSSetSamplers(0, n, samps);
+    g_ctx->RSSetState(GetRaster(d.cull));
+    g_ctx->OMSetBlendState(GetBlend(d.blend), nullptr, 0xFFFFFFFF);
+    g_ctx->OMSetDepthStencilState(GetDepth(d.depth), 0);
+    g_ctx->OMSetRenderTargets(1, &s_curRTV, s_curDSV);
+}
+}   // namespace
+
+// ------------------------------------------------------------ init
+const GfxCaps& Gfx_Caps() { return s_caps; }
+
+bool Gfx_Init()
+{
+    // logic ops: D3D11.1 with OutputMergerLogicOp (else the renderer approximates them)
+    D3D11_FEATURE_DATA_D3D11_OPTIONS opt{};
+    if (SUCCEEDED(g_device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS, &opt, sizeof(opt))) && opt.OutputMergerLogicOp)
+        g_device->QueryInterface(__uuidof(ID3D11Device1), (void**)&s_dev1);
+    s_caps.logicOp = s_dev1 != nullptr;
+    s_caps.bcTextures = true;
+
+    // The input layout of HostVertex, checked against a representative vertex shader (every
+    // generated vertex shader reads a subset of these elements)
+    VSKey k{};
+    k.components = VC_NRM | VC_COL0 | VC_COL1;
+    std::vector<uint8_t> code;
+    std::string error;
+    if (!Gfx_CompileShader(GfxStage::Vertex, GenerateVertexShader(k), "main", code, error))
+    {
+        LOG_ERROR("vertex layout shader: {}", error);
+        return false;
+    }
+    D3D11_INPUT_ELEMENT_DESC ie[] = {
+        { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(HostVertex, pos), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(HostVertex, nrm), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "BINORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(HostVertex, bin), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TANGENT", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(HostVertex, tan), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(HostVertex, col[0]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "COLOR", 1, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(HostVertex, col[1]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[0]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[1]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 2, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[2]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 3, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[3]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 4, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[4]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 5, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[5]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 6, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[6]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 7, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[7]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "BLENDINDICES", 0, DXGI_FORMAT_R32G32B32_UINT, 0, offsetof(HostVertex, mtx), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+    };
+    if (FAILED(g_device->CreateInputLayout(ie, (UINT)(sizeof(ie) / sizeof(ie[0])), code.data(), code.size(), &s_layout)))
+    {
+        LOG_ERROR("CreateInputLayout failed");
+        return false;
+    }
+
+    // the XF memory (0x680 floats), read by the vertex shaders as t0
+    D3D11_BUFFER_DESC xb{};
+    xb.ByteWidth = 0x680 * 4;
+    xb.Usage = D3D11_USAGE_DEFAULT;
+    xb.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    g_device->CreateBuffer(&xb, nullptr, &s_xfBuf);
+    D3D11_SHADER_RESOURCE_VIEW_DESC xs{};
+    xs.Format = DXGI_FORMAT_R32_FLOAT;
+    xs.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+    xs.Buffer.NumElements = 0x680;
+    g_device->CreateShaderResourceView(s_xfBuf, &xs, &s_xfSRV);
+
+    // a white 1x1 texture for unused slots
+    uint32_t white = 0xFFFFFFFF;
+    const void* lv[1] = { &white };
+    GfxTexture* dummy = Gfx_CreateTexture(1, 1, 1, GfxFormat::RGBA8, 0, lv);
+    s_dummySRV = D3D(dummy)->srv;
+    s_dummySRV->AddRef();
+    Gfx_Release(dummy);
+    return true;
+}
+
+// ------------------------------------------------------------ textures
+void Gfx_Release(GfxTexture* t)
+{
+    // (D3D11 keeps what the pipeline still uses alive itself: freed now)
+    if (t && t->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) delete t;
+}
+
+GfxTexture* Gfx_CreateTexture(uint32_t w, uint32_t h, uint32_t levels, GfxFormat format, uint32_t flags, const void* const* levelData)
+{
+    auto* t = new D3DTexture();
+    t->w = w;
+    t->h = h;
+    t->levels = levels;
+    t->format = format;
+    t->flags = flags;
+    bool genMips = flags & GfxTex_GenerateMips;
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = w;
+    td.Height = h;
+    td.MipLevels = genMips ? 0 : levels;
+    td.ArraySize = 1;
+    td.Format = ToDxgi(format);
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    if (flags & (GfxTex_RenderTarget | GfxTex_GenerateMips)) td.BindFlags |= D3D11_BIND_RENDER_TARGET;
+    if (flags & GfxTex_DepthTarget) td.BindFlags |= D3D11_BIND_DEPTH_STENCIL;
+    td.MiscFlags = genMips ? D3D11_RESOURCE_MISC_GENERATE_MIPS : 0;
+    std::vector<D3D11_SUBRESOURCE_DATA> init;
+    bool haveData = levelData && !genMips;
+    if (haveData)
+    {
+        init.resize(levels);
+        uint32_t lw = w;
+        for (uint32_t i = 0; i < levels; i++)
+        {
+            init[i].pSysMem = levelData[i];
+            init[i].SysMemPitch = RowPitch(format, lw);
+            lw = std::max(1u, lw / 2);
+        }
+    }
+    if (FAILED(g_device->CreateTexture2D(&td, haveData ? init.data() : nullptr, &t->tex)))
+    {
+        delete t;
+        return nullptr;
+    }
+    if (format == GfxFormat::Depth32)
+    {
+        D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};
+        dsv.Format = DXGI_FORMAT_D32_FLOAT;
+        dsv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+        if (flags & GfxTex_DepthTarget) g_device->CreateDepthStencilView(t->tex, &dsv, &t->dsv);
+        D3D11_SHADER_RESOURCE_VIEW_DESC srvd{};
+        srvd.Format = DXGI_FORMAT_R32_FLOAT;
+        srvd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        srvd.Texture2D.MipLevels = 1;
+        g_device->CreateShaderResourceView(t->tex, &srvd, &t->srv);
+    }
+    else
+    {
+        g_device->CreateShaderResourceView(t->tex, nullptr, &t->srv);
+        if (flags & GfxTex_RenderTarget) g_device->CreateRenderTargetView(t->tex, nullptr, &t->rtv);
+    }
+    if (genMips && levelData && levelData[0])
+    {
+        g_ctx->UpdateSubresource(t->tex, 0, nullptr, levelData[0], RowPitch(format, w), 0);
+        g_ctx->GenerateMips(t->srv);
+    }
+    return t;
+}
+
+void Gfx_UpdateTexture(GfxTexture* t, const void* data, uint32_t pitch)
+{
+    g_ctx->UpdateSubresource(D3D(t)->tex, 0, nullptr, data, pitch, 0);
+}
+
+void Gfx_CopyTexture(GfxTexture* dst, uint32_t dx, uint32_t dy, GfxTexture* src, uint32_t sx, uint32_t sy, uint32_t w, uint32_t h)
+{
+    // (a texture bound as the target can't be read: unbind first, as the old code did)
+    if (D3D(src)->rtv == s_curRTV || D3D(src)->dsv == s_curDSV) g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    if (dx == 0 && dy == 0 && sx == 0 && sy == 0 && w == src->w && h == src->h && w == dst->w && h == dst->h)
+        g_ctx->CopyResource(D3D(dst)->tex, D3D(src)->tex);
+    else
+    {
+        D3D11_BOX box{ sx, sy, 0, sx + w, sy + h, 1 };
+        g_ctx->CopySubresourceRegion(D3D(dst)->tex, 0, dx, dy, 0, D3D(src)->tex, 0, &box);
+    }
+}
+
+void Gfx_ClearColor(GfxTexture* t, const float rgba[4])
+{
+    if (D3D(t)->rtv) g_ctx->ClearRenderTargetView(D3D(t)->rtv, rgba);
+}
+
+void Gfx_ClearDepth(GfxTexture* t, float depth)
+{
+    if (D3D(t)->dsv) g_ctx->ClearDepthStencilView(D3D(t)->dsv, D3D11_CLEAR_DEPTH, depth, 0);
+}
+
+bool Gfx_ReadTexture(GfxTexture* t, std::vector<uint8_t>& out, uint32_t& pitch)
+{
+    D3D11_TEXTURE2D_DESC d;
+    D3D(t)->tex->GetDesc(&d);
+    D3D11_TEXTURE2D_DESC sd = d;
+    sd.MipLevels = 1;
+    sd.Usage = D3D11_USAGE_STAGING;
+    sd.BindFlags = 0;
+    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    sd.MiscFlags = 0;
+    ID3D11Texture2D* st = nullptr;
+    if (FAILED(g_device->CreateTexture2D(&sd, nullptr, &st))) return false;
+    D3D11_BOX box{ 0, 0, 0, d.Width, d.Height, 1 };
+    g_ctx->CopySubresourceRegion(st, 0, 0, 0, 0, D3D(t)->tex, 0, &box);
+    D3D11_MAPPED_SUBRESOURCE m;
+    bool ok = SUCCEEDED(g_ctx->Map(st, 0, D3D11_MAP_READ, 0, &m));
+    if (ok)
+    {
+        pitch = m.RowPitch;
+        out.assign((const uint8_t*)m.pData, (const uint8_t*)m.pData + (size_t)m.RowPitch * d.Height);
+        g_ctx->Unmap(st, 0);
+    }
+    st->Release();
+    return ok;
+}
+
+struct GfxReadback
+{
+    ID3D11Texture2D* stage = nullptr;
+    bool mapped = false;
+};
+
+GfxReadback* Gfx_CreateReadback(GfxFormat format, uint32_t w, uint32_t h)
+{
+    auto* r = new GfxReadback();
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = w;
+    td.Height = h;
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_STAGING;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    td.Format = ToDxgi(format);
+    g_device->CreateTexture2D(&td, nullptr, &r->stage);
+    return r;
+}
+
+void Gfx_StartReadback(GfxReadback* r, GfxTexture* src)
+{
+    if (r->stage) g_ctx->CopyResource(r->stage, D3D(src)->tex);
+}
+
+bool Gfx_MapReadback(GfxReadback* r, const uint8_t*& data, uint32_t& pitch)
+{
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (!r->stage || g_ctx->Map(r->stage, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m) != S_OK) return false;
+    data = (const uint8_t*)m.pData;
+    pitch = m.RowPitch;
+    r->mapped = true;
+    return true;
+}
+
+void Gfx_UnmapReadback(GfxReadback* r)
+{
+    if (r->mapped) g_ctx->Unmap(r->stage, 0);
+    r->mapped = false;
+}
+
+// ------------------------------------------------------------ shaders
+const char* Gfx_ShaderTag(GfxStage stage) { return stage == GfxStage::Vertex ? "vs_5_0" : "ps_5_0"; }
+
+bool Gfx_CompileShader(GfxStage stage, const std::string& hlsl, const char* entry, std::vector<uint8_t>& code, std::string& error)
+{
+    ID3DBlob* blob = nullptr;
+    ID3DBlob* err = nullptr;
+    HRESULT hr = D3DCompile(hlsl.data(), hlsl.size(), nullptr, nullptr, nullptr, entry, Gfx_ShaderTag(stage),
+                            D3DCOMPILE_OPTIMIZATION_LEVEL2 | D3DCOMPILE_IEEE_STRICTNESS, 0, &blob, &err);
+    if (FAILED(hr))
+    {
+        error = std::string(err ? (const char*)err->GetBufferPointer() : "(no message)") +
+                " (" + std::to_string((uint32_t)hr) + ")";
+        if (err) err->Release();
+        return false;
+    }
+    if (err) err->Release();
+    code.assign((const uint8_t*)blob->GetBufferPointer(), (const uint8_t*)blob->GetBufferPointer() + blob->GetBufferSize());
+    blob->Release();
+    return true;
+}
+
+// A DXBC blob is whole: "DXBC" and its total size (offset 24) equal to its size. A program
+// closed while writing one left a cut-off file (e.g. exactly 4096 bytes, one write buffer)
+// that D3D refused every run, so that shader never drew.
+bool Gfx_ShaderCodeValid(GfxStage, const std::vector<uint8_t>& code)
+{
+    if (code.size() < 32 || memcmp(code.data(), "DXBC", 4) != 0) return false;
+    uint32_t total;
+    memcpy(&total, code.data() + 24, 4);   // little-endian, as the file is
+    return total == code.size();
+}
+
+GfxShader* Gfx_CreateShader(GfxStage stage, std::vector<uint8_t>& code)
+{
+    // Wine's compiler declares pixel shader outputs before inputs, which DXVK 2.6.2 (Proton
+    // 10.0) mishandles with dual-source blending (wrong colours on blended draws). Microsoft's
+    // output is already in the other order and stays as it is. Applied to cached code too, for
+    // caches written by earlier versions under Wine.
+    static std::atomic<bool> logged{ false };
+    if (FixDxbcDeclarationOrder(code.data(), code.size()) && !logged.exchange(true))
+        LOG_INFO("shader: moved pixel shader output declarations after the inputs (Wine compiler output, for DXVK)");
+    HRESULT hr;
+    ID3D11DeviceChild* sh = nullptr;
+    if (stage == GfxStage::Vertex)
+        hr = g_device->CreateVertexShader(code.data(), code.size(), nullptr, (ID3D11VertexShader**)&sh);
+    else
+        hr = g_device->CreatePixelShader(code.data(), code.size(), nullptr, (ID3D11PixelShader**)&sh);
+    if (FAILED(hr))
+    {
+        static std::atomic<int> n{ 0 };
+        if (n++ < 20)
+            LOG_ERROR("Create{}Shader failed {:08x} ({} bytes of bytecode)", stage == GfxStage::Vertex ? "Vertex" : "Pixel",
+                      (uint32_t)hr, code.size());
+        return nullptr;
+    }
+    return (GfxShader*)sh;
+}
+
+// ------------------------------------------------------------ drawing
+void Gfx_SetRenderTarget(GfxTexture* color, GfxTexture* depth)
+{
+    s_curRTV = color ? D3D(color)->rtv : nullptr;
+    s_curDSV = depth ? D3D(depth)->dsv : nullptr;
+    g_ctx->OMSetRenderTargets(s_curRTV ? 1 : 0, &s_curRTV, s_curDSV);
+}
+
+void Gfx_SetViewport(float x, float y, float w, float h)
+{
+    D3D11_VIEWPORT vp{ x, y, w, h, 0.0f, 1.0f };
+    g_ctx->RSSetViewports(1, &vp);
+}
+
+void Gfx_SetScissor(int x0, int y0, int x1, int y1)
+{
+    D3D11_RECT r{ x0, y0, std::max(x0, x1), std::max(y0, y1) };
+    g_ctx->RSSetScissorRects(1, &r);
+}
+
+void Gfx_SetXFMemory(const void* xf, uint32_t)
+{
+    g_ctx->UpdateSubresource(s_xfBuf, 0, nullptr, xf, 0, 0);
+}
+
+void Gfx_DrawIndexed(const GfxDraw& d, const void* vertices, uint32_t vbytes, uint32_t stride, const uint32_t* indices, uint32_t count)
+{
+    uint32_t ibytes = count * 4;
+    EnsureGeometryBuffers(vbytes * 4, ibytes * 4);
+    // Ring buffers: append with NO_OVERWRITE, discard only when wrapping, so the driver does
+    // not have to rename a multi-megabyte buffer on every draw.
+    D3D11_MAPPED_SUBRESOURCE m;
+    UINT vbOffset = (s_vbPos + stride - 1) / stride * stride;
+    bool vbWrap = vbOffset + vbytes > s_vbCap;
+    if (vbWrap) vbOffset = 0;
+    g_ctx->Map(s_vb, 0, vbWrap ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m);
+    memcpy((uint8_t*)m.pData + vbOffset, vertices, vbytes);
+    g_ctx->Unmap(s_vb, 0);
+    s_vbPos = vbOffset + vbytes;
+    UINT ibOffset = s_ibPos;
+    bool ibWrap = ibOffset + ibytes > s_ibCap;
+    if (ibWrap) ibOffset = 0;
+    g_ctx->Map(s_ib, 0, ibWrap ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m);
+    memcpy((uint8_t*)m.pData + ibOffset, indices, ibytes);
+    g_ctx->Unmap(s_ib, 0);
+    s_ibPos = ibOffset + ibytes;
+
+    UINT offset = vbOffset;
+    g_ctx->IASetInputLayout(s_layout);
+    g_ctx->IASetVertexBuffers(0, 1, &s_vb, &stride, &offset);
+    g_ctx->IASetIndexBuffer(s_ib, DXGI_FORMAT_R32_UINT, ibOffset);
+    g_ctx->IASetPrimitiveTopology(d.topology == GfxTopology::Triangles ? D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST
+                                  : d.topology == GfxTopology::Lines   ? D3D11_PRIMITIVE_TOPOLOGY_LINELIST
+                                                                       : D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+    BindDrawState(d, false);
+    g_ctx->DrawIndexed(count, 0, 0);
+}
+
+void Gfx_DrawQuad(const GfxDraw& d)
+{
+    g_ctx->IASetInputLayout(nullptr);
+    g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    BindDrawState(d, true);
+    g_ctx->Draw(4, 0);
+    // (the sources of a copy may be drawn into next: unbound)
+    ID3D11ShaderResourceView* nulls[2] = { nullptr, nullptr };
+    g_ctx->PSSetShaderResources(0, 2, nulls);
+}
+
+void Gfx_Present(GfxTexture* t, float u0, float v0, float u1, float v1, int scale)
+{
+    Video_Present(D3D(t)->srv, u0, v0, u1, v1, scale);
+    // (Video_Present binds the back buffer: the next draws set their target again)
+    s_curRTV = nullptr;
+    s_curDSV = nullptr;
+}

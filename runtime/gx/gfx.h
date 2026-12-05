@@ -1,0 +1,176 @@
+#pragma once
+// The graphics API the GX renderer draws through (renderer.cpp, hires.cpp), so the same
+// renderer runs on several backends, as Dolphin's VideoCommon runs on its D3D11, Vulkan and
+// OpenGL backends through AbstractGfx/AbstractTexture/AbstractPipeline
+// (Source/Core/VideoCommon/AbstractGfx.h, AbstractTexture.h, AbstractPipeline.h in Dolphin).
+// Backends: gfx_d3d11.cpp (Windows, and Linux through dxvk-native) and, next, Vulkan
+// (Android, and Linux/Steam Deck without DXVK).
+//
+// Shaders stay HLSL everywhere (shadergen.cpp): D3D11 compiles them to DXBC, Vulkan to
+// SPIR-V with vkd3d-shader. Their resource slots are the ones every backend binds:
+//   vertex shader:  b0 constants, t0 the XF memory (0x680 floats)
+//   pixel shader:   b0 constants, t0-t7 textures, s0-s7 samplers (t1 the depth copy for EFB copies)
+// Everything here is called on the GPU (GX) thread, except Gfx_CompileShader and
+// Gfx_CreateShader, which shader worker threads call too.
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// ---------------------------------------------------------------- textures
+enum class GfxFormat : uint8_t
+{
+    RGBA8,     // R, G, B, A bytes (the decoded GX textures, the EFB, copies)
+    Depth32,   // 32-bit float depth target, sampled as one float (the EFB depth)
+    R32F,      // one float, sampled (a copy of the EFB depth)
+    BC1, BC2, BC3, BC7,   // texture pack .dds files (only where Gfx_Caps().bcTextures)
+};
+
+enum GfxTextureFlags : uint32_t
+{
+    GfxTex_RenderTarget = 1,   // drawn into (the EFB, EFB copies, the XFB)
+    GfxTex_DepthTarget = 2,    // the EFB depth
+    GfxTex_GenerateMips = 4,   // the levels below the first are made from it (texture packs)
+};
+
+// A texture: counted references, freed by the backend when the last goes (a backend that
+// draws ahead of the CPU frees it once the GPU is done with it).
+struct GfxTexture
+{
+    std::atomic<int> refs{ 1 };
+    uint32_t w = 0, h = 0, levels = 1;
+    GfxFormat format = GfxFormat::RGBA8;
+    uint32_t flags = 0;
+    virtual ~GfxTexture() = default;
+};
+inline void Gfx_AddRef(GfxTexture* t)
+{
+    if (t) t->refs.fetch_add(1, std::memory_order_relaxed);
+}
+void Gfx_Release(GfxTexture* t);   // nullptr: nothing
+
+// levelData: one pointer per level (nullptr: undefined contents), each level's rows packed
+// (pitch = the level's width * 4 for RGBA8; whole 4x4 blocks for BC)
+GfxTexture* Gfx_CreateTexture(uint32_t w, uint32_t h, uint32_t levels, GfxFormat format, uint32_t flags,
+                              const void* const* levelData = nullptr);
+// replaces level 0 (rows `pitch` bytes apart)
+void Gfx_UpdateTexture(GfxTexture* t, const void* data, uint32_t pitch);
+// copies a w x h rectangle of src's level 0 to dst's level 0 at (dx, dy); same format
+void Gfx_CopyTexture(GfxTexture* dst, uint32_t dx, uint32_t dy, GfxTexture* src, uint32_t sx, uint32_t sy, uint32_t w, uint32_t h);
+void Gfx_ClearColor(GfxTexture* t, const float rgba[4]);
+void Gfx_ClearDepth(GfxTexture* t, float depth);
+// Reads level 0 back now (waits for the GPU): rows `pitch` bytes apart. For captures and
+// screenshots, not per frame.
+bool Gfx_ReadTexture(GfxTexture* t, std::vector<uint8_t>& out, uint32_t& pitch);
+
+// An asynchronous read back (the EFB peeks): Start copies the texture into it; Map gives
+// the data without waiting once the GPU has done that, else false (try again later).
+struct GfxReadback;
+GfxReadback* Gfx_CreateReadback(GfxFormat format, uint32_t w, uint32_t h);
+void Gfx_StartReadback(GfxReadback* r, GfxTexture* src);
+bool Gfx_MapReadback(GfxReadback* r, const uint8_t*& data, uint32_t& pitch);
+void Gfx_UnmapReadback(GfxReadback* r);
+
+// ---------------------------------------------------------------- shaders
+enum class GfxStage : uint8_t { Vertex, Pixel };
+struct GfxShader;
+
+// The shader cache's name for a compiled shader of this backend and stage (part of the file
+// name, so each backend keeps its own: "vs_5_0" / "ps_5_0" for D3D11)
+const char* Gfx_ShaderTag(GfxStage stage);
+// HLSL (entry point `entry`) to this backend's shader code. Thread-safe.
+bool Gfx_CompileShader(GfxStage stage, const std::string& hlsl, const char* entry, std::vector<uint8_t>& code,
+                       std::string& error);
+// Whether code read from the cache is whole (a program closed while writing a file leaves a
+// cut-off one)
+bool Gfx_ShaderCodeValid(GfxStage stage, const std::vector<uint8_t>& code);
+// Thread-safe. nullptr: the backend refused the code (logged).
+GfxShader* Gfx_CreateShader(GfxStage stage, std::vector<uint8_t>& code);
+
+// ---------------------------------------------------------------- fixed-function state
+enum class GfxBlendFactor : uint8_t
+{
+    Zero, One, SrcColor, InvSrcColor, SrcAlpha, InvSrcAlpha, DstColor, InvDstColor, DstAlpha, InvDstAlpha,
+    Src1Alpha, InvSrc1Alpha,   // the pixel shader's second output (dual-source blending)
+};
+enum class GfxBlendOp : uint8_t { Add, RevSubtract };
+enum GfxWriteMask : uint8_t { GfxWrite_R = 1, GfxWrite_G = 2, GfxWrite_B = 4, GfxWrite_A = 8, GfxWrite_RGB = 7, GfxWrite_All = 15 };
+
+struct GfxBlend
+{
+    uint8_t enable = 0;
+    uint8_t logicEnable = 0;   // only where Gfx_Caps().logicOp
+    uint8_t logicOp = 3;       // GX order: clear, and, and reverse, copy, ... set (D3D11.1 / Vulkan order)
+    GfxBlendFactor srcColor = GfxBlendFactor::One, dstColor = GfxBlendFactor::Zero;
+    GfxBlendFactor srcAlpha = GfxBlendFactor::One, dstAlpha = GfxBlendFactor::Zero;
+    GfxBlendOp colorOp = GfxBlendOp::Add, alphaOp = GfxBlendOp::Add;
+    uint8_t writeMask = GfxWrite_All;
+};
+
+// compare functions in GX order (never, less, equal, lequal, greater, nequal, gequal, always)
+struct GfxDepth
+{
+    uint8_t test = 0, write = 0, func = 7;
+};
+
+enum class GfxCull : uint8_t { None, Back, Front };   // GX front faces are clockwise on screen
+
+enum class GfxAddress : uint8_t { Clamp, Wrap, Mirror };
+struct GfxSampler
+{
+    GfxAddress u = GfxAddress::Clamp, v = GfxAddress::Clamp;
+    uint8_t minLinear = 0, magLinear = 0, mipLinear = 0;
+    uint8_t anisotropy = 1;   // > 1: anisotropic (with min and mag linear)
+    float lodBias = 0, minLod = 0, maxLod = 0;   // maxLod 0: the first level only
+};
+
+struct GfxCaps
+{
+    bool logicOp = false;      // GfxBlend::logicEnable works
+    bool bcTextures = false;   // GfxFormat::BC* can be created
+};
+const GfxCaps& Gfx_Caps();
+
+// After the window and device exist (Video_Init): the backend's own objects
+bool Gfx_Init();
+
+// ---------------------------------------------------------------- drawing
+enum class GfxTopology : uint8_t { Triangles, Lines, Points, QuadStrip /* 4 vertices, no vertex buffer */ };
+
+// Everything one draw uses besides its vertices. Textures and constants are bound by the
+// call (the backend keeps the textures alive until the GPU has drawn).
+struct GfxDraw
+{
+    GfxShader* vs = nullptr;
+    GfxShader* ps = nullptr;
+    GfxTopology topology = GfxTopology::Triangles;
+    GfxBlend blend;
+    GfxDepth depth;
+    GfxCull cull = GfxCull::None;
+    const void* vsConstants = nullptr;   // b0 of the vertex shader
+    uint32_t vsConstantsSize = 0;
+    const void* psConstants = nullptr;   // b0 of the pixel shader
+    uint32_t psConstantsSize = 0;
+    uint32_t numTextures = 0;            // t0.. / s0..
+    GfxTexture* textures[8] = {};
+    GfxSampler samplers[8];
+};
+
+// Where draws go: a color target and an optional depth target, both GfxTex_*Target
+void Gfx_SetRenderTarget(GfxTexture* color, GfxTexture* depth);
+// in target pixels; depth range 0..1
+void Gfx_SetViewport(float x, float y, float w, float h);
+void Gfx_SetScissor(int x0, int y0, int x1, int y1);
+// the XF memory the vertex shaders read (t0), 0x680 floats; only when it changed
+void Gfx_SetXFMemory(const void* xf, uint32_t bytes);
+// A batch of GX vertices (HostVertex, vertex_loader.h) and 32-bit indices
+void Gfx_DrawIndexed(const GfxDraw& d, const void* vertices, uint32_t vertexBytes, uint32_t stride, const uint32_t* indices,
+                     uint32_t indexCount);
+// Four vertices made by the vertex shader from SV_VertexID (the utility quad); constants
+// in d.vsConstants go to both stages' b0
+void Gfx_DrawQuad(const GfxDraw& d);
+
+// ---------------------------------------------------------------- the window
+// Shows the region (u0, v0)-(u1, v1) of the texture in the window. scale: texture pixels per
+// game pixel (the internal resolution; 1 for an XFB the CPU wrote). Backend: video.cpp.
+void Gfx_Present(GfxTexture* t, float u0, float v0, float u1, float v1, int scale);

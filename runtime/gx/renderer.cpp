@@ -1,6 +1,6 @@
-// GX -> Direct3D 11 renderer.
+// GX -> GPU renderer, drawing through gfx.h (the D3D11 backend, gfx_d3d11.cpp; Vulkan next).
 #include "gx_state.h"
-#include "dxbc_fixup.h"
+#include "gfx.h"
 #include "shadergen.h"
 #include "texture_decode.h"
 #include "vertex_loader.h"
@@ -17,7 +17,6 @@
 #include <atomic>
 #include <cmath>
 #include <mutex>
-#include <d3d11_1.h>
 #include <filesystem>
 #include "../config.h"
 #include "video.h"
@@ -26,7 +25,8 @@
 #include "../log.h"
 #include "../platform/platform.h"
 
-#include <d3dcompiler.h>
+#include <cstring>
+#include <format>
 #include <unordered_map>
 #include <vector>
 
@@ -133,88 +133,64 @@ static std::filesystem::path ShaderCachePath(const std::string& src, const char*
 // Under Wine/Proton D3DCompile is a reimplementation (vkd3d-shader), which has rejected
 // generated shaders before: every draw was skipped, a black screen with audio playing.
 static std::atomic<int> s_shaderFailures{ 0 };
-static void LogShaderFailure(const char* target, HRESULT hr, ID3DBlob* err, const std::string& src)
+static void LogShaderFailure(const char* target, const std::string& error, const std::string& src)
 {
     int n = ++s_shaderFailures;
-    const char* msg = err ? (const char*)err->GetBufferPointer() : "(no message)";
     if (n == 1)
         LOG_ERROR("shader compilation failed: draws that need the shader are skipped (missing graphics or a black screen)");
     if (n <= 3)
-        LOG_ERROR("HLSL compile error {:08x} ({}):\n{}\n---- source ----\n{}", (uint32_t)hr, target, msg, src);
+        LOG_ERROR("HLSL compile error ({}):\n{}\n---- source ----\n{}", target, error, src);
     else if (n <= 100)
-        LOG_ERROR("HLSL compile error {:08x} ({}, failure {}): {}", (uint32_t)hr, target, n, msg);
-}
-
-// Wine's compiler declares pixel shader outputs before inputs, which DXVK 2.6.2 (Proton 10.0)
-// mishandles with dual-source blending (wrong colours on blended draws). Microsoft's output is
-// already in the other order and stays as it is. Applied to cached blobs too, for caches
-// written by earlier versions under Wine.
-static void FixDeclarationOrder(ID3DBlob* blob)
-{
-    static std::atomic<bool> logged{ false };
-    if (FixDxbcDeclarationOrder(blob->GetBufferPointer(), blob->GetBufferSize()) && !logged.exchange(true))
-        LOG_INFO("shader: moved pixel shader output declarations after the inputs (Wine compiler output, for DXVK)");
-}
-
-// A cached shader file is whole: "DXBC" and the total size in its header (offset 24) equal
-// to the file's size. A program closed while writing one left a cut-off file (e.g. exactly
-// 4096 bytes, one write buffer) that D3D refused every run, so that shader never drew.
-static bool BlobIsWhole(ID3DBlob* b)
-{
-    const uint8_t* p = (const uint8_t*)b->GetBufferPointer();
-    size_t n = b->GetBufferSize();
-    if (n < 32 || memcmp(p, "DXBC", 4) != 0) return false;
-    uint32_t total;
-    memcpy(&total, p + 24, 4);   // little-endian, as the file is
-    return total == n;
+        LOG_ERROR("HLSL compile error ({}, failure {}): {}", target, n, error);
 }
 
 // Writes a cache file whole or not at all: to <file>.tmp, then renamed over <file>.
-static void WriteCacheFile(const std::filesystem::path& path, ID3DBlob* blob)
+static void WriteCacheFile(const std::filesystem::path& path, const std::vector<uint8_t>& code)
 {
     std::filesystem::path tmp = path;
     tmp += L".tmp";
     if (FILE* f = _wfopen(tmp.c_str(), L"wb"))
     {
-        bool ok = fwrite(blob->GetBufferPointer(), 1, blob->GetBufferSize(), f) == blob->GetBufferSize();
+        bool ok = fwrite(code.data(), 1, code.size(), f) == code.size();
         ok = fclose(f) == 0 && ok;
         std::error_code ec;
         if (ok) std::filesystem::rename(tmp, path, ec);
     }
 }
 
-static ID3DBlob* CompileHLSL(const std::string& src, const char* target)
+// A shader's code from the cache (the user's, else the shipped one), if it is there and whole
+static bool LoadCachedCode(const std::string& src, GfxStage stage, std::vector<uint8_t>& code)
 {
-    ID3DBlob* blob = nullptr;
-    ID3DBlob* err = nullptr;
-    std::filesystem::path cachePath = ShaderCachePath(src, target);
-    if (FILE* f = OpenCacheFile(cachePath))
+    code.clear();
+    if (FILE* f = OpenCacheFile(ShaderCachePath(src, Gfx_ShaderTag(stage))))
     {
         fseek(f, 0, SEEK_END);
         long n = ftell(f);
         fseek(f, 0, SEEK_SET);
-        if (n > 0 && SUCCEEDED(D3DCreateBlob((SIZE_T)n, &blob)) && fread(blob->GetBufferPointer(), 1, n, f) == (size_t)n &&
-            BlobIsWhole(blob))
+        if (n > 0)
         {
-            fclose(f);
-            FixDeclarationOrder(blob);
-            return blob;
+            code.resize((size_t)n);
+            if (fread(code.data(), 1, (size_t)n, f) != (size_t)n) code.clear();
         }
-        if (blob) { blob->Release(); blob = nullptr; }
         fclose(f);
     }
-    HRESULT hr = D3DCompile(src.data(), src.size(), nullptr, nullptr, nullptr, "main", target,
-                            D3DCOMPILE_OPTIMIZATION_LEVEL2 | D3DCOMPILE_IEEE_STRICTNESS, 0, &blob, &err);
-    if (FAILED(hr))
+    // a cut-off file counts as none: the shader is compiled again and the file rewritten
+    if (!code.empty() && !Gfx_ShaderCodeValid(stage, code)) code.clear();
+    return !code.empty();
+}
+
+// A shader's code: from the cache, else compiled (and cached)
+static bool CompileHLSL(const std::string& src, GfxStage stage, std::vector<uint8_t>& code)
+{
+    if (LoadCachedCode(src, stage, code)) return true;
+    std::string error;
+    if (!Gfx_CompileShader(stage, src, "main", code, error))
     {
-        LogShaderFailure(target, hr, err, src);
-        if (err) err->Release();
-        return nullptr;
+        LogShaderFailure(Gfx_ShaderTag(stage), error, src);
+        return false;
     }
-    if (err) err->Release();
-    FixDeclarationOrder(blob);
-    WriteCacheFile(cachePath, blob);   // replaces a cut-off one too
-    return blob;
+    WriteCacheFile(ShaderCachePath(src, Gfx_ShaderTag(stage)), code);   // replaces a cut-off one too
+    return true;
 }
 
 static inline float AsFloat(uint32_t u)
@@ -226,44 +202,20 @@ static inline float AsFloat(uint32_t u)
 
 // ------------------------------------------------------------------ device objects
 static bool s_ready = false;
-static ID3D11Texture2D* s_efbColor = nullptr;
-static ID3D11RenderTargetView* s_efbRTV = nullptr;
-static ID3D11ShaderResourceView* s_efbSRV = nullptr;
-static ID3D11Texture2D* s_efbDepth = nullptr;
-static ID3D11DepthStencilView* s_efbDSV = nullptr;
-static ID3D11ShaderResourceView* s_efbDepthSRV = nullptr;
-static ID3D11Texture2D* s_efbColorCopy = nullptr;     // resolve target for sampling EFB during copies
-static ID3D11ShaderResourceView* s_efbColorCopySRV = nullptr;
-static ID3D11Texture2D* s_efbDepthCopy = nullptr;
-static ID3D11ShaderResourceView* s_efbDepthCopySRV = nullptr;
-static ID3D11InputLayout* s_layout = nullptr;
-static ID3D11Buffer* s_vb = nullptr;
-static ID3D11Buffer* s_ib = nullptr;
-static ID3D11Buffer* s_vsCB = nullptr;
-static ID3D11Buffer* s_psCB = nullptr;
-static ID3D11Buffer* s_xfBuf = nullptr;
-static ID3D11ShaderResourceView* s_xfSRV = nullptr;
-static ID3D11VertexShader* s_quadVS = nullptr;
-static ID3D11PixelShader* s_clearPS = nullptr;
-static ID3D11PixelShader* s_copyPS = nullptr;
-static ID3D11Buffer* s_utilCB = nullptr;
-static ID3D11SamplerState* s_pointClamp = nullptr;
-static ID3D11SamplerState* s_linearClamp = nullptr;
-static ID3D11Texture2D* s_dummyTex = nullptr;
-static ID3D11ShaderResourceView* s_dummySRV = nullptr;
-static uint32_t s_vbCap = 0, s_ibCap = 0;
+static GfxTexture* s_efbColor = nullptr;       // the EFB (internal resolution)
+static GfxTexture* s_efbDepth = nullptr;
+static GfxTexture* s_efbColorCopy = nullptr;   // snapshots for sampling the EFB during copies
+static GfxTexture* s_efbDepthCopy = nullptr;
+static GfxShader* s_quadVS = nullptr;
+static GfxShader* s_clearPS = nullptr;
+static GfxShader* s_copyPS = nullptr;
 static int s_scale = 3;
 
-static std::unordered_map<VSKey, ID3D11VertexShader*, KeyHash<VSKey>> s_vsCache;
-static std::unordered_map<PSKey, ID3D11PixelShader*, KeyHash<PSKey>> s_psCache;
+static std::unordered_map<VSKey, GfxShader*, KeyHash<VSKey>> s_vsCache;
+static std::unordered_map<PSKey, GfxShader*, KeyHash<PSKey>> s_psCache;
 extern bool g_asyncShaders;
 static void StartShaderWorkers();
 static void PreloadShaders();
-static std::unordered_map<uint64_t, ID3D11BlendState*> s_blendCache;
-static std::unordered_map<uint64_t, ID3D11DepthStencilState*> s_depthCache;
-static std::unordered_map<uint64_t, ID3D11RasterizerState*> s_rasterCache;
-static std::unordered_map<uint64_t, ID3D11SamplerState*> s_samplerCache;
-static ID3DBlob* s_vsBlobForLayout = nullptr;
 
 // ------------------------------------------------------------------ TMEM (palettes)
 static uint8_t s_tmem[1024 * 1024];
@@ -283,8 +235,7 @@ static std::vector<uint8_t> s_skip;
 // ------------------------------------------------------------------ textures
 struct TexEntry
 {
-    ID3D11Texture2D* tex = nullptr;
-    ID3D11ShaderResourceView* srv = nullptr;
+    GfxTexture* tex = nullptr;   // (one reference)
     uint32_t w = 0, h = 0;
     uint64_t hash = 0;
     uint32_t lastFrame = 0;
@@ -296,8 +247,7 @@ struct TexEntry
     uint32_t dataHashFrame = ~0u;
     // EFB copies read as a bigger texture than the copy (see PaddedCopy)
     uint32_t copySeq = 0;                 // which EFB copy wrote this entry last
-    ID3D11Texture2D* padTex = nullptr;    // the copy in the top-left corner of the bigger size
-    ID3D11ShaderResourceView* padSrv = nullptr;
+    GfxTexture* padTex = nullptr;         // the copy in the top-left corner of the bigger size
     uint32_t padW = 0, padH = 0, padSeq = 0;
 };
 static std::unordered_map<uint64_t, TexEntry> s_texCache;   // key: addr | fmt | w | h
@@ -307,42 +257,16 @@ static std::vector<uint32_t> s_decodeBuf;
 
 static void ReleaseTex(TexEntry& e)
 {
-    if (e.srv) e.srv->Release();
-    if (e.tex) e.tex->Release();
-    e.srv = nullptr;
+    Gfx_Release(e.tex);
     e.tex = nullptr;
-    if (e.padSrv) e.padSrv->Release();
-    if (e.padTex) e.padTex->Release();
-    e.padSrv = nullptr;
+    Gfx_Release(e.padTex);
     e.padTex = nullptr;
     e.padW = e.padH = 0;
 }
 
 static void CreateTexture(TexEntry& e, uint32_t w, uint32_t h, uint32_t levels, const uint32_t* const* data, bool renderTarget)
 {
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = w;
-    td.Height = h;
-    td.MipLevels = levels;
-    td.ArraySize = 1;
-    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_DEFAULT;
-    td.BindFlags = D3D11_BIND_SHADER_RESOURCE | (renderTarget ? D3D11_BIND_RENDER_TARGET : 0);
-    std::vector<D3D11_SUBRESOURCE_DATA> init(levels);
-    uint32_t lw = w, lh = h;
-    for (uint32_t i = 0; i < levels; i++)
-    {
-        if (data)
-        {
-            init[i].pSysMem = data[i];
-            init[i].SysMemPitch = lw * 4;
-        }
-        lw = std::max(1u, lw / 2);
-        lh = std::max(1u, lh / 2);
-    }
-    g_device->CreateTexture2D(&td, data ? init.data() : nullptr, &e.tex);
-    g_device->CreateShaderResourceView(e.tex, nullptr, &e.srv);
+    e.tex = Gfx_CreateTexture(w, h, levels, GfxFormat::RGBA8, renderTarget ? GfxTex_RenderTarget : 0, (const void* const*)data);
     e.w = w;
     e.h = h;
 }
@@ -356,26 +280,16 @@ static uint32_t s_copySeq = 0;   // counts EFB copies to textures
 // Handing out the bare copy stretched it over the whole texture (a 1.6x bigger ghost
 // image), so this keeps the copy in the top-left corner of a texture of the size read,
 // refreshed whenever the copy is redone.
-static ID3D11ShaderResourceView* PaddedCopy(TexEntry& e, uint32_t w, uint32_t h)
+static GfxTexture* PaddedCopy(TexEntry& e, uint32_t w, uint32_t h)
 {
     uint32_t pw = w * s_scale, ph = h * s_scale;
     if (!e.padTex || e.padW != pw || e.padH != ph)
     {
-        if (e.padSrv) e.padSrv->Release();
-        if (e.padTex) e.padTex->Release();
-        D3D11_TEXTURE2D_DESC td{};
-        td.Width = pw; td.Height = ph; td.MipLevels = 1; td.ArraySize = 1;
-        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        td.SampleDesc.Count = 1;
-        td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-        g_device->CreateTexture2D(&td, nullptr, &e.padTex);
-        g_device->CreateShaderResourceView(e.padTex, nullptr, &e.padSrv);
+        Gfx_Release(e.padTex);
+        e.padTex = Gfx_CreateTexture(pw, ph, 1, GfxFormat::RGBA8, GfxTex_RenderTarget);
         // the part outside the copy is whatever was in RAM; black is the usual case
-        ID3D11RenderTargetView* rtv = nullptr;
-        g_device->CreateRenderTargetView(e.padTex, nullptr, &rtv);
         const float zero[4] = { 0, 0, 0, 0 };
-        g_ctx->ClearRenderTargetView(rtv, zero);
-        rtv->Release();
+        Gfx_ClearColor(e.padTex, zero);
         e.padW = pw;
         e.padH = ph;
         e.padSeq = 0;
@@ -383,11 +297,10 @@ static ID3D11ShaderResourceView* PaddedCopy(TexEntry& e, uint32_t w, uint32_t h)
     if (e.padSeq != e.copySeq)
     {
         // copy the (scaled) EFB copy into the top-left corner, cut to the size read
-        D3D11_BOX box{ 0, 0, 0, std::min(e.w, pw), std::min(e.h, ph), 1 };
-        g_ctx->CopySubresourceRegion(e.padTex, 0, 0, 0, 0, e.tex, 0, &box);
+        Gfx_CopyTexture(e.padTex, 0, 0, e.tex, 0, 0, std::min(e.w, pw), std::min(e.h, ph));
         e.padSeq = e.copySeq;
     }
-    return e.padSrv;
+    return e.padTex;
 }
 
 // ------------------------------------------------------------------ init
@@ -457,137 +370,39 @@ float4 pscopy(V i) : SV_Target
 }
 )";
 
+// One of kQuadHLSL's entry points as a shader (the utility shaders aren't cached: tiny)
+static GfxShader* QuadShader(GfxStage stage, const char* entry)
+{
+    std::vector<uint8_t> code;
+    std::string error;
+    if (!Gfx_CompileShader(stage, kQuadHLSL, entry, code, error))
+    {
+        LOG_ERROR("util shader {}: {}", entry, error);
+        return nullptr;
+    }
+    return Gfx_CreateShader(stage, code);
+}
+
 static bool InitDevice()
 {
+    if (!Gfx_Init()) return false;
     s_scale = g_videoConfig.internalScale;
-    // EFB color
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = EFB_W * s_scale;
-    td.Height = EFB_H * s_scale;
-    td.MipLevels = 1;
-    td.ArraySize = 1;
-    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    td.SampleDesc.Count = 1;
-    td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    g_device->CreateTexture2D(&td, nullptr, &s_efbColor);
-    g_device->CreateRenderTargetView(s_efbColor, nullptr, &s_efbRTV);
-    g_device->CreateShaderResourceView(s_efbColor, nullptr, &s_efbSRV);
-    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    g_device->CreateTexture2D(&td, nullptr, &s_efbColorCopy);
-    g_device->CreateShaderResourceView(s_efbColorCopy, nullptr, &s_efbColorCopySRV);
-    // EFB depth
-    td.Format = DXGI_FORMAT_R32_TYPELESS;
-    td.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
-    g_device->CreateTexture2D(&td, nullptr, &s_efbDepth);
-    D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};
-    dsv.Format = DXGI_FORMAT_D32_FLOAT;
-    dsv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
-    g_device->CreateDepthStencilView(s_efbDepth, &dsv, &s_efbDSV);
-    D3D11_SHADER_RESOURCE_VIEW_DESC srvd{};
-    srvd.Format = DXGI_FORMAT_R32_FLOAT;
-    srvd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-    srvd.Texture2D.MipLevels = 1;
-    g_device->CreateShaderResourceView(s_efbDepth, &srvd, &s_efbDepthSRV);
-    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    g_device->CreateTexture2D(&td, nullptr, &s_efbDepthCopy);
-    g_device->CreateShaderResourceView(s_efbDepthCopy, &srvd, &s_efbDepthCopySRV);
+    uint32_t w = EFB_W * s_scale, h = EFB_H * s_scale;
+    // the EFB, and the snapshots EFB copies sample (a depth copy is sampled as one float)
+    s_efbColor = Gfx_CreateTexture(w, h, 1, GfxFormat::RGBA8, GfxTex_RenderTarget);
+    s_efbColorCopy = Gfx_CreateTexture(w, h, 1, GfxFormat::RGBA8, 0);
+    s_efbDepth = Gfx_CreateTexture(w, h, 1, GfxFormat::Depth32, GfxTex_DepthTarget);
+    s_efbDepthCopy = Gfx_CreateTexture(w, h, 1, GfxFormat::Depth32, 0);
+    if (!s_efbColor || !s_efbColorCopy || !s_efbDepth || !s_efbDepthCopy) return false;
 
-    // input layout from a representative vertex shader
-    VSKey k{};
-    k.components = VC_NRM | VC_COL0 | VC_COL1;
-    std::string vsrc = GenerateVertexShader(k);
-    s_vsBlobForLayout = CompileHLSL(vsrc, "vs_5_0");
-    if (!s_vsBlobForLayout) return false;
-    D3D11_INPUT_ELEMENT_DESC ie[] = {
-        { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(HostVertex, pos), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(HostVertex, nrm), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "BINORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(HostVertex, bin), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "TANGENT", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(HostVertex, tan), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(HostVertex, col[0]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "COLOR", 1, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(HostVertex, col[1]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[0]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[1]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "TEXCOORD", 2, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[2]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "TEXCOORD", 3, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[3]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "TEXCOORD", 4, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[4]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "TEXCOORD", 5, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[5]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "TEXCOORD", 6, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[6]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "TEXCOORD", 7, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(HostVertex, tex[7]), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "BLENDINDICES", 0, DXGI_FORMAT_R32G32B32_UINT, 0, offsetof(HostVertex, mtx), D3D11_INPUT_PER_VERTEX_DATA, 0 },
-    };
-    if (FAILED(g_device->CreateInputLayout(ie, _countof(ie), s_vsBlobForLayout->GetBufferPointer(), s_vsBlobForLayout->GetBufferSize(), &s_layout)))
-    {
-        LOG_ERROR("CreateInputLayout failed");
-        return false;
-    }
-
-    D3D11_BUFFER_DESC bd{};
-    bd.Usage = D3D11_USAGE_DYNAMIC;
-    bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-    bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-    bd.ByteWidth = (sizeof(VSConstants) + 15) & ~15u;
-    g_device->CreateBuffer(&bd, nullptr, &s_vsCB);
-    bd.ByteWidth = (sizeof(PSConstants) + 15) & ~15u;
-    g_device->CreateBuffer(&bd, nullptr, &s_psCB);
-    bd.ByteWidth = 80;
-    g_device->CreateBuffer(&bd, nullptr, &s_utilCB);
-
-    // XF memory buffer (0x680 floats)
-    D3D11_BUFFER_DESC xb{};
-    xb.ByteWidth = 0x680 * 4;
-    xb.Usage = D3D11_USAGE_DEFAULT;
-    xb.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    g_device->CreateBuffer(&xb, nullptr, &s_xfBuf);
-    D3D11_SHADER_RESOURCE_VIEW_DESC xs{};
-    xs.Format = DXGI_FORMAT_R32_FLOAT;
-    xs.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-    xs.Buffer.NumElements = 0x680;
-    g_device->CreateShaderResourceView(s_xfBuf, &xs, &s_xfSRV);
-
-    auto cvs = [&](const char* entry, const char* target) -> ID3DBlob* {
-        ID3DBlob* b = nullptr; ID3DBlob* e = nullptr;
-        if (FAILED(D3DCompile(kQuadHLSL, strlen(kQuadHLSL), nullptr, nullptr, nullptr, entry, target, 0, 0, &b, &e)))
-        {
-            LOG_ERROR("util shader: {}", e ? (const char*)e->GetBufferPointer() : "?");
-            return nullptr;
-        }
-        return b;
-    };
-    ID3DBlob* b = cvs("vsmain", "vs_5_0");
-    if (!b) return false;
-    g_device->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &s_quadVS);
-    b->Release();
-    b = cvs("psclear", "ps_5_0");
-    if (!b) return false;
-    g_device->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &s_clearPS);
-    b->Release();
-    b = cvs("pscopy", "ps_5_0");
-    if (!b) return false;
-    g_device->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &s_copyPS);
-    b->Release();
-
-    D3D11_SAMPLER_DESC sd{};
-    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
-    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    sd.MaxLOD = D3D11_FLOAT32_MAX;
-    g_device->CreateSamplerState(&sd, &s_pointClamp);
-    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-    g_device->CreateSamplerState(&sd, &s_linearClamp);
-
-    uint32_t white = 0xFFFFFFFF;
-    D3D11_TEXTURE2D_DESC dt{};
-    dt.Width = dt.Height = 1;
-    dt.MipLevels = dt.ArraySize = 1;
-    dt.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    dt.SampleDesc.Count = 1;
-    dt.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    D3D11_SUBRESOURCE_DATA di{ &white, 4, 4 };
-    g_device->CreateTexture2D(&dt, &di, &s_dummyTex);
-    g_device->CreateShaderResourceView(s_dummyTex, nullptr, &s_dummySRV);
+    s_quadVS = QuadShader(GfxStage::Vertex, "vsmain");
+    s_clearPS = QuadShader(GfxStage::Pixel, "psclear");
+    s_copyPS = QuadShader(GfxStage::Pixel, "pscopy");
+    if (!s_quadVS || !s_clearPS || !s_copyPS) return false;
 
     float clear[4] = { 0, 0, 0, 0 };
-    g_ctx->ClearRenderTargetView(s_efbRTV, clear);
-    g_ctx->ClearDepthStencilView(s_efbDSV, D3D11_CLEAR_DEPTH, 1.0f, 0);
+    Gfx_ClearColor(s_efbColor, clear);
+    Gfx_ClearDepth(s_efbDepth, 1.0f);
     return true;
 }
 
@@ -676,27 +491,6 @@ static void BuildPSKey(PSKey& k)
 // tens of milliseconds per shader, which hitched the game and its audio when entering
 // new areas. Shaders already on disk load synchronously (fast), and every key ever
 // seen is remembered so the whole set is created at startup.
-static ID3DBlob* LoadCachedBlob(const std::string& src, const char* target)
-{
-    std::filesystem::path cachePath = ShaderCachePath(src, target);
-    ID3DBlob* blob = nullptr;
-    if (FILE* f = OpenCacheFile(cachePath))
-    {
-        fseek(f, 0, SEEK_END);
-        long n = ftell(f);
-        fseek(f, 0, SEEK_SET);
-        // a cut-off file counts as none: the shader is compiled again and the file rewritten
-        if (n <= 0 || FAILED(D3DCreateBlob((SIZE_T)n, &blob)) || fread(blob->GetBufferPointer(), 1, n, f) != (size_t)n ||
-            !BlobIsWhole(blob))
-        {
-            if (blob) blob->Release();
-            blob = nullptr;
-        }
-        fclose(f);
-    }
-    return blob;
-}
-
 template <typename K>
 static void RememberKey(const char* file, const K& k)
 {
@@ -704,26 +498,8 @@ static void RememberKey(const char* file, const K& k)
     if (FILE* f = _wfopen(p.c_str(), L"ab")) { fwrite(&k, sizeof(K), 1, f); fclose(f); }
 }
 
-template <typename S>
-static S* CreateFromBlob(ID3DBlob* b)
-{
-    S* sh = nullptr;
-    HRESULT hr;
-    if constexpr (std::is_same_v<S, ID3D11VertexShader>) hr = g_device->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &sh);
-    else hr = g_device->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &sh);
-    if (FAILED(hr))
-    {
-        static std::atomic<int> n{ 0 };
-        if (n++ < 20)
-            LOG_ERROR("Create{}Shader failed {:08x} ({} bytes of bytecode)", std::is_same_v<S, ID3D11VertexShader> ? "Vertex" : "Pixel",
-                      (uint32_t)hr, b->GetBufferSize());
-        return nullptr;
-    }
-    return sh;
-}
-
-struct CompileJob { bool vs; std::string src; std::vector<uint8_t> key; };
-struct CompileDone { bool vs; std::vector<uint8_t> key; ID3D11DeviceChild* shader; };
+struct CompileJob { GfxStage stage; std::string src; std::vector<uint8_t> key; };
+struct CompileDone { GfxStage stage; std::vector<uint8_t> key; GfxShader* shader; };
 static std::mutex s_compileMutex;
 static std::condition_variable s_compileCv;
 static std::deque<CompileJob> s_compileJobs;
@@ -743,15 +519,11 @@ static void CompileWorker()
             j = std::move(s_compileJobs.front());
             s_compileJobs.pop_front();
         }
-        ID3D11DeviceChild* sh = nullptr;
-        if (ID3DBlob* b = CompileHLSL(j.src, j.vs ? "vs_5_0" : "ps_5_0"))
-        {
-            if (j.vs) sh = CreateFromBlob<ID3D11VertexShader>(b);
-            else sh = CreateFromBlob<ID3D11PixelShader>(b);
-            b->Release();
-        }
+        GfxShader* sh = nullptr;
+        std::vector<uint8_t> code;
+        if (CompileHLSL(j.src, j.stage, code)) sh = Gfx_CreateShader(j.stage, code);
         std::lock_guard lk(s_compileMutex);
-        s_compileDone.push_back({ j.vs, std::move(j.key), sh });
+        s_compileDone.push_back({ j.stage, std::move(j.key), sh });
     }
 }
 
@@ -765,8 +537,8 @@ static void CollectCompiledShaders()
     }
     for (auto& d : done)
     {
-        if (d.vs) { VSKey k; memcpy(&k, d.key.data(), sizeof(k)); s_vsCache[k] = (ID3D11VertexShader*)d.shader; }
-        else { PSKey k; memcpy(&k, d.key.data(), sizeof(k)); s_psCache[k] = (ID3D11PixelShader*)d.shader; }
+        if (d.stage == GfxStage::Vertex) { VSKey k; memcpy(&k, d.key.data(), sizeof(k)); s_vsCache[k] = d.shader; }
+        else { PSKey k; memcpy(&k, d.key.data(), sizeof(k)); s_psCache[k] = d.shader; }
         s_compilePending--;
     }
 }
@@ -778,9 +550,9 @@ static void StartShaderWorkers()
 }
 
 template <typename K>
-static void QueueCompile(bool vs, std::string src, const K& k)
+static void QueueCompile(GfxStage stage, std::string src, const K& k)
 {
-    CompileJob j{ vs, std::move(src), std::vector<uint8_t>((const uint8_t*)&k, (const uint8_t*)&k + sizeof(K)) };
+    CompileJob j{ stage, std::move(src), std::vector<uint8_t>((const uint8_t*)&k, (const uint8_t*)&k + sizeof(K)) };
     s_compilePending++;
     {
         std::lock_guard lk(s_compileMutex);
@@ -789,10 +561,11 @@ static void QueueCompile(bool vs, std::string src, const K& k)
     s_compileCv.notify_one();
 }
 
-// Creates every shader recorded in shadercache/*_keys.bin. Keys whose blob is missing
+// Creates every shader recorded in shadercache/*_keys.bin. Keys whose code is missing
 // (the generator changed, or a fresh key list) are compiled in the background.
-template <typename K, typename S>
-static int PreloadKind(const char* file, std::unordered_map<K, S*, KeyHash<K>>& cache, std::string (*gen)(const K&), const char* target)
+template <typename K>
+static int PreloadKind(const char* file, std::unordered_map<K, GfxShader*, KeyHash<K>>& cache, std::string (*gen)(const K&),
+                       GfxStage stage)
 {
     std::filesystem::path p = ShaderCacheDir() / file;
     std::vector<K> keys;
@@ -809,21 +582,20 @@ static int PreloadKind(const char* file, std::unordered_map<K, S*, KeyHash<K>>& 
     }
     if (!any) return 0;
     int n = 0, queued = 0;
+    std::vector<uint8_t> code;
     for (auto& key : keys)
     {
         std::string src = gen(key);
-        ID3DBlob* b = LoadCachedBlob(src, target);
-        if (!b)
+        if (!LoadCachedCode(src, stage, code))
         {
-            if (g_asyncShaders) { QueueCompile(std::is_same_v<S, ID3D11VertexShader>, std::move(src), key); queued++; }
+            if (g_asyncShaders) { QueueCompile(stage, std::move(src), key); queued++; }
             else cache.erase(key);   // compiled on first use
             continue;
         }
-        cache[key] = CreateFromBlob<S>(b);
-        b->Release();
+        cache[key] = Gfx_CreateShader(stage, code);
         n++;
     }
-    if (queued) LOG_INFO("shader cache: compiling {} {} shaders without a cached blob in the background", queued, target);
+    if (queued) LOG_INFO("shader cache: compiling {} {} shaders without cached code in the background", queued, Gfx_ShaderTag(stage));
     if (FILE* o = _wfopen(p.c_str(), L"wb"))   // rewrite without duplicates
     {
         for (auto& kv : cache) fwrite(&kv.first, sizeof(K), 1, o);
@@ -834,16 +606,16 @@ static int PreloadKind(const char* file, std::unordered_map<K, S*, KeyHash<K>>& 
 
 static void PreloadShaders()
 {
-    int nv = PreloadKind("vs_keys.bin", s_vsCache, &GenerateVertexShader, "vs_5_0");
-    int np = PreloadKind("ps_keys.bin", s_psCache, &GeneratePixelShader, "ps_5_0");
+    int nv = PreloadKind("vs_keys.bin", s_vsCache, &GenerateVertexShader, GfxStage::Vertex);
+    int np = PreloadKind("ps_keys.bin", s_psCache, &GeneratePixelShader, GfxStage::Pixel);
     if (nv || np) LOG_INFO("shader cache: preloaded {} vertex and {} pixel shaders", nv, np);
 }
 
-// --precompile-shaders <dir>: compiles every key in <dir>/*_keys.bin that has no blob yet,
+// --precompile-shaders <dir>: compiles every key in <dir>/*_keys.bin that has no code yet,
 // with no window or device. Packages ship this cache, so players never depend on the
 // system's HLSL compiler for the shaders it covers (Wine's differs from Microsoft's).
 template <typename K>
-static int PrecompileKind(const char* file, std::string (*gen)(const K&), const char* target, int& compiled)
+static int PrecompileKind(const char* file, std::string (*gen)(const K&), GfxStage stage, int& compiled)
 {
     std::filesystem::path p = ShaderCacheDir() / file;
     std::vector<K> keys;
@@ -865,10 +637,11 @@ static int PrecompileKind(const char* file, std::string (*gen)(const K&), const 
     std::atomic<size_t> next{ 0 };
     std::atomic<int> done{ 0 }, failed{ 0 };
     auto work = [&] {
+        std::vector<uint8_t> code;
         for (size_t i; (i = next++) < sources.size();)
         {
-            if (ID3DBlob* b = LoadCachedBlob(sources[i], target)) { b->Release(); continue; }
-            if (ID3DBlob* b = CompileHLSL(sources[i], target)) { b->Release(); done++; }
+            if (LoadCachedCode(sources[i], stage, code)) continue;
+            if (CompileHLSL(sources[i], stage, code)) done++;
             else failed++;
         }
     };
@@ -889,307 +662,213 @@ int Renderer_PrecompileShaders(const std::string& dir)
 {
     s_shaderCacheDir = dir;
     int compiled = 0;
-    int failed = PrecompileKind<VSKey>("vs_keys.bin", &GenerateVertexShader, "vs_5_0", compiled) +
-                 PrecompileKind<PSKey>("ps_keys.bin", &GeneratePixelShader, "ps_5_0", compiled);
+    int failed = PrecompileKind<VSKey>("vs_keys.bin", &GenerateVertexShader, GfxStage::Vertex, compiled) +
+                 PrecompileKind<PSKey>("ps_keys.bin", &GeneratePixelShader, GfxStage::Pixel, compiled);
     LOG_INFO("shader cache {}: {} shaders compiled, {} failed", ShaderCacheDir().string(), compiled, failed);
     return failed;
 }
 
-template <typename K, typename S>
-static S* GetShader(const K& k, std::unordered_map<K, S*, KeyHash<K>>& cache, std::string (*gen)(const K&), const char* target,
-                    const char* keyFile)
+template <typename K>
+static GfxShader* GetShader(const K& k, std::unordered_map<K, GfxShader*, KeyHash<K>>& cache, std::string (*gen)(const K&),
+                            GfxStage stage, const char* keyFile)
 {
     auto it = cache.find(k);
     if (it != cache.end()) return it->second;   // nullptr while compiling (or failed)
     std::string src = gen(k);
     RememberKey(keyFile, k);
-    if (ID3DBlob* b = LoadCachedBlob(src, target))
-    {
-        S* sh = CreateFromBlob<S>(b);
-        b->Release();
-        cache[k] = sh;
-        return sh;
-    }
+    std::vector<uint8_t> code;
+    if (LoadCachedCode(src, stage, code))
+        return cache[k] = Gfx_CreateShader(stage, code);
     if (!g_asyncShaders)
-    {
-        S* sh = nullptr;
-        if (ID3DBlob* b = CompileHLSL(src, target))
-        {
-            sh = CreateFromBlob<S>(b);
-            b->Release();
-        }
-        cache[k] = sh;
-        return sh;
-    }
+        return cache[k] = CompileHLSL(src, stage, code) ? Gfx_CreateShader(stage, code) : nullptr;
     cache[k] = nullptr;   // pending
-    QueueCompile(std::is_same_v<S, ID3D11VertexShader>, std::move(src), k);
+    QueueCompile(stage, std::move(src), k);
     return nullptr;
 }
 
-static ID3D11VertexShader* GetVS(const VSKey& k)
+static GfxShader* GetVS(const VSKey& k)
 {
     // consecutive draws usually share state: check the previous key before hashing
     static VSKey lastKey;
-    static ID3D11VertexShader* lastVS = nullptr;
+    static GfxShader* lastVS = nullptr;
     if (lastVS && memcmp(&k, &lastKey, sizeof(k)) == 0) return lastVS;
     CollectCompiledShaders();
-    ID3D11VertexShader* vs = GetShader(k, s_vsCache, &GenerateVertexShader, "vs_5_0", "vs_keys.bin");
+    GfxShader* vs = GetShader(k, s_vsCache, &GenerateVertexShader, GfxStage::Vertex, "vs_keys.bin");
     if (vs) { lastKey = k; lastVS = vs; }
     return vs;
 }
 
-static ID3D11PixelShader* GetPS(const PSKey& k)
+static GfxShader* GetPS(const PSKey& k)
 {
     static PSKey lastKey;
-    static ID3D11PixelShader* lastPS = nullptr;
+    static GfxShader* lastPS = nullptr;
     if (lastPS && memcmp(&k, &lastKey, sizeof(k)) == 0) return lastPS;
     CollectCompiledShaders();
-    ID3D11PixelShader* ps = GetShader(k, s_psCache, &GeneratePixelShader, "ps_5_0", "ps_keys.bin");
+    GfxShader* ps = GetShader(k, s_psCache, &GeneratePixelShader, GfxStage::Pixel, "ps_keys.bin");
     if (ps) { lastKey = k; lastPS = ps; }
     return ps;
 }
 
 // ------------------------------------------------------------------ fixed function state
-static ID3D11BlendState* GetBlendState()
+// GX's blend mode (BP 0x41) as a backend-neutral blend state
+static GfxBlend BuildBlend()
 {
     uint32_t bm = BP(0x41);
     {
         static std::unordered_map<uint32_t, int> seen;
         if (seen.size() < 20 && !seen.count(bm)) { seen[bm] = 1; LOG_DEBUG("blend mode {:06x} zmode {:02x} pe {:x}", bm, BP(0x40), BP(0x43)); }
     }
+    using F = GfxBlendFactor;
     uint32_t fmt = PixelFormat();
     bool hasAlpha = fmt == 1;   // RGBA6_Z24
-    uint64_t key = (uint64_t)(bm & 0xFFFF) | ((uint64_t)hasAlpha << 16);
-    auto it = s_blendCache.find(key);
-    if (it != s_blendCache.end()) return it->second;
-
-    D3D11_BLEND_DESC d{};
-    auto& rt = d.RenderTarget[0];
+    GfxBlend b;
     bool enable = bm & 1;
     bool logic = (bm >> 1) & 1;
     uint32_t dstF = (bm >> 5) & 7, srcF = (bm >> 8) & 7;
     bool sub = (bm >> 11) & 1;
     uint32_t logicMode = (bm >> 12) & 15;
-    rt.RenderTargetWriteMask = 0;
-    if ((bm >> 3) & 1) rt.RenderTargetWriteMask |= D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
-    if (((bm >> 4) & 1) && hasAlpha) rt.RenderTargetWriteMask |= D3D11_COLOR_WRITE_ENABLE_ALPHA;
-    auto srcColor = [&](uint32_t f) -> D3D11_BLEND {
+    b.writeMask = 0;
+    if ((bm >> 3) & 1) b.writeMask |= GfxWrite_RGB;
+    if (((bm >> 4) & 1) && hasAlpha) b.writeMask |= GfxWrite_A;
+    auto srcColor = [&](uint32_t f) -> F {
         switch (f)
         {
-        case 0: return D3D11_BLEND_ZERO;
-        case 1: return D3D11_BLEND_ONE;
-        case 2: return D3D11_BLEND_DEST_COLOR;
-        case 3: return D3D11_BLEND_INV_DEST_COLOR;
-        case 4: return D3D11_BLEND_SRC1_ALPHA;
-        case 5: return D3D11_BLEND_INV_SRC1_ALPHA;
-        case 6: return hasAlpha ? D3D11_BLEND_DEST_ALPHA : D3D11_BLEND_ONE;
-        default: return hasAlpha ? D3D11_BLEND_INV_DEST_ALPHA : D3D11_BLEND_ZERO;
+        case 0: return F::Zero;
+        case 1: return F::One;
+        case 2: return F::DstColor;
+        case 3: return F::InvDstColor;
+        case 4: return F::Src1Alpha;
+        case 5: return F::InvSrc1Alpha;
+        case 6: return hasAlpha ? F::DstAlpha : F::One;
+        default: return hasAlpha ? F::InvDstAlpha : F::Zero;
         }
     };
-    auto dstColor = [&](uint32_t f) -> D3D11_BLEND {
+    auto dstColor = [&](uint32_t f) -> F {
         switch (f)
         {
-        case 0: return D3D11_BLEND_ZERO;
-        case 1: return D3D11_BLEND_ONE;
-        case 2: return D3D11_BLEND_SRC_COLOR;
-        case 3: return D3D11_BLEND_INV_SRC_COLOR;
-        case 4: return D3D11_BLEND_SRC1_ALPHA;
-        case 5: return D3D11_BLEND_INV_SRC1_ALPHA;
-        case 6: return hasAlpha ? D3D11_BLEND_DEST_ALPHA : D3D11_BLEND_ONE;
-        default: return hasAlpha ? D3D11_BLEND_INV_DEST_ALPHA : D3D11_BLEND_ZERO;
+        case 0: return F::Zero;
+        case 1: return F::One;
+        case 2: return F::SrcColor;
+        case 3: return F::InvSrcColor;
+        case 4: return F::Src1Alpha;
+        case 5: return F::InvSrc1Alpha;
+        case 6: return hasAlpha ? F::DstAlpha : F::One;
+        default: return hasAlpha ? F::InvDstAlpha : F::Zero;
         }
     };
-    auto toAlpha = [](D3D11_BLEND b) -> D3D11_BLEND {
-        switch (b)
+    auto toAlpha = [](F f) -> F {
+        switch (f)
         {
-        case D3D11_BLEND_SRC_COLOR: return D3D11_BLEND_SRC_ALPHA;
-        case D3D11_BLEND_INV_SRC_COLOR: return D3D11_BLEND_INV_SRC_ALPHA;
-        case D3D11_BLEND_DEST_COLOR: return D3D11_BLEND_DEST_ALPHA;
-        case D3D11_BLEND_INV_DEST_COLOR: return D3D11_BLEND_INV_DEST_ALPHA;
-        default: return b;
+        case F::SrcColor: return F::SrcAlpha;
+        case F::InvSrcColor: return F::InvSrcAlpha;
+        case F::DstColor: return F::DstAlpha;
+        case F::InvDstColor: return F::InvDstAlpha;
+        default: return f;
         }
     };
     if (enable)
     {
-        rt.BlendEnable = TRUE;
+        b.enable = 1;
         if (sub)
         {
-            rt.SrcBlend = rt.DestBlend = D3D11_BLEND_ONE;
-            rt.BlendOp = D3D11_BLEND_OP_REV_SUBTRACT;
+            b.srcColor = b.dstColor = F::One;
+            b.colorOp = GfxBlendOp::RevSubtract;
         }
         else
         {
-            rt.SrcBlend = srcColor(srcF);
-            rt.DestBlend = dstColor(dstF);
-            rt.BlendOp = D3D11_BLEND_OP_ADD;
+            b.srcColor = srcColor(srcF);
+            b.dstColor = dstColor(dstF);
+            b.colorOp = GfxBlendOp::Add;
         }
-        rt.SrcBlendAlpha = toAlpha(rt.SrcBlend);
-        rt.DestBlendAlpha = toAlpha(rt.DestBlend);
-        rt.BlendOpAlpha = rt.BlendOp;
+        b.srcAlpha = toAlpha(b.srcColor);
+        b.dstAlpha = toAlpha(b.dstColor);
+        b.alphaOp = b.colorOp;
     }
-    else if (logic && rt.RenderTargetWriteMask)
+    else if (logic && b.writeMask)
     {
         // (only when color or alpha is written: with both updates off there is nothing to
         // combine, and the plain state below writes no color; e.g. Thousand-Year Door's
         // depth-only reset polygon has a logic op set)
-        // Native logic ops (D3D11.1, UNORM targets); otherwise Dolphin's approximation
-        static ID3D11Device1* dev1 = nullptr;
-        static bool queried = false;
-        if (!queried)
+        // Native logic ops where the backend has them; otherwise Dolphin's approximation
+        if (Gfx_Caps().logicOp)
         {
-            queried = true;
-            D3D11_FEATURE_DATA_D3D11_OPTIONS opt{};
-            if (SUCCEEDED(g_device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS, &opt, sizeof(opt))) && opt.OutputMergerLogicOp)
-                g_device->QueryInterface(__uuidof(ID3D11Device1), (void**)&dev1);
+            b.logicEnable = 1;
+            b.logicOp = (uint8_t)logicMode;
+            return b;
         }
-        if (dev1)
-        {
-            static const D3D11_LOGIC_OP kOps[16] = {
-                D3D11_LOGIC_OP_CLEAR, D3D11_LOGIC_OP_AND, D3D11_LOGIC_OP_AND_REVERSE, D3D11_LOGIC_OP_COPY,
-                D3D11_LOGIC_OP_AND_INVERTED, D3D11_LOGIC_OP_NOOP, D3D11_LOGIC_OP_XOR, D3D11_LOGIC_OP_OR,
-                D3D11_LOGIC_OP_NOR, D3D11_LOGIC_OP_EQUIV, D3D11_LOGIC_OP_INVERT, D3D11_LOGIC_OP_OR_REVERSE,
-                D3D11_LOGIC_OP_COPY_INVERTED, D3D11_LOGIC_OP_OR_INVERTED, D3D11_LOGIC_OP_NAND, D3D11_LOGIC_OP_SET,
-            };
-            D3D11_BLEND_DESC1 d1{};
-            auto& r1 = d1.RenderTarget[0];
-            r1.LogicOpEnable = TRUE;
-            r1.LogicOp = kOps[logicMode];
-            r1.SrcBlend = r1.SrcBlendAlpha = D3D11_BLEND_ONE;
-            r1.DestBlend = r1.DestBlendAlpha = D3D11_BLEND_ZERO;
-            r1.BlendOp = r1.BlendOpAlpha = D3D11_BLEND_OP_ADD;
-            r1.RenderTargetWriteMask = rt.RenderTargetWriteMask;
-            ID3D11BlendState1* s1 = nullptr;
-            if (SUCCEEDED(dev1->CreateBlendState1(&d1, &s1)))
-            {
-                s_blendCache[key] = s1;
-                return s1;
-            }
-        }
-        struct Approx { bool enable, sub; D3D11_BLEND src, dst; };
+        struct Approx { bool enable, sub; F src, dst; };
         static const Approx kApprox[16] = {
-            { false, false, D3D11_BLEND_ONE, D3D11_BLEND_ZERO },                       // clear
-            { true, false, D3D11_BLEND_DEST_COLOR, D3D11_BLEND_ZERO },                 // and
-            { true, true, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_COLOR },                // and reverse
-            { false, false, D3D11_BLEND_ONE, D3D11_BLEND_ZERO },                       // copy
-            { true, true, D3D11_BLEND_DEST_COLOR, D3D11_BLEND_ONE },                   // and inverted
-            { true, false, D3D11_BLEND_ZERO, D3D11_BLEND_ONE },                        // noop
-            { true, false, D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_INV_SRC_COLOR },    // xor
-            { true, false, D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_ONE },              // or
-            { true, false, D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_INV_SRC_COLOR },    // nor
-            { true, false, D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_ZERO },             // equiv
-            { true, false, D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_ZERO },             // invert
-            { true, false, D3D11_BLEND_ONE, D3D11_BLEND_INV_DEST_ALPHA },              // or reverse
-            { false, false, D3D11_BLEND_ONE, D3D11_BLEND_ZERO },                       // copy inverted
-            { true, false, D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_ONE },              // or inverted
-            { true, false, D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_INV_SRC_COLOR },    // nand
-            { false, false, D3D11_BLEND_ONE, D3D11_BLEND_ZERO },                       // set
+            { false, false, F::One, F::Zero },                 // clear
+            { true, false, F::DstColor, F::Zero },             // and
+            { true, true, F::One, F::InvSrcColor },            // and reverse
+            { false, false, F::One, F::Zero },                 // copy
+            { true, true, F::DstColor, F::One },               // and inverted
+            { true, false, F::Zero, F::One },                  // noop
+            { true, false, F::InvDstColor, F::InvSrcColor },   // xor
+            { true, false, F::InvDstColor, F::One },           // or
+            { true, false, F::InvDstColor, F::InvSrcColor },   // nor
+            { true, false, F::InvDstColor, F::Zero },          // equiv
+            { true, false, F::InvDstColor, F::Zero },          // invert
+            { true, false, F::One, F::InvDstAlpha },           // or reverse
+            { false, false, F::One, F::Zero },                 // copy inverted
+            { true, false, F::InvDstColor, F::One },           // or inverted
+            { true, false, F::InvDstColor, F::InvSrcColor },   // nand
+            { false, false, F::One, F::Zero },                 // set
         };
         const Approx& ap = kApprox[logicMode];
         if (ap.enable)
         {
-            rt.BlendEnable = TRUE;
-            rt.SrcBlend = ap.src;
-            rt.DestBlend = ap.dst;
-            rt.BlendOp = ap.sub ? D3D11_BLEND_OP_REV_SUBTRACT : D3D11_BLEND_OP_ADD;
-            rt.SrcBlendAlpha = toAlpha(ap.src);
-            rt.DestBlendAlpha = toAlpha(ap.dst);
-            rt.BlendOpAlpha = rt.BlendOp;
+            b.enable = 1;
+            b.srcColor = ap.src;
+            b.dstColor = ap.dst;
+            b.colorOp = ap.sub ? GfxBlendOp::RevSubtract : GfxBlendOp::Add;
+            b.srcAlpha = toAlpha(ap.src);
+            b.dstAlpha = toAlpha(ap.dst);
+            b.alphaOp = b.colorOp;
         }
     }
-    ID3D11BlendState* s = nullptr;
-    g_device->CreateBlendState(&d, &s);
-    s_blendCache[key] = s;
-    return s;
+    return b;
 }
 
 int g_dbgNoDepth = 0, g_dbgNoCull = 0;
-static ID3D11DepthStencilState* GetDepthState()
+static GfxDepth BuildDepth()
 {
     uint32_t zm = BP(0x40) & 0x1F;
     if (g_dbgNoDepth) zm &= ~1u;
-    auto it = s_depthCache.find(zm);
-    if (it != s_depthCache.end()) return it->second;
-    D3D11_DEPTH_STENCIL_DESC d{};
-    static const D3D11_COMPARISON_FUNC funcs[8] = {
-        D3D11_COMPARISON_NEVER, D3D11_COMPARISON_LESS, D3D11_COMPARISON_EQUAL, D3D11_COMPARISON_LESS_EQUAL,
-        D3D11_COMPARISON_GREATER, D3D11_COMPARISON_NOT_EQUAL, D3D11_COMPARISON_GREATER_EQUAL, D3D11_COMPARISON_ALWAYS,
-    };
+    GfxDepth z;
     if (zm & 1)
     {
-        d.DepthEnable = TRUE;
-        d.DepthFunc = funcs[(zm >> 1) & 7];
-        d.DepthWriteMask = (zm & 0x10) ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
+        z.test = 1;
+        z.func = (zm >> 1) & 7;
+        z.write = (zm & 0x10) ? 1 : 0;
     }
-    else
-    {
-        d.DepthEnable = FALSE;
-        d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
-        d.DepthFunc = D3D11_COMPARISON_ALWAYS;
-    }
-    ID3D11DepthStencilState* s = nullptr;
-    g_device->CreateDepthStencilState(&d, &s);
-    s_depthCache[zm] = s;
-    return s;
+    return z;   // (off: no test, no write)
 }
 
-static ID3D11RasterizerState* GetRasterState(uint32_t cull)
-{
-    auto it = s_rasterCache.find(cull);
-    if (it != s_rasterCache.end()) return it->second;
-    D3D11_RASTERIZER_DESC d{};
-    d.FillMode = D3D11_FILL_SOLID;
-    // GX: 1 = cull back (clockwise front), 2 = cull front
-    d.CullMode = cull == 1 ? D3D11_CULL_BACK : cull == 2 ? D3D11_CULL_FRONT : D3D11_CULL_NONE;
-    d.FrontCounterClockwise = FALSE;   // GX front faces are clockwise in screen space
-    d.ScissorEnable = TRUE;
-    d.DepthClipEnable = FALSE;
-    ID3D11RasterizerState* s = nullptr;
-    g_device->CreateRasterizerState(&d, &s);
-    s_rasterCache[cull] = s;
-    return s;
-}
+// GX cull mode: 1 = cull back (clockwise front), 2 = cull front
+static GfxCull ToCull(uint32_t cull) { return cull == 1 ? GfxCull::Back : cull == 2 ? GfxCull::Front : GfxCull::None; }
 
-// Settings changed (anisotropy): samplers are recreated on next use. Render thread only.
-void Renderer_ResetSamplers()
-{
-    for (auto& kv : s_samplerCache)
-        if (kv.second) kv.second->Release();
-    s_samplerCache.clear();
-}
+// Settings changed (anisotropy): samplers pick it up on their next use. Render thread only.
+void Renderer_ResetSamplers() {}
 
-static ID3D11SamplerState* GetSampler(uint32_t mode0, uint32_t mode1, bool hasMips)
+static GfxSampler BuildSampler(uint32_t mode0, uint32_t mode1, bool hasMips)
 {
-    uint64_t key = (uint64_t)mode0 | ((uint64_t)mode1 << 32);
-    if (!hasMips) key |= 1ull << 63;
-    auto it = s_samplerCache.find(key);
-    if (it != s_samplerCache.end()) return it->second;
-    D3D11_SAMPLER_DESC d{};
-    static const D3D11_TEXTURE_ADDRESS_MODE wrap[4] = { D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_WRAP, D3D11_TEXTURE_ADDRESS_MIRROR, D3D11_TEXTURE_ADDRESS_WRAP };
-    d.AddressU = wrap[mode0 & 3];
-    d.AddressV = wrap[(mode0 >> 2) & 3];
-    d.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    bool magLinear = (mode0 >> 4) & 1;
+    static const GfxAddress wrap[4] = { GfxAddress::Clamp, GfxAddress::Wrap, GfxAddress::Mirror, GfxAddress::Wrap };
+    GfxSampler d;
+    d.u = wrap[mode0 & 3];
+    d.v = wrap[(mode0 >> 2) & 3];
+    d.magLinear = (mode0 >> 4) & 1;
     uint32_t minF = (mode0 >> 5) & 7;
-    bool minLinear = minF >= 4;
-    bool mipLinear = (minF & 3) == 2;
+    d.minLinear = minF >= 4;
+    d.mipLinear = (minF & 3) == 2;
     bool useMips = hasMips && (minF & 3) != 0;
-    int f = (minLinear ? 0x10 : 0) | (magLinear ? 0x4 : 0) | (mipLinear ? 0x1 : 0);
-    d.Filter = (D3D11_FILTER)f;
     uint32_t aniso = 1u << ((mode0 >> 19) & 3);
     aniso = std::max<uint32_t>(aniso, (uint32_t)g_config.anisotropy);   // user override
-    if (aniso > 1 && minLinear && magLinear)
-    {
-        d.Filter = D3D11_FILTER_ANISOTROPIC;
-        d.MaxAnisotropy = std::min(16u, aniso);
-    }
-    d.MipLODBias = (float)(int8_t)((mode0 >> 9) & 0xFF) / 32.0f;
-    d.MinLOD = useMips ? (float)(mode1 & 0xFF) / 16.0f : 0.0f;
-    d.MaxLOD = useMips ? (float)((mode1 >> 8) & 0xFF) / 16.0f : 0.0f;
-    d.ComparisonFunc = D3D11_COMPARISON_NEVER;
-    ID3D11SamplerState* s = nullptr;
-    g_device->CreateSamplerState(&d, &s);
-    s_samplerCache[key] = s;
-    return s;
+    d.anisotropy = (uint8_t)std::min(16u, aniso);
+    d.lodBias = (float)(int8_t)((mode0 >> 9) & 0xFF) / 32.0f;
+    d.minLod = useMips ? (float)(mode1 & 0xFF) / 16.0f : 0.0f;
+    d.maxLod = useMips ? (float)((mode1 >> 8) & 0xFF) / 16.0f : 0.0f;
+    return d;
 }
 
 // ------------------------------------------------------------------ texture lookup
@@ -1199,9 +878,10 @@ static uint32_t TexReg(int map, uint32_t base03, uint32_t base47)
 }
 
 static bool Capturing();
-static void SaveTextureBMP(ID3D11Texture2D* tex, const char* path);
-static void ScreenshotIfAsked(ID3D11Texture2D* tex);
-static ID3D11ShaderResourceView* GetTexture(int map, uint32_t* outW, uint32_t* outH, bool* hasMips)
+static void SaveTextureBMP(GfxTexture* tex, const char* path);
+static void ScreenshotIfAsked(GfxTexture* tex);
+// The texture a map reads (no reference for the caller: the cache keeps it)
+static GfxTexture* GetTexture(int map, uint32_t* outW, uint32_t* outH, bool* hasMips)
 {
     uint32_t img0 = TexReg(map, 0x88, 0xA8);
     uint32_t img3 = TexReg(map, 0x94, 0xB4);
@@ -1226,7 +906,7 @@ static ID3D11ShaderResourceView* GetTexture(int map, uint32_t* outW, uint32_t* o
             e.hashedFrame = s_frame;
             // read as the size it was copied at, or as part of a bigger texture
             if (w * s_scale == e.w && h * s_scale == e.h)
-                return e.srv;
+                return e.tex;
             return PaddedCopy(e, w, h);
         }
         ReleaseTex(e);
@@ -1265,10 +945,10 @@ static ID3D11ShaderResourceView* GetTexture(int map, uint32_t* outW, uint32_t* o
     if (!isCI && !Capturing())
     {
         auto fast = s_texCache.find(key0);
-        if (fast != s_texCache.end() && fast->second.srv && fast->second.hashedFrame == s_frame)
+        if (fast != s_texCache.end() && fast->second.tex && fast->second.hashedFrame == s_frame)
         {
             *hasMips = levels > 1;
-            return fast->second.srv;
+            return fast->second.tex;
         }
     }
     uint32_t tlutOff = (tlutReg & 0x3FF) << 9;
@@ -1293,26 +973,26 @@ static ID3D11ShaderResourceView* GetTexture(int map, uint32_t* outW, uint32_t* o
     if (isCI) hash = Hash64(pal, std::min<uint32_t>(palSize, (uint32_t)sizeof(s_tmem) - (tlutOff & (sizeof(s_tmem) - 1))), hash) ^ tlutFmt;
 
     *hasMips = levels > 1;
-    if (e.srv && e.hash == hash && !Capturing())
+    if (e.tex && e.hash == hash && !Capturing())
     {
         e.lastFrame = s_frame;
         e.hashedFrame = s_frame;
-        return e.srv;
+        return e.tex;
     }
     ReleaseTex(e);
     if (HiRes_Enabled() && !Capturing())
     {
         uint32_t tOff = tlutOff & (sizeof(s_tmem) - 1);
-        if (ID3D11ShaderResourceView* hd = HiRes_Find(src, GXTex_Size(fmt, w, h), s_tmem + tOff, (uint32_t)sizeof(s_tmem) - tOff, fmt, w, h,
-                                                      ((mode0 >> 5) & 3) != 0))
+        if (GfxTexture* hd = HiRes_Find(src, GXTex_Size(fmt, w, h), s_tmem + tOff, (uint32_t)sizeof(s_tmem) - tOff, fmt, w, h,
+                                        ((mode0 >> 5) & 3) != 0))
         {
-            e.srv = hd;
+            e.tex = hd;   // (HiRes_Find's reference)
             e.w = w;
             e.h = h;
             e.hash = hash;
             e.lastFrame = s_frame;
             e.hashedFrame = s_frame;
-            return e.srv;
+            return e.tex;
         }
     }
     std::vector<std::vector<uint32_t>> lv(levels);
@@ -1363,7 +1043,7 @@ static ID3D11ShaderResourceView* GetTexture(int map, uint32_t* outW, uint32_t* o
     e.hash = hash;
     e.lastFrame = s_frame;
     e.hashedFrame = s_frame;
-    return e.srv;
+    return e.tex;
 }
 
 // ------------------------------------------------------------------ constants
@@ -1504,39 +1184,9 @@ static void CaptureLog(const std::string& line)
     if (s_capture) { fputs(line.c_str(), s_capture); fputc(10, s_capture); fflush(s_capture); }
 }
 
-template <typename T>
-static void UpdateCB(ID3D11Buffer* b, const T& data)
-{
-    D3D11_MAPPED_SUBRESOURCE m;
-    g_ctx->Map(b, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
-    memcpy(m.pData, &data, sizeof(T));
-    g_ctx->Unmap(b, 0);
-}
-
-static UINT s_vbPos = 0, s_ibPos = 0;
-static void EnsureBuffers(uint32_t vbytes, uint32_t ibytes)
-{
-    if (vbytes > s_vbCap)
-    {
-        if (s_vb) s_vb->Release();
-        s_vbCap = std::max(vbytes, 32u << 20);
-        s_vbPos = s_vbCap;   // force a discard on first use
-        D3D11_BUFFER_DESC d{ s_vbCap, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
-        g_device->CreateBuffer(&d, nullptr, &s_vb);
-    }
-    if (ibytes > s_ibCap)
-    {
-        if (s_ib) s_ib->Release();
-        s_ibCap = std::max(ibytes, 8u << 20);
-        s_ibPos = s_ibCap;
-        D3D11_BUFFER_DESC d{ s_ibCap, D3D11_USAGE_DYNAMIC, D3D11_BIND_INDEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
-        g_device->CreateBuffer(&d, nullptr, &s_ib);
-    }
-}
-
 static void SetEFBTarget()
 {
-    g_ctx->OMSetRenderTargets(1, &s_efbRTV, s_efbDSV);
+    Gfx_SetRenderTarget(s_efbColor, s_efbDepth);
 }
 
 // ------------------------------------------------------------------ flush
@@ -1626,8 +1276,8 @@ static void Flush()
     BuildVSKey(vk);
     PSKey pk;
     BuildPSKey(pk);
-    ID3D11VertexShader* vs = GetVS(vk);
-    ID3D11PixelShader* ps = GetPS(pk);
+    GfxShader* vs = GetVS(vk);
+    GfxShader* ps = GetPS(pk);
     if (!vs || !ps)
     {
         s_verts.clear();
@@ -1638,7 +1288,7 @@ static void Flush()
     // XF memory
     if (s_xfDirty)
     {
-        g_ctx->UpdateSubresource(s_xfBuf, 0, nullptr, g_gx.xfmem, 0, 0);
+        Gfx_SetXFMemory(g_gx.xfmem, 0x680 * 4);
         s_xfDirty = false;
     }
 
@@ -1657,7 +1307,6 @@ static void Flush()
     float flipX = 1.0f, flipY = 1.0f;
     if (vw < 0) { vx += vw; vw = -vw; flipX = -1.0f; }
     if (vh < 0) { vy += vh; vh = -vh; flipY = -1.0f; }
-    D3D11_VIEWPORT vp{ vx * s_scale, vy * s_scale, vw * s_scale, vh * s_scale, 0.0f, 1.0f };
     {
         static int logged = 0;
         if (logged < 6)
@@ -1668,40 +1317,35 @@ static void Flush()
                      AsFloat(pp[0]), AsFloat(pp[1]), AsFloat(pp[2]), AsFloat(pp[3]), AsFloat(pp[4]), AsFloat(pp[5]));
         }
     }
-    g_ctx->RSSetViewports(1, &vp);
+    Gfx_SetViewport(vx * s_scale, vy * s_scale, vw * s_scale, vh * s_scale);
 
     // scissor
     uint32_t tl = BP(0x20), br = BP(0x21);
     int sx0 = (int)((tl >> 12) & 0x7FF) - (int)xoff, sy0 = (int)(tl & 0x7FF) - (int)yoff;
     int sx1 = (int)((br >> 12) & 0x7FF) - (int)xoff + 1, sy1 = (int)(br & 0x7FF) - (int)yoff + 1;
-    D3D11_RECT sr{ std::max(0, sx0) * s_scale, std::max(0, sy0) * s_scale, std::min(EFB_W, sx1) * s_scale, std::min(EFB_H, sy1) * s_scale };
-    if (sr.right < sr.left) sr.right = sr.left;
-    if (sr.bottom < sr.top) sr.bottom = sr.top;
-    g_ctx->RSSetScissorRects(1, &sr);
+    Gfx_SetScissor(std::max(0, sx0) * s_scale, std::max(0, sy0) * s_scale, std::min(EFB_W, sx1) * s_scale,
+                   std::min(EFB_H, sy1) * s_scale);
     if (s_bboxActive)   // the game is measuring what it draws (GXClearBoundingBox)
         BBoxAddBatch(xOrig, yOrig, wd, ht, xoff, yoff, std::max(0, sx0), std::max(0, sy0), std::min(EFB_W, sx1), std::min(EFB_H, sy1));
 
     VSConstants vc;
     FillVSConstants(vc, &flipX, &flipY);
-    UpdateCB(s_vsCB, vc);
 
     // textures
     uint32_t texW[8] = { 1, 1, 1, 1, 1, 1, 1, 1 }, texH[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
-    ID3D11ShaderResourceView* srvs[8];
-    ID3D11SamplerState* samps[8];
-    for (int i = 0; i < 8; i++) { srvs[i] = s_dummySRV; samps[i] = s_pointClamp; }
-    // Holds a reference on each texture until the draw has bound them (the context then has
+    GfxDraw draw;
+    // Holds a reference on each texture until the draw has bound them (the backend then keeps
     // its own). A later map's GetTexture can release one an earlier map got: the same address
     // read with another palette (one cache entry) remakes the entry, and an EFB copy read at
     // two sizes remakes its padded texture.
     // The draw then bound a freed view, and the NVIDIA driver crashed on it in a worker thread
     // (Dragon Ball Z: Sagas, NFS Carbon, Teen Titans, Star Fox Assault).
-    struct SrvHold
+    struct TexHold
     {
-        ID3D11ShaderResourceView* p[8] = {};
-        void Keep(int i, ID3D11ShaderResourceView* v) { if (v) v->AddRef(); if (p[i]) p[i]->Release(); p[i] = v; }
-        ~SrvHold() { for (auto* v : p) if (v) v->Release(); }
-    } srvHold;
+        GfxTexture* p[8] = {};
+        void Keep(int i, GfxTexture* v) { Gfx_AddRef(v); Gfx_Release(p[i]); p[i] = v; }
+        ~TexHold() { for (auto* v : p) Gfx_Release(v); }
+    } texHold;
     uint32_t usedMaps = 0;
     for (uint32_t st = 0; st < pk.numTevStages; st++)
     {
@@ -1711,19 +1355,18 @@ static void Flush()
     for (uint32_t is = 0; is < pk.numIndStages; is++)
         usedMaps |= 1 << ((pk.indOrder >> (6 * is)) & 7);
     if (pk.numTexGens == 0) usedMaps = 0;
+    draw.numTextures = 8;
     for (int m = 0; m < 8; m++)
     {
-        if (!(usedMaps & (1 << m))) continue;
+        if (!(usedMaps & (1 << m))) continue;   // (unbound: the backend's white texture)
         bool mips;
-        srvs[m] = GetTexture(m, &texW[m], &texH[m], &mips);
-        if (!srvs[m]) srvs[m] = s_dummySRV;
-        srvHold.Keep(m, srvs[m]);
-        samps[m] = GetSampler(TexReg(m, 0x80, 0xA0), TexReg(m, 0x84, 0xA4), mips);
+        draw.textures[m] = GetTexture(m, &texW[m], &texH[m], &mips);
+        texHold.Keep(m, draw.textures[m]);
+        draw.samplers[m] = BuildSampler(TexReg(m, 0x80, 0xA0), TexReg(m, 0x84, 0xA4), mips);
     }
 
     PSConstants pc;
     FillPSConstants(pc, texW, texH);
-    UpdateCB(s_psCB, pc);
     if (Capturing())
         CaptureLog(std::format("  psconst fogF=({},{},{},{}) fogI=({},{},{},{}) depth=({},{}) range0=({},{},{},{})", pc.fogF[0], pc.fogF[1], pc.fogF[2], pc.fogF[3],
                                pc.fogI[0], pc.fogI[1], pc.fogI[2], pc.fogI[3], pc.depthParams[0], pc.depthParams[1], pc.fogRange[0][0], pc.fogRange[0][1],
@@ -1734,44 +1377,16 @@ static void Flush()
                                pc.alphaRef[0], pc.alphaRef[1], BP(0xF3), pc.colors[1][0], pc.colors[1][1], pc.colors[1][2], pc.colors[1][3],
                                BP(0xF4), BP(0xF5), BP(0x43), pc.zBias[0][0], pc.zBias[0][1], pc.zBias[0][2], pc.zBias[0][3]));
 
-    // geometry
-    uint32_t vbytes = (uint32_t)(s_verts.size() * sizeof(HostVertex));
-    uint32_t ibytes = (uint32_t)(s_indices.size() * 4);
-    EnsureBuffers(vbytes * 4, ibytes * 4);
-    // Ring buffers: append with NO_OVERWRITE, discard only when wrapping, so the
-    // driver does not have to rename a multi-megabyte buffer on every draw.
-    D3D11_MAPPED_SUBRESOURCE m;
-    UINT vbOffset = (s_vbPos + sizeof(HostVertex) - 1) / sizeof(HostVertex) * sizeof(HostVertex);
-    bool vbWrap = vbOffset + vbytes > s_vbCap;
-    if (vbWrap) vbOffset = 0;
-    g_ctx->Map(s_vb, 0, vbWrap ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m);
-    memcpy((uint8_t*)m.pData + vbOffset, s_verts.data(), vbytes);
-    g_ctx->Unmap(s_vb, 0);
-    s_vbPos = vbOffset + vbytes;
-    UINT ibOffset = s_ibPos;
-    bool ibWrap = ibOffset + ibytes > s_ibCap;
-    if (ibWrap) ibOffset = 0;
-    g_ctx->Map(s_ib, 0, ibWrap ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m);
-    memcpy((uint8_t*)m.pData + ibOffset, s_indices.data(), ibytes);
-    g_ctx->Unmap(s_ib, 0);
-    s_ibPos = ibOffset + ibytes;
-
-    UINT stride = sizeof(HostVertex), offset = vbOffset;
-    g_ctx->IASetInputLayout(s_layout);
-    g_ctx->IASetVertexBuffers(0, 1, &s_vb, &stride, &offset);
-    g_ctx->IASetIndexBuffer(s_ib, DXGI_FORMAT_R32_UINT, ibOffset);
-    g_ctx->IASetPrimitiveTopology(s_topo == Topo::Tri ? D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST
-                                  : s_topo == Topo::Line ? D3D11_PRIMITIVE_TOPOLOGY_LINELIST : D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
-    g_ctx->VSSetShader(vs, nullptr, 0);
-    g_ctx->VSSetConstantBuffers(0, 1, &s_vsCB);
-    g_ctx->VSSetShaderResources(0, 1, &s_xfSRV);
-    g_ctx->PSSetShader(ps, nullptr, 0);
-    g_ctx->PSSetConstantBuffers(0, 1, &s_psCB);
-    g_ctx->PSSetShaderResources(0, 8, srvs);
-    g_ctx->PSSetSamplers(0, 8, samps);
-    g_ctx->RSSetState(GetRasterState(s_topo == Topo::Tri && !g_dbgNoCull ? cull : 0));
-    g_ctx->OMSetBlendState(GetBlendState(), nullptr, 0xFFFFFFFF);
-    g_ctx->OMSetDepthStencilState(GetDepthState(), 0);
+    draw.vs = vs;
+    draw.ps = ps;
+    draw.topology = s_topo == Topo::Tri ? GfxTopology::Triangles : s_topo == Topo::Line ? GfxTopology::Lines : GfxTopology::Points;
+    draw.blend = BuildBlend();
+    draw.depth = BuildDepth();
+    draw.cull = ToCull(s_topo == Topo::Tri && !g_dbgNoCull ? cull : 0);
+    draw.vsConstants = &vc;
+    draw.vsConstantsSize = sizeof(vc);
+    draw.psConstants = &pc;
+    draw.psConstantsSize = sizeof(pc);
     SetEFBTarget();
     if (Capturing())
     {
@@ -1856,29 +1471,21 @@ static void Flush()
             pk.fogType, pk.alphaFunc, pk.pixelFormat, pk.colorComb[0], pk.alphaComb[0], pk.colorComb[1], pk.alphaComb[1], vx, vy, vw, vh,
             g_gx.xfregs[XF_PROJECTION + 6], vk.chan[0], vk.chan[2], t));
     }
-    g_ctx->DrawIndexed((UINT)s_indices.size(), 0, 0);
+    Gfx_DrawIndexed(draw, s_verts.data(), (uint32_t)(s_verts.size() * sizeof(HostVertex)), sizeof(HostVertex), s_indices.data(),
+                    (uint32_t)s_indices.size());
     s_drawCalls++;
     if (Capturing())
     {
         // the depth at the EFB's center after the draw (0 near .. 1 far), to see what a
         // draw left in the depth buffer
-        static ID3D11Texture2D* probe = nullptr;
-        if (!probe)
+        std::vector<uint8_t> px;
+        uint32_t pitch = 0;
+        if (Gfx_ReadTexture(s_efbDepth, px, pitch))
         {
-            D3D11_TEXTURE2D_DESC pd{ 1, 1, 1, 1, DXGI_FORMAT_R32_TYPELESS, { 1, 0 }, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0 };
-            g_device->CreateTexture2D(&pd, nullptr, &probe);
-        }
-        if (probe)
-        {
-            UINT cx = EFB_W / 2 * s_scale, cy = EFB_H / 2 * s_scale;
-            D3D11_BOX box{ cx, cy, 0, cx + 1, cy + 1, 1 };
-            g_ctx->CopySubresourceRegion(probe, 0, 0, 0, 0, s_efbDepth, 0, &box);
-            D3D11_MAPPED_SUBRESOURCE pm;
-            if (SUCCEEDED(g_ctx->Map(probe, 0, D3D11_MAP_READ, 0, &pm)))
-            {
-                CaptureLog(std::format("  depth@center={:.7f}", *(const float*)pm.pData));
-                g_ctx->Unmap(probe, 0);
-            }
+            size_t cx = EFB_W / 2 * s_scale, cy = EFB_H / 2 * s_scale;
+            float d;
+            memcpy(&d, px.data() + cy * pitch + cx * 4, 4);
+            CaptureLog(std::format("  depth@center={:.7f}", d));
         }
         static int step = 0;
         if (step < 12)
@@ -2020,47 +1627,36 @@ void Render_OnBP(uint32_t reg, uint32_t oldValue, uint32_t newValue)
 // ------------------------------------------------------------------ EFB copy / clear / present
 struct UtilCB { float rect[4]; float uv[4]; float color[4]; float params[4]; int32_t iparams[4]; };
 
-static void DrawQuad(ID3D11PixelShader* ps, const UtilCB& cb, ID3D11BlendState* bs, ID3D11DepthStencilState* ds)
+// The utility quad (clears, EFB copies) with these constants, color writes and depth
+// writes; srcs: the textures it samples (t0, t1) with a linear sampler
+static void DrawQuad(GfxShader* ps, const UtilCB& cb, uint8_t writeMask, bool depthWrite, GfxTexture* src0 = nullptr,
+                     GfxTexture* src1 = nullptr)
 {
-    UpdateCB(s_utilCB, cb);
-    g_ctx->IASetInputLayout(nullptr);
-    g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-    g_ctx->VSSetShader(s_quadVS, nullptr, 0);
-    g_ctx->VSSetConstantBuffers(0, 1, &s_utilCB);
-    g_ctx->PSSetShader(ps, nullptr, 0);
-    g_ctx->PSSetConstantBuffers(0, 1, &s_utilCB);
-    g_ctx->RSSetState(GetRasterState(0));
-    g_ctx->OMSetBlendState(bs, nullptr, 0xFFFFFFFF);
-    g_ctx->OMSetDepthStencilState(ds, 0);
-    g_ctx->Draw(4, 0);
+    GfxDraw d;
+    d.vs = s_quadVS;
+    d.ps = ps;
+    d.topology = GfxTopology::QuadStrip;
+    d.blend.writeMask = writeMask;
+    d.depth.test = depthWrite ? 1 : 0;   // (always passes: writes the clear depth)
+    d.depth.write = depthWrite ? 1 : 0;
+    d.depth.func = 7;
+    d.vsConstants = &cb;
+    d.vsConstantsSize = sizeof(cb);
+    if (src0)
+    {
+        d.numTextures = 2;
+        d.textures[0] = src0;
+        d.textures[1] = src1;
+        for (int i = 0; i < 2; i++) d.samplers[i].minLinear = d.samplers[i].magLinear = d.samplers[i].mipLinear = 1;
+    }
+    Gfx_DrawQuad(d);
 }
-
-static ID3D11BlendState* s_clearBS[4];
-static ID3D11DepthStencilState* s_clearDS[2];
 
 static void ClearEFB(int x0, int y0, int x1, int y1)
 {
     bool colorUpd = (BP(0x41) >> 3) & 1;
     bool alphaUpd = ((BP(0x41) >> 4) & 1) && PixelFormat() == 1;
     bool zUpd = (BP(0x40) >> 4) & 1;
-    if (!s_clearBS[0])
-    {
-        for (int i = 0; i < 4; i++)
-        {
-            D3D11_BLEND_DESC d{};
-            d.RenderTarget[0].RenderTargetWriteMask = ((i & 1) ? (D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE) : 0) |
-                                                      ((i & 2) ? D3D11_COLOR_WRITE_ENABLE_ALPHA : 0);
-            g_device->CreateBlendState(&d, &s_clearBS[i]);
-        }
-        for (int i = 0; i < 2; i++)
-        {
-            D3D11_DEPTH_STENCIL_DESC d{};
-            d.DepthEnable = i ? TRUE : FALSE;
-            d.DepthWriteMask = i ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
-            d.DepthFunc = D3D11_COMPARISON_ALWAYS;
-            g_device->CreateDepthStencilState(&d, &s_clearDS[i]);
-        }
-    }
     uint32_t ar = BP(0x4F), gb = BP(0x50);
     UtilCB cb{};
     cb.color[0] = (ar & 0xFF) / 255.0f;
@@ -2070,17 +1666,13 @@ static void ClearEFB(int x0, int y0, int x1, int y1)
     if (PixelFormat() != 1) cb.color[3] = 1.0f;
     cb.params[0] = (float)(BP(0x51) & 0xFFFFFF) / 16777216.0f;
     cb.rect[0] = -1; cb.rect[1] = 1; cb.rect[2] = 1; cb.rect[3] = -1;
-    D3D11_VIEWPORT vp{ 0, 0, (float)EFB_W * s_scale, (float)EFB_H * s_scale, 0, 1 };
-    g_ctx->RSSetViewports(1, &vp);
-    D3D11_RECT sr{ x0 * s_scale, y0 * s_scale, x1 * s_scale, y1 * s_scale };
-    g_ctx->RSSetScissorRects(1, &sr);
     SetEFBTarget();
-    int bsIdx = (colorUpd ? 1 : 0) | (alphaUpd ? 2 : 0);
-    if (PixelFormat() != 1 && colorUpd) bsIdx |= 2;   // keep alpha at 1 in formats without alpha
-    DrawQuad(s_clearPS, cb, s_clearBS[bsIdx], s_clearDS[zUpd ? 1 : 0]);
+    Gfx_SetViewport(0, 0, (float)EFB_W * s_scale, (float)EFB_H * s_scale);
+    Gfx_SetScissor(x0 * s_scale, y0 * s_scale, x1 * s_scale, y1 * s_scale);
+    uint8_t mask = (colorUpd ? GfxWrite_RGB : 0) | (alphaUpd ? GfxWrite_A : 0);
+    if (PixelFormat() != 1 && colorUpd) mask |= GfxWrite_A;   // keep alpha at 1 in formats without alpha
+    DrawQuad(s_clearPS, cb, mask, zUpd);
 }
-
-void Render_PresentXFB(ID3D11ShaderResourceView* srv, float u0, float v0, float u1, float v1);
 
 // Frames the player sees: a new display copy (or an XFB the CPU wrote) counts once per VI
 // field at most, which is all the screen can show. g_framesPresented counts every copy to
@@ -2100,91 +1692,61 @@ static void CountShown()
     }
 }
 
-static ID3D11Texture2D* s_xfbTex = nullptr;
-static ID3D11RenderTargetView* s_xfbRTV = nullptr;
-static ID3D11ShaderResourceView* s_xfbSRV = nullptr;
+static GfxTexture* s_xfbTex = nullptr;
 int g_screenshotEvery = 0;   // frames between automatic screenshots (0 = off)
 uint32_t g_screenshotStart = 0;
 
 // The screenshot hotkey (input/hotkeys.h): the frame just presented, at the internal
 // resolution, as a PNG in the game's screenshots folder (as Dolphin's Take Screenshot)
-static void ScreenshotIfAsked(ID3D11Texture2D* tex)
+static void ScreenshotIfAsked(GfxTexture* tex)
 {
     std::filesystem::path path;
     if (!tex || !Hotkeys_TakeScreenshot(path)) return;
-    D3D11_TEXTURE2D_DESC d;
-    tex->GetDesc(&d);
-    D3D11_TEXTURE2D_DESC sd = d;
-    sd.Usage = D3D11_USAGE_STAGING;
-    sd.BindFlags = 0;
-    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    sd.MiscFlags = 0;
-    ID3D11Texture2D* st = nullptr;
-    if (FAILED(g_device->CreateTexture2D(&sd, nullptr, &st))) return;
-    g_ctx->CopyResource(st, tex);
-    D3D11_MAPPED_SUBRESOURCE m;
-    if (SUCCEEDED(g_ctx->Map(st, 0, D3D11_MAP_READ, 0, &m)))
+    std::vector<uint8_t> data;
+    uint32_t pitch = 0;
+    if (!Gfx_ReadTexture(tex, data, pitch)) return;
+    // RGBA8 rows (the XFB textures are RGBA8), alpha made opaque
+    std::vector<uint32_t> px((size_t)tex->w * tex->h);
+    for (uint32_t y = 0; y < tex->h; y++)
     {
-        // RGBA8 rows (the XFB textures are R8G8B8A8), alpha made opaque
-        std::vector<uint32_t> px((size_t)d.Width * d.Height);
-        for (uint32_t y = 0; y < d.Height; y++)
-        {
-            const uint32_t* src = (const uint32_t*)((const uint8_t*)m.pData + (size_t)y * m.RowPitch);
-            for (uint32_t x = 0; x < d.Width; x++) px[(size_t)y * d.Width + x] = src[x] | 0xFF000000u;
-        }
-        g_ctx->Unmap(st, 0);
-        Image_Init();   // (the PNG writer, on this thread)
-        if (Image_SavePNG(path, d.Width, d.Height, px.data()))
-            LOG_INFO("screenshot: {}", path.string());
-        else
-            LOG_WARN("screenshot: cannot write {}", path.string());
+        const uint32_t* src = (const uint32_t*)(data.data() + (size_t)y * pitch);
+        for (uint32_t x = 0; x < tex->w; x++) px[(size_t)y * tex->w + x] = src[x] | 0xFF000000u;
     }
-    st->Release();
+    Image_Init();   // (the PNG writer, on this thread)
+    if (Image_SavePNG(path, tex->w, tex->h, px.data()))
+        LOG_INFO("screenshot: {}", path.string());
+    else
+        LOG_WARN("screenshot: cannot write {}", path.string());
 }
 
-static void SaveTextureBMP(ID3D11Texture2D* tex, const char* path)
+static void SaveTextureBMP(GfxTexture* tex, const char* path)
 {
-    D3D11_TEXTURE2D_DESC d;
-    tex->GetDesc(&d);
-    D3D11_TEXTURE2D_DESC sd = d;
-    sd.Usage = D3D11_USAGE_STAGING;
-    sd.BindFlags = 0;
-    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    sd.MiscFlags = 0;
-    ID3D11Texture2D* st = nullptr;
-    if (FAILED(g_device->CreateTexture2D(&sd, nullptr, &st))) return;
-    g_ctx->CopyResource(st, tex);
-    D3D11_MAPPED_SUBRESOURCE m;
-    if (SUCCEEDED(g_ctx->Map(st, 0, D3D11_MAP_READ, 0, &m)))
+    std::vector<uint8_t> data;
+    uint32_t pitch = 0;
+    if (!tex || !Gfx_ReadTexture(tex, data, pitch)) return;
+    // downscale 2x for smaller files
+    uint32_t w = tex->w / 2, h = tex->h / 2;
+    FILE* f = fopen(path, "wb");
+    if (!f) return;
+    uint32_t rowBytes = w * 3, pad = (4 - rowBytes % 4) % 4, img = (rowBytes + pad) * h;
+    uint8_t hdr[54] = { 'B', 'M' };
+    auto put32 = [&](int o, uint32_t v) { memcpy(hdr + o, &v, 4); };
+    put32(2, 54 + img); put32(10, 54); put32(14, 40); put32(18, w); put32(22, h);
+    hdr[26] = 1; hdr[28] = 24; put32(34, img);
+    fwrite(hdr, 1, 54, f);
+    std::vector<uint8_t> row(rowBytes + pad);
+    for (int y = (int)h - 1; y >= 0; y--)
     {
-        // downscale 2x for smaller files
-        uint32_t w = d.Width / 2, h = d.Height / 2;
-        FILE* f = nullptr;
-        if (!fopen_s(&f, path, "wb") && f)
+        const uint8_t* src = data.data() + (size_t)(y * 2) * pitch;
+        for (uint32_t x = 0; x < w; x++)
         {
-            uint32_t rowBytes = w * 3, pad = (4 - rowBytes % 4) % 4, img = (rowBytes + pad) * h;
-            uint8_t hdr[54] = { 'B', 'M' };
-            auto put32 = [&](int o, uint32_t v) { memcpy(hdr + o, &v, 4); };
-            put32(2, 54 + img); put32(10, 54); put32(14, 40); put32(18, w); put32(22, h);
-            hdr[26] = 1; hdr[28] = 24; put32(34, img);
-            fwrite(hdr, 1, 54, f);
-            std::vector<uint8_t> row(rowBytes + pad);
-            for (int y = (int)h - 1; y >= 0; y--)
-            {
-                const uint8_t* src = (const uint8_t*)m.pData + (size_t)(y * 2) * m.RowPitch;
-                for (uint32_t x = 0; x < w; x++)
-                {
-                    row[x * 3 + 0] = src[x * 8 + 2];
-                    row[x * 3 + 1] = src[x * 8 + 1];
-                    row[x * 3 + 2] = src[x * 8 + 0];
-                }
-                fwrite(row.data(), 1, row.size(), f);
-            }
-            fclose(f);
+            row[x * 3 + 0] = src[x * 8 + 2];
+            row[x * 3 + 1] = src[x * 8 + 1];
+            row[x * 3 + 2] = src[x * 8 + 0];
         }
-        g_ctx->Unmap(st, 0);
+        fwrite(row.data(), 1, row.size(), f);
     }
-    st->Release();
+    fclose(f);
 }
 
 // A frame the CPU wrote straight into the XFB in RAM, without an EFB copy: movie players
@@ -2193,9 +1755,7 @@ static void SaveTextureBMP(ID3D11Texture2D* tex, const char* path)
 // (Y0 U Y1 V per two pixels, BT.601 video range). Called by the VI (hw/vi.cpp) only when no
 // EFB-copy frame has come for a few frames and the RAM changed, so games that draw with the
 // GPU never come here.
-static ID3D11Texture2D* s_ramXfbTex = nullptr;
-static ID3D11ShaderResourceView* s_ramXfbSRV = nullptr;
-static uint32_t s_ramXfbW = 0, s_ramXfbH = 0;
+static GfxTexture* s_ramXfbTex = nullptr;
 std::unique_lock<std::mutex> GX_SyncGPU();
 
 void Render_PresentRamXFB(uint32_t addr, uint32_t w, uint32_t h)
@@ -2220,22 +1780,15 @@ void Render_PresentRamXFB(uint32_t addr, uint32_t w, uint32_t h)
                 rgba[(size_t)y * w + x + k] = r | (g << 8) | (b << 16) | 0xFF000000u;
             }
         }
-    if (!s_ramXfbTex || s_ramXfbW != w || s_ramXfbH != h)
+    if (!s_ramXfbTex || s_ramXfbTex->w != w || s_ramXfbTex->h != h)
     {
-        if (s_ramXfbSRV) s_ramXfbSRV->Release();
-        if (s_ramXfbTex) s_ramXfbTex->Release();
-        D3D11_TEXTURE2D_DESC d{};
-        d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1;
-        d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        d.SampleDesc.Count = 1;
-        d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        g_device->CreateTexture2D(&d, nullptr, &s_ramXfbTex);
-        g_device->CreateShaderResourceView(s_ramXfbTex, nullptr, &s_ramXfbSRV);
-        s_ramXfbW = w; s_ramXfbH = h;
+        Gfx_Release(s_ramXfbTex);
+        s_ramXfbTex = Gfx_CreateTexture(w, h, 1, GfxFormat::RGBA8, 0);
         LOG_INFO("GX: showing a frame the CPU wrote to the XFB at {:08x} ({}x{})", addr, w, h);
     }
-    g_ctx->UpdateSubresource(s_ramXfbTex, 0, nullptr, rgba.data(), w * 4, 0);
-    Video_Present(s_ramXfbSRV, 0, 0, 1, 1);
+    if (!s_ramXfbTex) return;
+    Gfx_UpdateTexture(s_ramXfbTex, rgba.data(), w * 4);
+    Gfx_Present(s_ramXfbTex, 0, 0, 1, 1, 1);
     g_framesPresented++;
     CountShown();
     Tas_OnPresent([](const char* path) { SaveTextureBMP(s_ramXfbTex, path); });
@@ -2255,9 +1808,9 @@ static void DoEFBCopy()
     uint32_t destAddr = GxRamAddr(BP(0x4B));
 
     // snapshot EFB for sampling
-    g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
-    g_ctx->CopyResource(s_efbColorCopy, s_efbColor);
-    g_ctx->CopyResource(s_efbDepthCopy, s_efbDepth);
+    Gfx_SetRenderTarget(nullptr, nullptr);
+    Gfx_CopyTexture(s_efbColorCopy, 0, 0, s_efbColor, 0, 0, s_efbColor->w, s_efbColor->h);
+    Gfx_CopyTexture(s_efbDepthCopy, 0, 0, s_efbDepth, 0, 0, s_efbDepth->w, s_efbDepth->h);
 
     float u0 = (float)sx / EFB_W, v0 = (float)sy / EFB_H, u1 = (float)(sx + sw) / EFB_W, v1 = (float)(sy + sh) / EFB_H;
 
@@ -2266,26 +1819,14 @@ static void DoEFBCopy()
     if (toXFB)
     {
         uint32_t w = sw * s_scale, h = sh * s_scale;
-        D3D11_TEXTURE2D_DESC td{};
-        if (s_xfbTex) s_xfbTex->GetDesc(&td);
-        if (!s_xfbTex || td.Width != w || td.Height != h)
+        if (!s_xfbTex || s_xfbTex->w != w || s_xfbTex->h != h)
         {
-            if (s_xfbSRV) s_xfbSRV->Release();
-            if (s_xfbRTV) s_xfbRTV->Release();
-            if (s_xfbTex) s_xfbTex->Release();
-            D3D11_TEXTURE2D_DESC d{};
-            d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1;
-            d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-            d.SampleDesc.Count = 1;
-            d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-            g_device->CreateTexture2D(&d, nullptr, &s_xfbTex);
-            g_device->CreateRenderTargetView(s_xfbTex, nullptr, &s_xfbRTV);
-            g_device->CreateShaderResourceView(s_xfbTex, nullptr, &s_xfbSRV);
+            Gfx_Release(s_xfbTex);
+            s_xfbTex = Gfx_CreateTexture(w, h, 1, GfxFormat::RGBA8, GfxTex_RenderTarget);
         }
-        D3D11_BOX box{ (UINT)(sx * s_scale), (UINT)(sy * s_scale), 0, (UINT)((sx + sw) * s_scale), (UINT)((sy + sh) * s_scale), 1 };
-        g_ctx->CopySubresourceRegion(s_xfbTex, 0, 0, 0, 0, s_efbColor, 0, &box);
+        Gfx_CopyTexture(s_xfbTex, 0, 0, s_efbColor, sx * s_scale, sy * s_scale, w, h);
         EFBPeek_FrameEnd();
-        Video_Present(s_xfbSRV, 0, 0, 1, 1, s_scale);   // (at the internal resolution)
+        Gfx_Present(s_xfbTex, 0, 0, 1, 1, s_scale);   // (at the internal resolution)
         g_framesPresented++;
         CountShown();
         if (g_screenshotEvery && g_framesPresented >= g_screenshotStart && (g_framesPresented % g_screenshotEvery) == 0)
@@ -2335,13 +1876,9 @@ static void DoEFBCopy()
             ReleaseTex(e);
             CreateTexture(e, rw, rh, 1, nullptr, true);
         }
-        ID3D11RenderTargetView* rtv = nullptr;
-        g_device->CreateRenderTargetView(e.tex, nullptr, &rtv);
-        g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
-        D3D11_VIEWPORT vp{ 0, 0, (float)rw, (float)rh, 0, 1 };
-        g_ctx->RSSetViewports(1, &vp);
-        D3D11_RECT sr{ 0, 0, (LONG)rw, (LONG)rh };
-        g_ctx->RSSetScissorRects(1, &sr);
+        Gfx_SetRenderTarget(e.tex, nullptr);
+        Gfx_SetViewport(0, 0, (float)rw, (float)rh);
+        Gfx_SetScissor(0, 0, (int)rw, (int)rh);
         UtilCB cb{};
         cb.rect[0] = -1; cb.rect[1] = 1; cb.rect[2] = 1; cb.rect[3] = -1;
         cb.uv[0] = u0; cb.uv[1] = v0; cb.uv[2] = u1; cb.uv[3] = v1;
@@ -2351,14 +1888,7 @@ static void DoEFBCopy()
         cb.iparams[1] = intensity && fmt < 4 ? 1 : 0;
         cb.iparams[2] = depthSrc ? 1 : 0;
         cb.iparams[3] = half ? 1 : 0;
-        ID3D11ShaderResourceView* srvs[2] = { s_efbColorCopySRV, s_efbDepthCopySRV };
-        g_ctx->PSSetShaderResources(0, 2, srvs);
-        g_ctx->PSSetSamplers(0, 1, half ? &s_linearClamp : &s_linearClamp);
-        if (!s_clearBS[0]) ClearEFB(0, 0, 0, 0);   // creates helper states
-        DrawQuad(s_copyPS, cb, s_clearBS[3], s_clearDS[0]);
-        ID3D11ShaderResourceView* nulls[2] = { nullptr, nullptr };
-        g_ctx->PSSetShaderResources(0, 2, nulls);
-        rtv->Release();
+        DrawQuad(s_copyPS, cb, GfxWrite_All, false, s_efbColorCopy, s_efbDepthCopy);
         // remember the RAM content so later CPU-side uploads invalidate the copy
         static const uint32_t bppTable[16] = { 4, 8, 8, 16, 16, 16, 32, 8, 8, 8, 8, 16, 16, 16, 16, 16 };
         e.ramSize = std::max<uint32_t>(32, tw * th * bppTable[fmt & 15] / 8);
@@ -2392,17 +1922,18 @@ static void DoEFBCopy()
 static std::mutex s_peekMutex;
 static std::vector<uint32_t> s_peekDepth, s_peekColor;
 static std::atomic<int> s_peekIdleFrames{ 1000 };   // frames since the last peek
-static ID3D11Texture2D* s_peekStage[2][2];          // [slot][0 color, 1 depth]
+static GfxReadback* s_peekStage[2][2];              // [slot][0 color, 1 depth]
 static bool s_peekPending[2];
 static int s_peekSlot = 0;
 
 static bool PeekReadback(int slot)
 {
-    D3D11_MAPPED_SUBRESOURCE mc, md;
-    if (g_ctx->Map(s_peekStage[slot][0], 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mc) != S_OK) return false;
-    if (g_ctx->Map(s_peekStage[slot][1], 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &md) != S_OK)
+    const uint8_t *cdata, *ddata;
+    uint32_t cpitch, dpitch;
+    if (!Gfx_MapReadback(s_peekStage[slot][0], cdata, cpitch)) return false;
+    if (!Gfx_MapReadback(s_peekStage[slot][1], ddata, dpitch))
     {
-        g_ctx->Unmap(s_peekStage[slot][0], 0);
+        Gfx_UnmapReadback(s_peekStage[slot][0]);
         return false;
     }
     {
@@ -2412,8 +1943,8 @@ static bool PeekReadback(int slot)
         for (uint32_t y = 0; y < EFB_H; y++)
         {
             size_t sy = (size_t)(y * s_scale + s_scale / 2);
-            const uint32_t* crow = (const uint32_t*)((const uint8_t*)mc.pData + sy * mc.RowPitch);
-            const float* drow = (const float*)((const uint8_t*)md.pData + sy * md.RowPitch);
+            const uint32_t* crow = (const uint32_t*)(cdata + sy * cpitch);
+            const float* drow = (const float*)(ddata + sy * dpitch);
             for (uint32_t x = 0; x < EFB_W; x++)
             {
                 uint32_t sx = x * s_scale + s_scale / 2;
@@ -2422,8 +1953,8 @@ static bool PeekReadback(int slot)
             }
         }
     }
-    g_ctx->Unmap(s_peekStage[slot][0], 0);
-    g_ctx->Unmap(s_peekStage[slot][1], 0);
+    Gfx_UnmapReadback(s_peekStage[slot][0]);
+    Gfx_UnmapReadback(s_peekStage[slot][1]);
     return true;
 }
 
@@ -2432,30 +1963,18 @@ static void EFBPeek_FrameEnd()
 {
     if (s_peekIdleFrames.fetch_add(1) > 120) return;   // the game is not peeking: no cost
     if (!s_peekStage[0][0])
-    {
-        D3D11_TEXTURE2D_DESC td{};
-        td.Width = EFB_W * s_scale;
-        td.Height = EFB_H * s_scale;
-        td.MipLevels = 1;
-        td.ArraySize = 1;
-        td.SampleDesc.Count = 1;
-        td.Usage = D3D11_USAGE_STAGING;
-        td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         for (int i = 0; i < 2; i++)
         {
-            td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-            g_device->CreateTexture2D(&td, nullptr, &s_peekStage[i][0]);
-            td.Format = DXGI_FORMAT_R32_TYPELESS;
-            g_device->CreateTexture2D(&td, nullptr, &s_peekStage[i][1]);
+            s_peekStage[i][0] = Gfx_CreateReadback(GfxFormat::RGBA8, EFB_W * s_scale, EFB_H * s_scale);
+            s_peekStage[i][1] = Gfx_CreateReadback(GfxFormat::Depth32, EFB_W * s_scale, EFB_H * s_scale);
         }
-    }
     Flush();
     int prev = s_peekSlot ^ 1;
     if (s_peekPending[prev] && PeekReadback(prev)) s_peekPending[prev] = false;
     if (!s_peekPending[s_peekSlot])
     {
-        g_ctx->CopyResource(s_peekStage[s_peekSlot][0], s_efbColor);
-        g_ctx->CopyResource(s_peekStage[s_peekSlot][1], s_efbDepth);
+        Gfx_StartReadback(s_peekStage[s_peekSlot][0], s_efbColor);
+        Gfx_StartReadback(s_peekStage[s_peekSlot][1], s_efbDepth);
         s_peekPending[s_peekSlot] = true;
     }
     s_peekSlot ^= 1;
