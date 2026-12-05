@@ -938,6 +938,9 @@ void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
     if (hub && ImGui::BeginMenu("Tools"))
     {
         if (ImGui::MenuItem("Build all games...", nullptr, false, !st.verifying)) OpenBuildAll(st);
+        // the game being played: its command stream and RAM saved for playback without it
+        // (gx/fifo_record.h; RecompArch --fifo-play <file> plays one)
+        if (ImGui::MenuItem("Start/Stop FIFO Recording", nullptr, false, HubGame_Running())) HubGame_Send("fifo-record");
         ImGui::EndMenu();
     }
     if (hub && ImGui::BeginMenu("View"))

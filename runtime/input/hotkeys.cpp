@@ -5,6 +5,7 @@
 #include "gamepad.h"
 #include "../config.h"
 #include "../game_folder.h"
+#include "../gx/fifo_record.h"
 #include "../gx/video.h"
 #include "../log.h"
 #include "../platform/platform.h"
@@ -22,6 +23,21 @@ namespace
 {
 std::string s_gameId;
 std::atomic<bool> s_shot{ false };
+
+// The local date and time for file names: 2026-12-05_14-03-59
+std::string Now()
+{
+    std::time_t t = std::time(nullptr);
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    char when[32];
+    std::strftime(when, sizeof(when), "%Y-%m-%d_%H-%M-%S", &tm);
+    return when;
+}
 
 // The keyboard keys Dolphin uses for these where it has them (F11 is RecompArch's fullscreen
 // key from before; Dolphin: F10 pause, F9 screenshot). Stop has none by default, as Dolphin's.
@@ -74,6 +90,8 @@ void Thread()
             }
             else if (key == "screenshot")
                 s_shot = true;
+            else if (key == "fiforecord")
+                Hotkeys_ToggleFifoRecording();
         }
     }
 }
@@ -90,6 +108,8 @@ const ControllerKind& Hotkeys_Kind()
                 { "Stop Game", "stop", "General" },
                 { "Toggle Pause", "pause", "General" },
                 { "Take Screenshot", "screenshot", "General" },
+                // (no key by default, as Dolphin's FIFO Player has none)
+                { "Start/Stop FIFO Recording", "fiforecord", "General" },
             },
             {},
             { { "General" } },
@@ -105,26 +125,26 @@ const ControllerKind& Hotkeys_Kind()
 
 void Hotkeys_Start(const std::string& gameId)
 {
+    s_gameId = gameId;   // (FIFO recordings' names too, also in scripted runs)
     if (Gamepad_Scripted()) return;
     static std::once_flag once;
-    s_gameId = gameId;
     std::call_once(once, [] { std::thread(Thread).detach(); });
 }
 
 void Hotkeys_RequestScreenshot() { s_shot = true; }
 
+void Hotkeys_ToggleFifoRecording()
+{
+    if (FifoRec_Active())
+        FifoRec_Stop();
+    else
+        FifoRec_Start(GameFolder_Current() / "fifo" / std::format("{}_{}.rafifo", s_gameId, Now()), 0);
+}
+
 bool Hotkeys_TakeScreenshot(std::filesystem::path& out)
 {
     if (!s_shot.exchange(false)) return false;
-    std::time_t t = std::time(nullptr);
-    std::tm tm{};
-#ifdef _WIN32
-    localtime_s(&tm, &t);
-#else
-    localtime_r(&t, &tm);
-#endif
-    char when[32];
-    std::strftime(when, sizeof(when), "%Y-%m-%d_%H-%M-%S", &tm);
+    std::string when = Now();
     std::filesystem::path dir = GameFolder_Current() / "screenshots";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);

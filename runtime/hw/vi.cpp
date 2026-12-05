@@ -177,6 +177,7 @@ static void OnEvent(uint64_t absHl, int64_t)
     if (hl == 0)
     {
         Gecko_RunFrame();   // Gecko codes run once per frame, at its start (runtime/gecko)
+        { extern void FifoRec_OnFrame(); FifoRec_OnFrame(); }   // FIFO recordings (gx/fifo_record.h)
         CheckRamXFB();
     }
     for (int i = 0; i < 4; i++)

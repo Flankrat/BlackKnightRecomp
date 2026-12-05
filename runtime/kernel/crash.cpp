@@ -38,6 +38,7 @@ static std::vector<ModuleNames> s_modules;
 
 void Crash_BuildMap()
 {
+    if (!Region_Selected()) return;   // (no game: a FIFO recording's playback, gx/fifo_record.h)
     const PPCRegionCode& code = Region_Code();
     for (const PPCFuncMapping* m = code.funcs; m->host; m++) s_hostToGuest.push_back({ (uintptr_t)m->host, m->guest, -1 });
     // the modules' functions too: their code lies between main.dol's in the game's library, so

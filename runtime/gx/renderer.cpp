@@ -222,6 +222,12 @@ static void PreloadShaders();
 
 // ------------------------------------------------------------------ TMEM (palettes)
 static uint8_t s_tmem[1024 * 1024];
+// TMEM for FIFO recordings (fifo_record.h): saved with the GP's state, put back on playback
+uint8_t* Render_TMEM(size_t& size)
+{
+    size = sizeof(s_tmem);
+    return s_tmem;
+}
 
 // ------------------------------------------------------------------ batch
 enum class Topo { Tri, Line, Point };

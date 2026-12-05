@@ -154,6 +154,8 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val items = listOf<Pair<String, () -> Unit>>(
             getString(if (wasPaused) R.string.resume else R.string.pause) to { stayPaused = !wasPaused },
             getString(R.string.screenshot) to { ui { NativeLibrary.gameCommand("screenshot") } },
+            // the game's command stream and RAM, for playback without it on a PC (--fifo-play)
+            getString(R.string.fifo_record) to { ui { NativeLibrary.gameCommand("fifo-record") } },
             getString(R.string.settings) to { openGameSettings() },
             getString(R.string.controllers) to { openControllers() },
             getString(R.string.mods) to { openMods() },

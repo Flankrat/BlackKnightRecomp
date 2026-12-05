@@ -6,6 +6,7 @@
 #include "crash_report.h"
 #include "dolphin_flags.h"
 #include "gx/video.h"
+#include "gx/fifo_record.h"
 #include "cpu/cpu.h"
 #include "kernel/memory.h"
 #include "kernel/boot.h"
@@ -47,6 +48,19 @@ static uint32_t s_watchAddr = 0;
 static int s_profStart = -1, s_profDur = 0;
 static bool s_testCrash = false;
 static int s_testCrashAfter = 0;
+
+// --fifo-play: a FIFO recording played back in place of the game (gx/fifo_record.h)
+static std::string s_fifoPlay;
+static int s_fifoLoops = 0;
+static bool s_fifoFast = false;
+static void PlayFifo()
+{
+    if (!Memory_Init()) FATAL("memory init failed");
+    Crash_Init();
+    g_config.texturePack = false;   // (a pack is a game's: the player has none selected)
+    Renderer_Init();
+    FifoPlay_Run(s_fifoPlay, s_fifoLoops, s_fifoFast);
+}
 
 static void RunGame()
 {
@@ -115,7 +129,7 @@ int main(int argc, char** argv)
     for (int i = 1; i < argc; i++)
     {
         std::string a = argv[i];
-        runsGame |= a == "--skip-launcher" || a == "--hub-child" || a == "--tas";
+        runsGame |= a == "--skip-launcher" || a == "--hub-child" || a == "--tas" || a == "--fifo-play";
     }
     std::string logPath = root + "/" + AppInfo::kName + (runsGame ? ".log" : "-hub.log");
     for (int i = 1; i + 1 < argc; i++)
@@ -194,6 +208,29 @@ int main(int argc, char** argv)
         else if (a == "--mute") { extern bool g_audioMute; g_audioMute = true; }
         else if (a == "--scale" && i + 1 < argc) scaleOverride = std::clamp(atoi(argv[++i]), 1, 8);
         else if (a == "--shots" && i + 1 < argc) { extern int g_screenshotEvery; g_screenshotEvery = atoi(argv[++i]); }
+        // FIFO recordings (gx/fifo_record.h): one made by itself from a frame on, for a number
+        // of frames; or one played back in place of the game (how many times; as fast as it can)
+        else if (a == "--fifo-record" && i + 3 < argc)
+        {
+            std::string file = argv[++i];
+            int start = atoi(argv[++i]);
+            FifoRec_StartAt(file, start, std::max(1, atoi(argv[++i])));
+        }
+        else if (a == "--fifo-play" && i + 1 < argc) s_fifoPlay = argv[++i];
+        else if (a == "--fifo-loops" && i + 1 < argc) s_fifoLoops = atoi(argv[++i]);
+        else if (a == "--fifo-fast") s_fifoFast = true;
+    }
+    if (!s_fifoPlay.empty())
+    {
+        // no game: RAM and the renderer, fed from the recording (in the window's thread setup)
+        g_videoConfig.internalScale = scaleOverride ? scaleOverride : g_config.internalScale;
+        g_videoConfig.windowWidth = g_config.windowWidth;
+        g_videoConfig.windowHeight = g_config.windowHeight;
+        g_videoConfig.fullscreen = g_config.fullscreen;
+        g_videoConfig.vsync = g_config.vsync;
+        Video_TakeDisplaySettings(g_config);
+        { extern bool g_gpuThread; g_gpuThread = false; }   // (the player is the GP's only source)
+        Platform_RunGame(PlayFifo);
     }
     if (isoPath.empty())
     {

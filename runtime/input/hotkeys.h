@@ -19,6 +19,11 @@ void Hotkeys_Start(const std::string& gameId);
 // A screenshot of the next frame (the hub's Emulation > Take Screenshot)
 void Hotkeys_RequestScreenshot();
 
+// A FIFO recording (gx/fifo_record.h) from the next frame, or the one being made stopped
+// (the hotkey; the hub's Tools > Start/Stop FIFO Recording). Saved as
+// <game folder>/fifo/<game ID>_<date>_<time>.rafifo
+void Hotkeys_ToggleFifoRecording();
+
 // The renderer, once per presented frame: whether a screenshot was asked for since the last
 // one, and where it goes (<game folder>/screenshots/<game ID>_<date>_<time>.png)
 bool Hotkeys_TakeScreenshot(std::filesystem::path& out);

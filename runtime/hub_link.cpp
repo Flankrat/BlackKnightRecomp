@@ -111,6 +111,7 @@ void Command(const std::string& cmd)
         Video_SetFullscreen(g_config.fullscreen);
     }
     else if (cmd == "screenshot") Hotkeys_RequestScreenshot();
+    else if (cmd == "fifo-record") Hotkeys_ToggleFifoRecording();
     else if (cmd == "reload-config") ReloadConfig();
     else if (cmd == "reload-controllers") Mapping_ReloadAll();
     else if (cmd.rfind("wiimote-scan ", 0) == 0) WiimoteReal_Scan(cmd.back() == '1');

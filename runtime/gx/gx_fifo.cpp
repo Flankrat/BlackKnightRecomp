@@ -1,5 +1,6 @@
 // GX command processor: CP/PE registers, write-gather pipe and opcode decoding.
 #include "gx_state.h"
+#include "fifo_record.h"
 #include "../hw/hw.h"
 #include "../kernel/memory.h"
 #include "../log.h"
@@ -1006,6 +1007,23 @@ std::unique_lock<std::mutex> GX_SyncGPU()
     return std::unique_lock<std::mutex>(s_gpuLock);
 }
 
+// FIFO recordings (fifo_record.h). The commands the GPU thread has and hasn't run yet: the
+// rest of a command still being sent, or commands held at the FIFO breakpoint. Called with
+// the GPU synced (GX_SyncGPU's lock held), when a recording starts: its first commands.
+void GX_PendingCommands(std::vector<uint8_t>& out)
+{
+    out.assign(s_fifo.begin() + (ptrdiff_t)s_fifoPos, s_fifo.end());
+}
+
+// Playback: commands straight to the GP (no GPU thread, no CPU FIFO), run at once
+void GX_PlayCommands(const uint8_t* b, size_t n)
+{
+    s_fifo.insert(s_fifo.end(), b, b + n);
+    s_fifoAppended += (int64_t)n;
+    s_streamW += (int64_t)n;
+    ProcessFifo();
+}
+
 // Display list recording: GXBeginDisplayList points the CPU FIFO (PI registers) at a
 // RAM buffer while the GP keeps reading its own FIFO (CP registers). Gather-pipe data
 // then belongs in RAM, not in the command stream. GXRedirectWriteGatherPipe does the same
@@ -1029,6 +1047,7 @@ static inline bool RecordingToRAM()
 // Bytes for the GP's command stream (the CPU thread; in order with the gather pipe's).
 static void ToStream(const uint8_t* b, size_t n)
 {
+    if (g_fifoRecording) FifoRec_OnCommands(b, n);   // (a FIFO recording: fifo_record.h)
     if (s_threadStarted)
     {
         // (in pieces: a FIFO handed over from RAM can be bigger than the ring)
