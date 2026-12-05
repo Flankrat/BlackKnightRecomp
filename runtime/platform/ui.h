@@ -19,6 +19,11 @@ void UiWindow_Show();
 // Handles pending window events. False once the user closed the window; resizeW/H are the
 // new client size when it changed (else 0).
 bool UiWindow_Pump(uint32_t& resizeW, uint32_t& resizeH);
+// Takes the window's pending messages while the hub's thread waits for something (an install),
+// so the system doesn't call the window "Not responding" (and the hang watchdog doesn't report
+// a freeze, platform/win32/crash.cpp). What they say (a resize, closing) is kept for the next
+// UiWindow_Pump.
+void UiWindow_KeepResponding();
 void UiWindow_Destroy();
 // Render to the main window (ui/hub_game.h): the game's window, a child of the launcher's from
 // the game's process, put at x, y with w x h client pixels (w 0: hidden). Windows; elsewhere

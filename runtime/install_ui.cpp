@@ -41,7 +41,14 @@ InstallResult RunWithProgress(const fs::path& image, const fs::path& dest, std::
     });
     for (;;)
     {
-        for (int i = 0; i < 10 && !finished; i++) Platform_SleepMs(10);
+        // (the hub's window keeps taking its messages meanwhile: an install takes a minute,
+        // and a window that doesn't answer for 5 s is "Not responding", which the hang
+        // watchdog reported as a freeze)
+        for (int i = 0; i < 10 && !finished; i++)
+        {
+            UiWindow_KeepResponding();
+            Platform_SleepMs(10);
+        }
         if (finished) break;
         if (dlg.Update(progress.done, progress.total ? progress.total.load() : 1)) progress.cancel = true;
     }

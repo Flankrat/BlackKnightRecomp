@@ -228,14 +228,15 @@ void Handle(Remote& r, const uint8_t* rep, int len)
     {
         // an extension was plugged in or pulled out; the remote also stops its data
         // reports until the mode is set again
-        // (also the answer to the battery check below: then nothing else changed)
+        // (also the answer to the battery check below: then nothing else changed, and an
+        // extension still plugged in is still there: only one that is gone is dropped)
         bool ext = false;
         uint8_t battery = 0;
         if (ParseStatus(rep, (size_t)len, ext, battery))
         {
             r.battery = BatteryPercent(battery);
             if (ext && r.ext == (int)RealExt::None) SetUpExtension(r);
-            else if (r.ext != (int)RealExt::None)
+            else if (!ext && r.ext != (int)RealExt::None)
             {
                 r.ext = (int)RealExt::None;
                 LOG_INFO("Wii Remote: extension removed");

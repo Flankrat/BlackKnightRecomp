@@ -50,6 +50,10 @@ void* UiWindow_Create(const char* title, int w, int h)
 
 void UiWindow_Show() { SDL_ShowWindow(s_launcher); }
 
+// (SDL gathers the system's events into its queue, where UiWindow_Pump finds them later: the
+// desktop sees a window that answers)
+void UiWindow_KeepResponding() { SDL_PumpEvents(); }
+
 bool UiWindow_Pump(uint32_t& resizeW, uint32_t& resizeH)
 {
     resizeW = resizeH = 0;

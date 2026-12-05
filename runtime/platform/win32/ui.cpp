@@ -107,6 +107,17 @@ bool UiWindow_Pump(uint32_t& resizeW, uint32_t& resizeH)
     return !s_quit;
 }
 
+void UiWindow_KeepResponding()
+{
+    // (LauncherProc only stores a resize or a close for UiWindow_Pump to take)
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
+    {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+}
+
 void UiWindow_PlaceChild(void* child, int x, int y, int w, int h)
 {
     // (another process's window: SetWindowPos works across processes for a child window;

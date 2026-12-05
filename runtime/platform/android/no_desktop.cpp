@@ -42,6 +42,7 @@ void UiBackend_Shutdown() {}
 void* UiWindow_Create(const char*, int, int) { return nullptr; }
 void UiWindow_Show() {}
 bool UiWindow_Pump(uint32_t&, uint32_t&) { return false; }
+void UiWindow_KeepResponding() {}
 void UiWindow_Destroy() {}
 void UiWindow_PlaceChild(void*, int, int, int, int) {}
 void UiWindow_SetFullscreen(bool) {}
