@@ -120,7 +120,9 @@ std::string Config_Text(const Config& c)
     s += "; english, german, french, spanish, italian, dutch, japanese\n";
     s += std::format("language = {}\n", kLanguages[std::clamp(c.language, 0, 6)]);
     s += "; freeze the game while its window is in the background\n";
-    s += std::format("pause_on_focus_loss = {}\n\n", Bool(c.pauseOnFocusLoss));
+    s += std::format("pause_on_focus_loss = {}\n", Bool(c.pauseOnFocusLoss));
+    s += "; the hub looks for a newer RecompArch on GitHub when it starts (Help > Check for updates)\n";
+    s += std::format("check_updates = {}\n\n", Bool(c.checkUpdates));
     s += "[Input]\n";
     s += std::format("rumble = {}\n", Bool(c.rumble));
     s += "; play sounds the game sends to the Wii Remote speaker\n";
@@ -369,6 +371,7 @@ static void ParseFile(const std::string& path, Config& c)
         {
             if (key == "language") c.language = ParseLanguage(val);
             else if (key == "pause_on_focus_loss") c.pauseOnFocusLoss = ParseBool(val);
+            else if (key == "check_updates") c.checkUpdates = ParseBool(val);
         }
         else if (section == "input")
         {

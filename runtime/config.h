@@ -50,6 +50,7 @@ struct Config
     // [System]
     int language = 1;                // Wii IPL.LNG: 0 ja, 1 en, 2 de, 3 fr, 4 es, 5 it, 6 nl
     bool pauseOnFocusLoss = false;   // freeze the game while the window is in the background
+    bool checkUpdates = true;        // the hub looks for a newer release on GitHub when it starts (ui/updater.h)
     // [Input]
     bool rumble = true;
     bool remoteSpeaker = true;   // play Wii Remote speaker sounds on the PC

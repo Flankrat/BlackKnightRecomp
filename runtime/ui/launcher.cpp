@@ -27,6 +27,8 @@
 #include "../kernel/crash.h"
 #include "controllers_ui.h"
 #include "hub_game.h"
+#include "updater.h"
+#include "../version.h"
 #include "../input/mapping.h"
 #include "../input/wiimote_real.h"
 
@@ -116,6 +118,8 @@ struct State
     fs::path chosenImage;                  // a game not installed chosen in the list: its image
     bool foldersOpen = false;              // the "Game folders" window is to be opened
     bool welcomeOpen = false;              // the hub's first start: the welcome window is to be opened
+    bool updateOpen = false;               // the update window is to be opened (Help > Check for updates)
+    bool updateManual = false;             // ... because the player asked (it then also says "up to date")
     bool propsOpen = false;                // the chosen game's Properties window is open (the hub)
     bool reportsOpen = false;              // the Reports window is open (the hub: Help > Reports)
     bool configOpen = false;               // Options > Configuration (the global settings) is open
@@ -901,6 +905,25 @@ void DrawMenuBar(State& st, bool& play, const std::string& isoPath, bool hub)
     {
         if (ImGui::MenuItem("Project page")) Shell_OpenUrl("https://github.com/Flankrat/RecompArch");
         if (hub && ImGui::MenuItem("Reports...")) st.reportsOpen = true;
+#ifndef __ANDROID__
+        if (hub)
+        {
+            // updates from the project's GitHub releases (updater.h)
+            ImGui::Separator();
+            UpdateState us = Updater_State();
+            bool working = us == UpdateState::Checking || us == UpdateState::Downloading || us == UpdateState::Installing;
+            if (ImGui::MenuItem("Check for updates...", nullptr, false, !working))
+            {
+                if (us != UpdateState::Available && us != UpdateState::Ready) Updater_StartCheck(true);
+                st.updateOpen = st.updateManual = true;
+            }
+            if (ImGui::MenuItem("Check for updates at start", nullptr, g_config.checkUpdates))
+            {
+                g_config.checkUpdates = !g_config.checkUpdates;
+                Config_Save();
+            }
+        }
+#endif
         if (ImGui::MenuItem("Crash reports powered by Sentry")) Shell_OpenUrl("https://sentry.io");
         ImGui::EndMenu();
     }
@@ -1300,6 +1323,103 @@ void DrawProperties(State& st, bool& play, const std::string& isoPath, const cha
     ImGui::End();
 }
 
+// The update window: what the newer release is, its notes, and installing it (updater.h)
+void DrawUpdate(State& st)
+{
+    UpdateState us = Updater_State();
+    if (st.updateOpen)
+    {
+        ImGui::OpenPopup("Update");
+        st.updateOpen = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(620, 0), ImGuiCond_Always);   // (height: fits what it says now)
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));   // (centred as it grows)
+    if (!ImGui::BeginPopupModal("Update", nullptr, ImGuiWindowFlags_NoSavedSettings)) return;
+    UpdateInfo u = Updater_Info();
+    switch (us)
+    {
+        case UpdateState::Idle:
+        case UpdateState::Checking:
+            ImGui::Text("Looking for a newer release on GitHub...");
+            break;
+        case UpdateState::UpToDate:
+            ImGui::Text("You have the newest release (%s).", g_version);
+            break;
+        case UpdateState::Failed:
+            ImGui::TextWrapped("%s", u.version.empty() ? "Couldn't check for updates:" : "The update didn't work:");
+            ImGui::TextColored(ImVec4(1, 0.55f, 0.45f, 1), "%s", Updater_Error().c_str());
+            break;
+        default:
+        {
+            if (u.sameVersion)
+                ImGui::TextWrapped("An updated build of %s is out (the release was rebuilt with fixes).", u.version.c_str());
+            else
+                ImGui::Text("%s is out. You have %s.", u.version.c_str(), g_version);
+            ImGui::TextDisabled("%s  |  published %s  |  %.1f MB", u.title.c_str(), u.published.c_str(), u.size / 1048576.0);
+            ImGui::Spacing();
+            // the release's notes as text (Markdown left as it is)
+            std::string notes = u.notes.empty() ? "(no notes)" : u.notes;
+            ImGui::BeginChild("notes", ImVec2(0, 220), ImGuiChildFlags_Borders);
+            ImGui::TextWrapped("%s", notes.c_str());
+            ImGui::EndChild();
+            if (us == UpdateState::Downloading)
+            {
+                float p = Updater_Progress();
+                ImGui::ProgressBar(p < 0 ? -1.0f * (float)ImGui::GetTime() : p, ImVec2(-1, 0), p < 0 ? "Downloading..." : nullptr);
+            }
+            else if (us == UpdateState::Installing)
+                ImGui::Text("Checking the download and installing it...");
+            else if (us == UpdateState::Ready)
+                ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.5f, 1), "Installed. Restart the program to use it.");
+            break;
+        }
+    }
+    ImGui::Separator();
+    bool busy = HubGame_Running() || Building(st) || st.verifying;
+    if (us == UpdateState::Available)
+    {
+        // (a game playing uses the program's files; a build writes the game's code)
+        ImGui::BeginDisabled(busy);
+        if (ImGui::Button("Download and install")) Updater_StartInstall();
+        ImGui::EndDisabled();
+        if (busy && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Stop the game (or wait for the build) first.");
+        ImGui::SameLine();
+    }
+    if (us == UpdateState::Downloading)
+    {
+        if (ImGui::Button("Cancel")) Updater_Cancel();
+        ImGui::SameLine();
+    }
+    if (us == UpdateState::Ready)
+    {
+        ImGui::BeginDisabled(HubGame_Running());
+        if (ImGui::Button("Restart now"))
+        {
+            LOG_INFO("launcher: restarting into the update");
+            RememberChosen(st.data);
+            Platform_Restart(false, false);
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+    }
+    if (!u.pageUrl.empty() && us != UpdateState::UpToDate && us != UpdateState::Checking)
+    {
+        if (ImGui::Button("Release page")) Shell_OpenUrl(u.pageUrl);
+        ImGui::SameLine();
+    }
+    if (us == UpdateState::Failed && !u.version.empty())
+    {
+        if (ImGui::Button("Check again")) Updater_StartCheck(true);
+        ImGui::SameLine();
+    }
+    bool working = us == UpdateState::Downloading || us == UpdateState::Installing;
+    ImGui::BeginDisabled(working);
+    if (ImGui::Button(us == UpdateState::Available ? "Later" : "Close")) ImGui::CloseCurrentPopup();
+    ImGui::EndDisabled();
+    ImGui::EndPopup();
+}
+
 // Help > Reports (the hub): crash reports waiting to be sent, and "Report this game"
 void DrawReportsWindow(State& st)
 {
@@ -1383,6 +1503,22 @@ void DrawStatusBar(State& st)
                 ImGui::SetTooltip("%s", tip.c_str());
             }
         }
+    // a newer release on GitHub (updater.h)
+    if (kGameCount > 1)
+    {
+        UpdateState us = Updater_State();
+        if (us == UpdateState::Available || us == UpdateState::Downloading || us == UpdateState::Installing || us == UpdateState::Ready)
+        {
+            UpdateInfo u = Updater_Info();
+            ImGui::SameLine();
+            const char* what = us == UpdateState::Ready         ? "  |  Update installed:"
+                               : us == UpdateState::Available   ? "  |  Update available:"
+                                                                : "  |  Updating to";
+            ImGui::TextColored(ImVec4(0.45f, 0.8f, 1.0f, 1), "%s %s%s", what, u.version.c_str(), u.sameVersion ? " (updated build)" : "");
+            ImGui::SameLine();
+            if (ImGui::SmallButton(us == UpdateState::Ready ? "Restart" : "Update...")) st.updateOpen = true;
+        }
+    }
     // a crash report waiting for the player's answer (the one-game program says so on Play)
     if (kGameCount > 1 && st.reportsRead && !st.reports.empty() && st.reports.front().kind != "report")
     {
@@ -1475,6 +1611,20 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     st.data = dataDir.empty() ? installDest : fs::path(dataDir);   // --data / last game played, if any
     Rescan(st);
     if (kGameCount > 1) Library_StartScan();   // the game folders' games, found in the background
+#ifndef __ANDROID__
+    // an earlier update's leftovers; then a newer release, looked for in the background (a
+    // release build, unless Help > "Check for updates at start" is off; the status bar says
+    // when there is one). Test aid: BKR_UI_UPDATE=check checks in any build, =install also
+    // installs what it finds and quits once it's installed.
+    static const char* updateTest = getenv("BKR_UI_UPDATE");
+    if (kGameCount > 1)
+    {
+        Updater_CleanUp();
+        if (updateTest || (g_config.checkUpdates && Updater_IsReleaseBuild() && !getenv("BKR_UI_SHOT")))
+            Updater_StartCheck(updateTest != nullptr);
+        if (updateTest) st.updateOpen = true;
+    }
+#endif
     // crash reports waiting for an answer: the hub's status bar says so (Help > Reports)
     st.reports = ReportSend_Pending();
     st.reportsRead = true;
@@ -1567,6 +1717,24 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         }
 
         PollBuild(st);
+#ifndef __ANDROID__
+        if (updateTest && !strcmp(updateTest, "install"))
+        {
+            // (test aid, above)
+            static bool started = false;
+            UpdateState us = Updater_State();
+            if (us == UpdateState::Available && !started)
+            {
+                started = true;
+                Updater_StartInstall();
+            }
+            else if (us == UpdateState::Ready || us == UpdateState::Failed || us == UpdateState::UpToDate)
+            {
+                LOG_INFO("launcher: update test ended: {} {}", (int)us, Updater_Error());
+                s_quit = true;
+            }
+        }
+#endif
         // a game folder scan finished: the list shows what it found
         if (Library_Poll(st.images))
         {
@@ -1650,6 +1818,9 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
         {
             DrawGameFolders(st);
             DrawWelcome(st, isoPath);
+#ifndef __ANDROID__
+            DrawUpdate(st);
+#endif
             // (in a one-game program these are on its Play tab: DrawHome)
             if constexpr (AppInfo::kHasWii) DrawWiiKeyPrompt(st, isoPath);
         }
