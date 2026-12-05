@@ -146,7 +146,10 @@ class SettingsActivity : AppCompatActivity() {
             switch(video, "video/vsync", R.string.vsync, R.string.vsync_about)
             switch(video, "video/show_fps", R.string.show_fps, 0)
             switch(video, "video/gpu_thread", R.string.gpu_thread, R.string.gpu_thread_about)
-            switch(video, "video/async_shaders", R.string.async_shaders, R.string.async_shaders_about)
+            list(video, "video/shader_mode", R.string.shader_mode,
+                arrayOf(getString(R.string.shader_specialized), getString(R.string.shader_skip), getString(R.string.shader_hybrid),
+                    getString(R.string.shader_uber)),
+                arrayOf("specialized", "skip", "hybrid", "ubershaders"))
             switch(video, "video/texture_pack", R.string.texture_pack, R.string.texture_pack_about)
 
             val system = category(screen, R.string.cat_system)

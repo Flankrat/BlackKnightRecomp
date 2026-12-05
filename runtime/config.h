@@ -43,7 +43,11 @@ struct Config
     int crop[4] = { 0, 0, 0, 0 };
     bool widescreen = true;
     int anisotropy = 1;          // forced anisotropic filtering (1 = as the game sets it)
-    bool asyncShaders = true;    // compile new shaders in the background (no hitches)
+    // how new shaders are made (Dolphin's Shader Compilation): 0 specialized (the game waits for
+    // each), 1 skip drawing (compiled in the background; what needs it is skipped meanwhile),
+    // 2 hybrid ubershaders (compiled in the background; drawn with the ubershaders meanwhile),
+    // 3 exclusive ubershaders (always them: no compiling while playing, slower on the GPU)
+    int shaderMode = 2;
     bool gpuThread = true;       // GX processing/rendering on its own thread
     bool texturePack = true;     // load Dolphin-format custom textures if present
     std::string texturePackDir;  // empty: <exe>/textures, game/textures, Dolphin's Load/Textures
@@ -100,6 +104,7 @@ extern Config g_config;
 
 extern const char* const kControllerTypes[6];   // config.ini names of Config::controllerType
 extern const char* const kBindActions[12];
+extern const char* const kShaderModes[4];   // config.ini shader_mode values
 extern const char* const kKeyActions[21];   // config.ini names of Config::keys
 
 // Loads config.ini (writing the defaults if it does not exist) and remembers its path.

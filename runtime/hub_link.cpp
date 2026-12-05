@@ -23,6 +23,7 @@
 #include <thread>
 
 extern std::atomic<bool> g_pauseRequested;   // cpu/cpu.cpp
+extern int g_shaderMode;                     // gx: how new shaders are made (config.h shaderMode)
 extern bool g_asyncShaders;                  // gx: compile shaders in the background
 void Renderer_ResetSamplers();
 
@@ -51,7 +52,7 @@ void ReloadConfig()
         c.windowHeight = n.windowHeight;
         Video_SetWindowSize(c.windowWidth, c.windowHeight);
     }
-    if (n.vsync != o.vsync || n.anisotropy != o.anisotropy || n.asyncShaders != o.asyncShaders || n.aspectRatio != o.aspectRatio ||
+    if (n.vsync != o.vsync || n.anisotropy != o.anisotropy || n.shaderMode != o.shaderMode || n.aspectRatio != o.aspectRatio ||
         n.customAspectW != o.customAspectW || n.customAspectH != o.customAspectH || n.autoAdjustWindow != o.autoAdjustWindow ||
         n.showFps != o.showFps || n.cropCustom != o.cropCustom || memcmp(n.crop, o.crop, sizeof(n.crop)))
         frame = true;
@@ -181,7 +182,7 @@ void HubLink_OnFrame()
     // (as the settings window applied them, on this thread: the samplers are the renderer's)
     g_config.vsync = n.vsync;
     g_config.anisotropy = n.anisotropy;
-    g_config.asyncShaders = n.asyncShaders;
+    g_config.shaderMode = n.shaderMode;
     g_config.aspectRatio = n.aspectRatio;
     g_config.customAspectW = n.customAspectW;
     g_config.customAspectH = n.customAspectH;
@@ -195,6 +196,7 @@ void HubLink_OnFrame()
     bool wide = g_videoConfig.widescreen;
     Video_TakeDisplaySettings(g_config);
     g_videoConfig.widescreen = wide;
-    g_asyncShaders = n.asyncShaders;
+    g_shaderMode = n.shaderMode;
+    g_asyncShaders = n.shaderMode != 0;
     Renderer_ResetSamplers();
 }

@@ -269,8 +269,18 @@ void DisplayGcWii(SettingsHost host)
     // engine internals: the game's graphics are still GPU commands translated as the game
     // runs, so these exist, but nobody needs to change them to play
     ImGui::SeparatorText("Advanced");
-    Check(host, "Compile shaders in the background", c.asyncShaders, false,
-          "Avoids hitches when new effects appear; an object may then show up a frame late.");
+    {
+        // (Dolphin's Shader Compilation)
+        const int modes[] = { 0, 1, 2, 3 };
+        const char* modeNames[] = { "Specialized (wait)", "Skip drawing", "Hybrid ubershaders", "Exclusive ubershaders" };
+        if (Combo(host, "Shader compilation", c.shaderMode, modes, modeNames, 4, false,
+                  "How new effects are made ready. Specialized: the game waits for each new shader (hitches). "
+                  "Skip drawing: made in the background, an object may show up a frame or two late. "
+                  "Hybrid ubershaders (recommended): made in the background and drawn with ubershaders meanwhile, "
+                  "so nothing is missing or hitches. Exclusive ubershaders: always them, no compiling while "
+                  "playing, but slower on the graphics card."))
+            Changed(host, false);
+    }
     Check(host, "Graphics on a second CPU core", c.gpuThread, true,
           "Translates the game's graphics commands on their own thread. Leave on unless debugging.");
 }

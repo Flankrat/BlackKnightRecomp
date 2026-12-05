@@ -52,8 +52,6 @@ Install one from your own disc image (ISO, RVZ, WBFS, GCZ, CISO, NFS…) with th
     <string name="show_fps">Show the frame rate</string>
     <string name="gpu_thread">Graphics on a second core</string>
     <string name="gpu_thread_about">Like Dolphin\'s dual core: faster on most phones</string>
-    <string name="async_shaders">Compile shaders in the background</string>
-    <string name="async_shaders_about">No stutter when something new appears; it may show a frame late</string>
     <string name="texture_pack">HD texture packs</string>
     <string name="texture_pack_about">Dolphin-format texture packs in the app\'s textures folder</string>
     <string name="language">Language</string>
@@ -296,4 +294,11 @@ Install one from your own disc image (ISO, RVZ, WBFS, GCZ, CISO, NFS…) with th
     <string name="build_all_start">Build them</string>
     <string name="build_all_game">%1$s (%2$s of %3$s)</string>
     <string name="build_all_done">Build all games is done</string>
+
+    <!-- shader compilation (ubershaders) -->
+    <string name="shader_mode">Shader compilation</string>
+    <string name="shader_specialized">Specialized (the game waits for each new effect)</string>
+    <string name="shader_skip">Skip drawing (an object may show up late)</string>
+    <string name="shader_hybrid">Hybrid ubershaders (recommended)</string>
+    <string name="shader_uber">Exclusive ubershaders (no compiling, slower)</string>
 </resources>

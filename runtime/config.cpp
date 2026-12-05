@@ -49,6 +49,8 @@ static std::string FromStored(const std::string& v)
     return (fs::path(s_path).parent_path() / p).lexically_normal().string();
 }
 
+const char* const kShaderModes[4] = { "specialized", "skip", "hybrid", "ubershaders" };
+
 // order matches Config::bind
 const char* const kControllerTypes[6] = { "auto", "gamecube", "wiiremote", "realwiiremote", "none", "gc_adapter" };
 const char* const kBindActions[12] = { "jump", "slash", "wii_b", "shake_nunchuk", "guard", "nunchuk_c",
@@ -112,7 +114,10 @@ std::string Config_Text(const Config& c)
     s += "; process graphics on a second CPU core (like Dolphin's dual core)\n";
     s += std::format("gpu_thread = {}\n", Bool(c.gpuThread));
     s += "; compile new shaders in the background: no hitches, objects may appear a frame late\n";
-    s += std::format("async_shaders = {}\n", Bool(c.asyncShaders));
+    s += "; new shaders: specialized (the game waits for each), skip (made in the background, what needs one\n";
+    s += "; isn't drawn meanwhile), hybrid (made in the background, drawn with ubershaders meanwhile),\n";
+    s += "; ubershaders (always the ubershaders: no compiling while playing, slower on the GPU)\n";
+    s += std::format("shader_mode = {}\n", kShaderModes[std::clamp(c.shaderMode, 0, 3)]);
     s += "; Dolphin-format HD texture packs: <dir>/<game ID>/**/tex1_*.png|dds. Empty dir searches\n";
     s += "; textures/ next to the exe, game/textures and Documents/Dolphin Emulator/Load/Textures\n";
     s += std::format("texture_pack = {}\ntexture_pack_dir = {}\n\n", Bool(c.texturePack), c.texturePackDir);
@@ -375,7 +380,13 @@ static void ParseStream(std::istream& f, Config& c)
             else if (key == "widescreen") c.widescreen = ParseBool(val);
             else if (key == "texture_pack") c.texturePack = ParseBool(val);
             else if (key == "gpu_thread") c.gpuThread = ParseBool(val);
-            else if (key == "async_shaders") c.asyncShaders = ParseBool(val);
+            else if (key == "shader_mode")
+            {
+                for (int i = 0; i < 4; i++)
+                    if (val == kShaderModes[i]) c.shaderMode = i;
+            }
+            // (before shader_mode: off = specialized; on stays the new default, hybrid)
+            else if (key == "async_shaders") { if (!ParseBool(val)) c.shaderMode = 0; }
             else if (key == "anisotropy") c.anisotropy = std::clamp(atoi(val.c_str()), 1, 16);
             else if (key == "texture_pack_dir") c.texturePackDir = val;
         }

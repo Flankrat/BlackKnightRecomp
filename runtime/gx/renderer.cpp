@@ -2,6 +2,7 @@
 #include "gx_state.h"
 #include "gfx.h"
 #include "shadergen.h"
+#include "ubershader.h"
 #include "texture_decode.h"
 #include "vertex_loader.h"
 #include "hires.h"
@@ -214,7 +215,9 @@ static int s_scale = 3;
 static std::unordered_map<VSKey, GfxShader*, KeyHash<VSKey>> s_vsCache;
 static std::unordered_map<PSKey, GfxShader*, KeyHash<PSKey>> s_psCache;
 extern bool g_asyncShaders;
+extern int g_shaderMode;
 static void StartShaderWorkers();
+static void StartUbershaders();
 static void PreloadShaders();
 
 // ------------------------------------------------------------------ TMEM (palettes)
@@ -411,8 +414,14 @@ void Renderer_Init()
     if (!Video_Init()) FATAL("video init failed");
     if (!InitDevice()) FATAL("renderer init failed");
     if (g_config.texturePack) HiRes_Init(g_config.texturePackDir);
-    g_asyncShaders = g_config.asyncShaders;
+    g_shaderMode = g_config.shaderMode;
+    // (test aid: RECOMP_SHADER_MODE=0..3 instead of the setting, e.g. exclusive ubershaders
+    // against specialized shaders on the same TAS: tools/linux/wsl_uber_compare.sh)
+    if (const char* m = getenv("RECOMP_SHADER_MODE")) g_shaderMode = std::clamp(atoi(m), 0, 3);
+    // (specialized: compiled on the spot; the other modes compile in the background)
+    g_asyncShaders = g_shaderMode != 0;
     StartShaderWorkers();
+    StartUbershaders();
     PreloadShaders();
     s_ready = true;
 }
@@ -506,6 +515,7 @@ static std::deque<CompileJob> s_compileJobs;
 static std::vector<CompileDone> s_compileDone;
 static std::atomic<int> s_compilePending{ 0 };
 bool g_asyncShaders = true;
+int g_shaderMode = 2;   // config.h shaderMode: 0 specialized, 1 skip drawing, 2 hybrid, 3 exclusive ubershaders
 
 static void CompileWorker()
 {
@@ -547,6 +557,28 @@ static void StartShaderWorkers()
 {
     unsigned n = std::clamp<unsigned>(std::thread::hardware_concurrency() / 2, 1, 6);
     for (unsigned i = 0; i < n; i++) std::thread(CompileWorker).detach();
+}
+
+// The ubershaders (ubershader.h): made once on a worker thread at start (several seconds the
+// first time, then from the shader cache like any other), used once both are there. Made
+// whatever the mode, so switching to hybrid or exclusive while playing finds them.
+static std::atomic<GfxShader*> s_uberVS{ nullptr }, s_uberPS{ nullptr };
+
+static void StartUbershaders()
+{
+    std::thread([] {
+        std::vector<uint8_t> code;
+        GfxShader* vs = CompileHLSL(GenerateUberVertexShader(), GfxStage::Vertex, code) ? Gfx_CreateShader(GfxStage::Vertex, code) : nullptr;
+        GfxShader* ps = CompileHLSL(GenerateUberPixelShader(), GfxStage::Pixel, code) ? Gfx_CreateShader(GfxStage::Pixel, code) : nullptr;
+        if (vs && ps)
+        {
+            s_uberVS = vs;
+            s_uberPS = ps;
+            LOG_INFO("ubershaders ready");
+        }
+        else
+            LOG_ERROR("ubershaders: could not be made (the log above says why); new shaders are waited for or skipped");
+    }).detach();
 }
 
 template <typename K>
@@ -664,6 +696,13 @@ int Renderer_PrecompileShaders(const std::string& dir)
     int compiled = 0;
     int failed = PrecompileKind<VSKey>("vs_keys.bin", &GenerateVertexShader, GfxStage::Vertex, compiled) +
                  PrecompileKind<PSKey>("ps_keys.bin", &GeneratePixelShader, GfxStage::Pixel, compiled);
+    // the ubershaders too: a published program then has them ready at its first start
+    std::vector<uint8_t> code;
+    for (auto [stage, src] : { std::pair{ GfxStage::Vertex, GenerateUberVertexShader() }, std::pair{ GfxStage::Pixel, GenerateUberPixelShader() } })
+    {
+        if (CompileHLSL(src, stage, code)) compiled++;
+        else failed++;
+    }
     LOG_INFO("shader cache {}: {} shaders compiled, {} failed", ShaderCacheDir().string(), compiled, failed);
     return failed;
 }
@@ -1276,8 +1315,17 @@ static void Flush()
     BuildVSKey(vk);
     PSKey pk;
     BuildPSKey(pk);
-    GfxShader* vs = GetVS(vk);
-    GfxShader* ps = GetPS(pk);
+    // the shaders: the specialized ones for this state, or the ubershaders (hybrid: while those
+    // are compiling; exclusive: always), as Dolphin's ShaderCache / Hybrid Ubershaders
+    bool uber = g_shaderMode == 3 && s_uberPS.load();
+    GfxShader* vs = uber ? nullptr : GetVS(vk);
+    GfxShader* ps = uber ? nullptr : GetPS(pk);
+    if ((!vs || !ps) && g_shaderMode >= 2 && s_uberPS.load())
+    {
+        uber = true;
+        vs = s_uberVS.load();
+        ps = s_uberPS.load();
+    }
     if (!vs || !ps)
     {
         s_verts.clear();
@@ -1387,6 +1435,20 @@ static void Flush()
     draw.vsConstantsSize = sizeof(vc);
     draw.psConstants = &pc;
     draw.psConstantsSize = sizeof(pc);
+    // the ubershaders: the usual constants, then the state the specialized shaders have built in
+    UberVSConstants uvc;
+    UberPSConstants upc;
+    if (uber)
+    {
+        uvc.base = vc;
+        Uber_FillVS(uvc.u, vk);
+        upc.base = pc;
+        Uber_FillPS(upc.u, pk);
+        draw.vsConstants = &uvc;
+        draw.vsConstantsSize = sizeof(uvc);
+        draw.psConstants = &upc;
+        draw.psConstantsSize = sizeof(upc);
+    }
     SetEFBTarget();
     if (Capturing())
     {
