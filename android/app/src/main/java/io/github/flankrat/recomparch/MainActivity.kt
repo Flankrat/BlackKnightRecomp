@@ -152,8 +152,12 @@ class MainActivity : AppCompatActivity() {
                     dialog.dismiss()
                     window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     refresh()
-                    if (s[6] == "1") message(getString(R.string.build_code),
-                        if (s[7] == "1") getString(R.string.build_done, g.title) else getString(R.string.build_failed, s[8]))
+                    if (s[6] == "1" && s[7] == "1") message(getString(R.string.build_code), getString(R.string.build_done, g.title))
+                    else if (s[6] == "1") MaterialAlertDialogBuilder(this@MainActivity)
+                        .setTitle(R.string.build_code)
+                        .setMessage(getString(R.string.build_failed, s[8]))
+                        .setPositiveButton(R.string.share_build_log) { _, _ -> share(listOf(File(s[9])).filter { it.isFile }) }
+                        .setNegativeButton(android.R.string.ok, null).show()
                     return
                 }
                 ui.postDelayed(this, 300)
@@ -192,8 +196,11 @@ class MainActivity : AppCompatActivity() {
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
         })
         box.addView(TextView(this).apply {
-            text = "${g.release} · ${g.id}" + (if (g.experimental) " · " + getString(R.string.experimental) else "") +
-                if (g.hasCode) "" else " · " + getString(R.string.needs_code)
+            // the status the desktop hub's game list shows (ui/game_list.cpp): Not built yet,
+            // Experimental (a game nobody has tested yet), or Functional
+            val status = getString(when { !g.hasCode -> R.string.status_not_built; g.experimental -> R.string.experimental
+                                          else -> R.string.status_functional })
+            text = "${g.release} · ${g.id} · $status"
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
         })
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
@@ -324,6 +331,13 @@ class MainActivity : AppCompatActivity() {
         File(filesDir, "RecompArch.log").takeIf { it.isFile }?.let { files.add(it) }
         File(filesDir, "crash_reports").listFiles()?.filter { it.isDirectory }?.maxByOrNull { it.lastModified() }
             ?.listFiles()?.filter { it.isFile && it.length() < (32L shl 20) }?.let { files.addAll(it) }
+        // the newest game code build's log (games/<game>/game_code/<id>-build.log)
+        File(filesDir, "games").listFiles()?.flatMap { File(it, "game_code").listFiles()?.toList() ?: emptyList() }
+            ?.filter { it.isFile && it.name.endsWith("-build.log") }?.maxByOrNull { it.lastModified() }?.let { files.add(it) }
+        share(files)
+    }
+
+    private fun share(files: List<File>) {
         if (files.isEmpty()) { message(getString(R.string.share_log), getString(R.string.no_log)); return }
         val uris = ArrayList<Uri>(files.map { FileProvider.getUriForFile(this, "$packageName.files", it) })
         val send = Intent(Intent.ACTION_SEND_MULTIPLE).setType("text/plain")

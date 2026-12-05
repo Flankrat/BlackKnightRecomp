@@ -15,7 +15,6 @@ Install one from your own disc image (ISO, RVZ, WBFS, GCZ, CISO, NFS…) with th
     <string name="quit_title">Quit the game?</string>
     <string name="quit_text">Anything the game hasn\'t saved yet is lost.</string>
     <string name="play">Play</string>
-    <string name="needs_code">Needs its game code</string>
     <string name="credits">RecompArch is a static recompiler for GameCube and Wii games. Much of what makes it work is learned from the Dolphin emulator (dolphin-emu.org), with thanks. No game data or keys are included: everything comes from your own discs.</string>
     <string name="about">About</string>
     <string name="cant_open">Couldn\'t open that file.</string>
@@ -95,6 +94,9 @@ Install one from your own disc image (ISO, RVZ, WBFS, GCZ, CISO, NFS…) with th
     <string name="building_title">Building %1$s\'s code</string>
     <string name="build_keep_open">This takes a few minutes. Keep the app open: Android may stop it in the background.</string>
     <string name="build_done">%1$s\'s code is built. Tap Play.</string>
-    <string name="build_failed">The build failed: %1$s\n\nShare log in the menu has its details.</string>
+    <string name="build_failed">The build failed: %1$s\n\nIts log has the details.</string>
     <string name="experimental">Experimental</string>
+    <string name="status_not_built">Not built yet</string>
+    <string name="status_functional">Functional</string>
+    <string name="share_build_log">Share build log</string>
 </resources>
