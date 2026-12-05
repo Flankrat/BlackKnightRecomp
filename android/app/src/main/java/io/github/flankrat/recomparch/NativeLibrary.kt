@@ -34,6 +34,10 @@ object NativeLibrary {
     /** One of the desktop hub's commands to its game (hub_link.h): pause, resume, screenshot, reload-config, reload-controllers. */
     @JvmStatic external fun gameCommand(cmd: String)
     @JvmStatic external fun gamePaused(): Boolean
+    /** A keyboard key or mouse button (a Windows virtual-key code) down or up (Keyboard). */
+    @JvmStatic external fun setKey(vk: Int, down: Boolean)
+    /** The on-screen controls that fit the game's player 1: gc, wii, wii-sword, wii-sideways. */
+    @JvmStatic external fun touchLayout(releaseId: String): String
 
     // ---- the app's screens
     /** One row per installed release: data folder, game folder, release ID, title, release name, code library path, "1" if it's there. */
@@ -114,6 +118,8 @@ object NativeLibrary {
     /** "" still waiting, "-" gave up, else the binding made. */
     @JvmStatic external fun mapDetectPoll(kind: String, port: Int): String
     @JvmStatic external fun mapValues(kind: String, port: Int): FloatArray
+    /** The mapping screens are shown: a keyboard connected to the phone counts as a device. */
+    @JvmStatic external fun mapFocus(shown: Boolean)
 
     // ---- mods and Gecko codes (mods_jni.cpp; ModsActivity). The list, download and install calls block.
     @JvmStatic external fun modsOpen(releaseId: String, dataDir: String): Array<String>
@@ -122,6 +128,9 @@ object NativeLibrary {
     @JvmStatic external fun modsRemove(folder: String): String
     @JvmStatic external fun modsInstallFile(path: String, name: String): Array<String>
     @JvmStatic external fun modsProgress(): LongArray
+    /** The install that needed the game's disc image, again with it (as modsInstallFile). */
+    @JvmStatic external fun modsRetry(imagePath: String): Array<String>
+    @JvmStatic external fun modsRetryCancel()
     @JvmStatic external fun modsCancel()
     @JvmStatic external fun gbList(): Array<String>
     @JvmStatic external fun gbDetails(id: Long): Array<String>
@@ -181,6 +190,22 @@ object NativeLibrary {
         } finally {
             c?.disconnect()
         }
+    }
+
+    // ---- USB HID devices for the core (platform/android/hid.cpp; UsbHid): DolphinBar, GameCube adapter
+    @JvmStatic fun usbList(vendor: Int, product: Int): Array<String> = UsbHid.list(vendor, product)
+    @JvmStatic fun usbOpen(path: String): Int = UsbHid.open(path)
+    @JvmStatic fun usbClose(handle: Int) = UsbHid.close(handle)
+    @JvmStatic fun usbRead(handle: Int, buf: ByteArray, timeoutMs: Int): Int = UsbHid.read(handle, buf, timeoutMs)
+    @JvmStatic fun usbWrite(handle: Int, buf: ByteArray, len: Int): Boolean = UsbHid.write(handle, buf, len)
+
+    /** A PNG the core writes (screenshots): ARGB pixels, Android's encoder. */
+    @JvmStatic
+    fun savePng(path: String, width: Int, height: Int, argb: IntArray): Boolean = try {
+        val bmp = android.graphics.Bitmap.createBitmap(argb, width, height, android.graphics.Bitmap.Config.ARGB_8888)
+        java.io.File(path).outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    } catch (e: Exception) {
+        false
     }
 
     /** The game's process's context, for its screenshots (GameActivity sets it). */

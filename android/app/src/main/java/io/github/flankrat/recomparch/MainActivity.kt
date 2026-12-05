@@ -65,6 +65,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         NativeLibrary.setAppDir(filesDir.absolutePath)
         NativeLibrary.setBuildEnv(applicationInfo.nativeLibraryDir, cacheDir.absolutePath)
+        UsbHid.context = applicationContext
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val toolbar = MaterialToolbar(this).apply {
@@ -387,6 +388,7 @@ class MainActivity : AppCompatActivity() {
     private fun startGame(data: String, release: String?, title: String?) {
         startActivity(Intent(this, GameActivity::class.java).putExtra(GameActivity.EXTRA_DATA, data)
             .putExtra(GameActivity.EXTRA_RELEASE, release).putExtra(GameActivity.EXTRA_TITLE, title)
+            .putExtra(GameActivity.EXTRA_LAYOUT, if (release != null) NativeLibrary.touchLayout(release) else "gc")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 

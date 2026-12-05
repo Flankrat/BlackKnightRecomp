@@ -102,17 +102,21 @@ class MappingActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         motion.start()
+        NativeLibrary.mapFocus(true)
         ui.post(tick)
     }
 
     override fun onPause() {
         ui.removeCallbacks(tick)
+        NativeLibrary.mapFocus(false)
         motion.stop()
         pads.releaseAll()
         super.onPause()
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean = pads.onKey(event) || super.dispatchKeyEvent(event)
+    // (a keyboard's keys are bindable too: the core's "Keyboard" device)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        pads.onKey(event) || Keyboard.onKey(event) || super.dispatchKeyEvent(event)
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean = pads.onMotion(event) || super.dispatchGenericMotionEvent(event)
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -251,7 +255,7 @@ class MappingActivity : AppCompatActivity() {
             .setOnCancelListener { ui.removeCallbacks(poll) }
             .show()
         // (the dialog takes the controller's keys while it's open: pass them on)
-        dialog.setOnKeyListener { _, _, event -> pads.onKey(event) }
+        dialog.setOnKeyListener { _, _, event -> pads.onKey(event) || Keyboard.onKey(event) }
         ui.postDelayed(poll, 30)
     }
 

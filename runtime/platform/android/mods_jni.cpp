@@ -15,6 +15,7 @@
 #include "../../log.h"
 #include "../../mods/code_mods.h"
 #include "../../mods/gamebanana.h"
+#include "../../mods/image_patch.h"
 #include "../../mods/mod_install.h"
 #include "../../mods/mods.h"
 #include "../../net/http.h"
@@ -33,6 +34,9 @@
 #include <vector>
 
 namespace fs = std::filesystem;
+
+// install/install.h (not included: its InstallResult is the disc installer's, not mod_install.h's)
+std::string Install_GameId(const std::filesystem::path& image);
 
 namespace
 {
@@ -108,24 +112,51 @@ void SaveOrder()
     Config_Save();
 }
 
-InstallTargets Targets()
+// image: the disc image of the game (a path the app can open, /proc/self/fd/<n>) for a mod made
+// as a patch for the whole image; empty: such a mod asks for it (InstallResult::needsImage),
+// since the app reads a disc only while installing and keeps no path to it
+InstallTargets Targets(const std::string& image = "")
 {
     InstallTargets t;
     t.modsDir = ModsDir();
     t.texturesDir = ModInstall_TexturesDir(g_config.texturePackDir);
     t.gameId = s_release;
     t.recycle = false;   // (no recycle bin on a phone)
-    if (!s_dataDir.empty()) t.discFiles = ModInstall_DiscFiles(P(s_dataDir));
-    // (patches for the whole disc image need the image the game came from, which the app only
-    // read once while installing: such mods are refused with a note for now)
+    if (!s_dataDir.empty())
+    {
+        t.discFiles = ModInstall_DiscFiles(P(s_dataDir));
+        t.discImage = P(image);
+        fs::path data = P(s_dataDir), img = t.discImage, work = t.modsDir / ".image_patch";
+        t.imagePatch = [data, img, work](const std::vector<ImagePatchJob>& jobs, std::atomic<bool>* cancel,
+                                         const ImagePatchStatus& status) {
+            return ImagePatch_Convert(img, data, work, jobs, cancel, status);
+        };
+    }
     return t;
 }
 
-// an install's outcome as [1 if ok, the message]; the variants of one mod: only the first is on
+// an install that needs the disc image (needsImage): the archive is kept until it is given
+struct Retry
+{
+    fs::path archive;
+    InstallSource src;
+    bool deleteAfter = false;   // the archive is the app's own copy (a download, or a picked file)
+} s_retry;
+
+void Drop(const fs::path& archive, bool deleteAfter)
+{
+    std::error_code ec;
+    if (deleteAfter) fs::remove(archive, ec);
+    fs::remove(archive.parent_path(), ec);   // (when empty: .download/)
+}
+
+// an install's outcome as [1 if ok, the message, "image" when the disc image is needed]; the
+// variants of one mod: only the first is on
 std::vector<std::string> Finish(const InstallResult& res)
 {
     std::string msg = res.message;
     for (auto& n : res.notes) msg += "\n" + n;
+    if (res.needsImage) return { "0", msg, "image" };
     if (res.ok)
     {
         for (size_t i = 1; i < res.modFolders.size(); i++)
@@ -139,12 +170,12 @@ std::vector<std::string> Finish(const InstallResult& res)
     return { res.ok ? "1" : "0", msg };
 }
 
-InstallResult InstallArchive(const fs::path& file, const InstallSource& src)
+InstallResult InstallArchive(const fs::path& file, const InstallSource& src, const std::string& image = "")
 {
     InstallResult res;
     try
     {
-        res = ModInstall_Archive(file, src, Targets(), &s_progress.cancel);
+        res = ModInstall_Archive(file, src, Targets(image), &s_progress.cancel);
     }
     catch (const std::bad_alloc&)
     {
@@ -257,7 +288,8 @@ NATIVE(jstring, modsRemove)(JNIEnv* env, jclass, jstring folder)
     return env->NewStringUTF(ok ? "" : message.c_str());
 }
 
-// Installs a mod archive the player picked (zip, 7z, RAR; blocks): [1 if ok, what happened]
+// Installs a mod archive the player picked (zip, 7z, RAR; the app's copy of it, removed after;
+// blocks): [1 if ok, what happened, "image" when it needs the game's disc image (modsRetry)]
 NATIVE(jobjectArray, modsInstallFile)(JNIEnv* env, jclass, jstring path, jstring name)
 {
     std::lock_guard lk(s_lock);
@@ -268,7 +300,46 @@ NATIVE(jobjectArray, modsInstallFile)(JNIEnv* env, jclass, jstring path, jstring
     s_progress.total = 0;
     s_progress.cancel = false;
     LOG_INFO("mods: installing {} from a file", src.name);
-    return Strings(env, Finish(InstallArchive(P(Str(env, path)), src)));
+    fs::path file = P(Str(env, path));
+    InstallResult res = InstallArchive(file, src);
+    if (res.needsImage) s_retry = { file, src, true };
+    else Drop(file, true);
+    return Strings(env, Finish(res));
+}
+
+// The last install again, with the game's disc image the player picked (a path the app can
+// open) for its patch of the whole image (blocks): as modsInstallFile
+NATIVE(jobjectArray, modsRetry)(JNIEnv* env, jclass, jstring imagePath)
+{
+    std::lock_guard lk(s_lock);
+    Retry r = s_retry;
+    s_retry = {};
+    if (r.archive.empty()) return Strings(env, { "0", "Nothing to install again." });
+    std::string image = Str(env, imagePath);
+    // (the image must be of this game: the patch would make something else of another one)
+    std::string id = Install_GameId(P(image));
+    if (id != s_release)
+    {
+        s_retry = r;
+        return Strings(env, { "0", id.empty() ? "That file isn't a GameCube or Wii disc image." :
+                                                "That disc image is " + id + ", not " + s_release + ".", "image" });
+    }
+    s_progress.done = 0;
+    s_progress.total = 0;
+    s_progress.cancel = false;
+    LOG_INFO("mods: installing {} again with the disc image", r.src.name);
+    InstallResult res = InstallArchive(r.archive, r.src, image);
+    if (res.needsImage) s_retry = r;
+    else Drop(r.archive, r.deleteAfter);
+    return Strings(env, Finish(res));
+}
+
+// The install that waits for the disc image isn't wanted after all
+NATIVE(void, modsRetryCancel)(JNIEnv*, jclass)
+{
+    std::lock_guard lk(s_lock);
+    if (!s_retry.archive.empty()) Drop(s_retry.archive, s_retry.deleteAfter);
+    s_retry = {};
 }
 
 // ---- GameBanana
@@ -380,9 +451,9 @@ NATIVE(jobjectArray, gbInstall)(JNIEnv* env, jclass, jlong modId, jlong fileId)
             res = InstallArchive(file, src);
         }
     }
-    fs::remove(file, ec);
-    fs::remove(dir, ec);   // (when empty)
     std::lock_guard lk(s_lock);
+    if (res.needsImage) s_retry = { file, src, true };   // (kept for modsRetry)
+    else Drop(file, true);
     return Strings(env, Finish(res));
 }
 

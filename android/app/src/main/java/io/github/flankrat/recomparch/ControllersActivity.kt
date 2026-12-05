@@ -33,6 +33,7 @@ class ControllersActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NativeLibrary.setAppDir(filesDir.absolutePath)
+        UsbHid.context = applicationContext
         motion = MotionSensors(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(MaterialToolbar(this).apply {
@@ -53,16 +54,22 @@ class ControllersActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         motion.start()
+        NativeLibrary.mapFocus(true)
         build()
     }
 
     override fun onPause() {
+        NativeLibrary.mapFocus(false)
         motion.stop()
         pads.releaseAll()
         super.onPause()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = pads.onKey(event) || super.dispatchKeyEvent(event)
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) build()   // (Android's USB dialog closed: allowed or not)
+    }
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean = pads.onMotion(event) || super.dispatchGenericMotionEvent(event)
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -78,6 +85,24 @@ class ControllersActivity : AppCompatActivity() {
         for (i in 0 until 4) portRow("Wiimote", i, getString(R.string.port_n, title("Wiimote"), i + 1))
         header(getString(R.string.ctl_other))
         portRow("Hotkeys", 0, title("Hotkeys"))
+
+        // USB: a DolphinBar's real Wii Remotes and the GameCube adapter (Android asks once per plugging in)
+        header(getString(R.string.ctl_usb))
+        val usb = UsbHid.attached()
+        if (usb.isEmpty()) note(getString(R.string.usb_none))
+        for (d in usb) {
+            val what = when (d.productId) {
+                UsbHid.WII_REMOTE -> getString(R.string.usb_dolphinbar)
+                UsbHid.GC_ADAPTER -> getString(R.string.usb_gc_adapter)
+                else -> d.productName ?: "USB"
+            }
+            if (UsbHid.allowed(d)) note(getString(R.string.usb_ready, what))
+            else list.addView(com.google.android.material.button.MaterialButton(this).apply {
+                text = getString(R.string.usb_allow, what)
+                setOnClickListener { UsbHid.ask(d) }
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(16), 0, dp(16), 0) })
+        }
+        note(getString(R.string.usb_about))
 
         // the phone's own motion sensors
         list.addView(MaterialSwitch(this).apply {

@@ -247,4 +247,28 @@ Install one from your own disc image (ISO, RVZ, WBFS, GCZ, CISO, NFS…) with th
     <string name="build_failed_short">Building %1$s failed</string>
     <string name="build_background">This takes a few minutes. You can leave the app: the build goes on and its notification shows how far it is.</string>
     <string name="hide">Hide</string>
+
+    <!-- touch layouts, USB, keyboard, disc image patches -->
+    <string name="touch_move">Touch controls: move them</string>
+    <string name="done">Done</string>
+    <string name="reset_layout">Reset</string>
+    <string name="touch_kind">Touch controls: controller</string>
+    <string name="touch_kind_auto">As the game\'s player 1 (automatic)</string>
+    <string name="touch_kind_gc">GameCube controller</string>
+    <string name="touch_kind_wii">Wii Remote and Nunchuk</string>
+    <string name="touch_kind_wii_sword">Wii Remote and Nunchuk, with Swing and Shake</string>
+    <string name="touch_kind_wii_sideways">Wii Remote held sideways</string>
+    <string name="ctl_realwiiremote">Real Wii Remote (DolphinBar)</string>
+    <string name="ctl_gc_adapter">GameCube controller adapter</string>
+    <string name="ctl_usb">USB</string>
+    <string name="usb_none">No DolphinBar or GameCube controller adapter is plugged in.</string>
+    <string name="usb_dolphinbar">DolphinBar (real Wii Remotes)</string>
+    <string name="usb_gc_adapter">GameCube controller adapter</string>
+    <string name="usb_ready">%1$s: ready</string>
+    <string name="usb_allow">Allow the app to use the %1$s</string>
+    <string name="usb_about">Real Wii Remotes connect through a Mayflash DolphinBar in mode 4 (Android keeps Bluetooth Wii Remotes to itself, as in Dolphin\'s Android app); set the player to \"Real Wii Remote\" in Settings, Controls. The GameCube controller adapter for Wii U (or Mayflash\'s in Wii U mode) works on its own when a player is Auto or \"GameCube controller adapter\". Phones need USB OTG; the adapter\'s rumble needs its second plug.</string>
+    <string name="mods_needs_image">This mod needs your disc image</string>
+    <string name="mods_needs_image_about">%1$s\n\nIt is a patch for the whole disc image: pick your disc image of this game, and the files it changes are made into a mod (your image isn\'t changed). This can take a few minutes and needs free space.</string>
+    <string name="mods_pick_image">Pick the disc image</string>
+    <string name="mods_patching_image">Patching the disc image</string>
 </resources>

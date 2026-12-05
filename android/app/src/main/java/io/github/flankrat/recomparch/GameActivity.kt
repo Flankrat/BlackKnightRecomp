@@ -30,6 +30,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         const val EXTRA_DATA = "data"     // the release's data folder (NativeLibrary.listGames)
         const val EXTRA_RELEASE = "release"   // its release ID (the menu's Settings)
         const val EXTRA_TITLE = "title"
+        const val EXTRA_LAYOUT = "layout"     // the on-screen controls that fit (NativeLibrary.touchLayout)
         private var started = false       // the game thread runs once per process
     }
 
@@ -38,6 +39,13 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var touch: TouchControls
     private lateinit var motion: MotionSensors
     private var touchMode = "auto"
+    private var surface: View? = null
+
+    /** The on-screen controls' layout: the player's choice for this game, else the one its controller has. */
+    private fun currentLayout(): String {
+        val release = intent.getStringExtra(EXTRA_RELEASE) ?: ""
+        return AppSettings.touchLayoutFor(this, release).ifEmpty { intent.getStringExtra(EXTRA_LAYOUT) ?: "gc" }
+    }
     private var menuOpen = false
     private var pausedForBackground = false   // paused because the app left the screen (resumed when it's back)
 
@@ -53,6 +61,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         NativeLibrary.setAppDir(filesDir.absolutePath)
         NativeLibrary.messageActivity = this
         NativeLibrary.gameContext = applicationContext
+        UsbHid.context = applicationContext
         motion = MotionSensors(this)
         pads.extra = touchExtra
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -83,8 +92,10 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 return false
             }
         }
+        touch.setLayout(currentLayout())
         root.addView(view)
         root.addView(touch)
+        surface = view
         setContentView(root)
         showTouch(touchMode != "off")
         hideSystemBars()
@@ -146,6 +157,8 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             getString(R.string.mods) to { openMods() },
             getString(if (shown) R.string.hide_touch else R.string.show_touch) to { showTouch(!shown) },
             getString(R.string.touch_layout) to { touchLayoutDialog() },
+            getString(R.string.touch_move) to { moveControls() },
+            getString(R.string.touch_kind) to { layoutKindDialog() },
             getString(if (motion) R.string.motion_off else R.string.motion_on) to { setMotion(!motion) },
             getString(R.string.reset) to { askReset() },
             getString(R.string.quit) to { askQuit() },
@@ -230,6 +243,32 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             .setPositiveButton(android.R.string.ok, null))
     }
 
+    /** Drag the on-screen controls where they should be (Done saves them for this layout). */
+    private fun moveControls() {
+        showTouch(true)
+        dialogOpen = true   // (the game stays paused while they are moved)
+        touch.editLayout {
+            dialogOpen = false
+            NativeLibrary.gameCommand("resume")
+        }
+    }
+
+    /** Which controller the on-screen controls look like, for this game. */
+    private fun layoutKindDialog() {
+        val release = intent.getStringExtra(EXTRA_RELEASE) ?: ""
+        val values = arrayOf("", "gc", "wii", "wii-sword", "wii-sideways")
+        val names = arrayOf(getString(R.string.touch_kind_auto), getString(R.string.touch_kind_gc), getString(R.string.touch_kind_wii),
+            getString(R.string.touch_kind_wii_sword), getString(R.string.touch_kind_wii_sideways))
+        val current = values.indexOf(AppSettings.touchLayoutFor(this, release)).coerceAtLeast(0)
+        menuDialog(MaterialAlertDialogBuilder(this).setTitle(R.string.touch_kind)
+            .setSingleChoiceItems(names, current) { d, which ->
+                AppSettings.setTouchLayoutFor(this, release, values[which])
+                touch.setLayout(currentLayout())
+                showTouch(true)
+                d.dismiss()
+            })
+    }
+
     private fun askReset() {
         menuDialog(MaterialAlertDialogBuilder(this)
             .setTitle(R.string.reset_title)
@@ -311,8 +350,17 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         if (touchMode == "auto" && touch.visibility == View.VISIBLE) showTouch(false)
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean = pads.onKey(event) || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        pads.onKey(event) || Keyboard.onKey(event) || super.dispatchKeyEvent(event)
 
+    // a mouse: it aims the pointer and its buttons are keys (Keyboard), wherever it is over the game
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
-        pads.onMotion(event) || super.dispatchGenericMotionEvent(event)
+        pads.onMotion(event) || Keyboard.onMouse(event, surface?.width ?: 0, surface?.height ?: 0) ||
+            super.dispatchGenericMotionEvent(event)
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(android.view.InputDevice.SOURCE_MOUSE) && !menuOpen && !dialogOpen &&
+            Keyboard.onMouse(event, surface?.width ?: 0, surface?.height ?: 0)) return true
+        return super.dispatchTouchEvent(event)
+    }
 }

@@ -22,6 +22,22 @@ object AppSettings {
     fun touchOpacity(context: Context): Int = prefs(context).getInt(TOUCH_OPACITY, 100)
     fun motion(context: Context): Boolean = prefs(context).getBoolean(MOTION, false)
     fun haptics(context: Context): Boolean = prefs(context).getBoolean(HAPTICS, true)
+    /** Where the player moved a touch layout's controls: id -> (x, y) as fractions of the screen. */
+    fun touchPositions(context: Context, layout: String): Map<String, Pair<Float, Float>> =
+        (prefs(context).getString("touch_pos_$layout", "") ?: "").split(';').mapNotNull {
+            val (id, xy) = it.split(':').takeIf { p -> p.size == 2 } ?: return@mapNotNull null
+            val (x, y) = xy.split(',').mapNotNull { v -> v.toFloatOrNull() }.takeIf { v -> v.size == 2 } ?: return@mapNotNull null
+            id to (x to y)
+        }.toMap()
+
+    fun setTouchPositions(context: Context, layout: String, pos: Map<String, Pair<Float, Float>>) =
+        prefs(context).edit().putString("touch_pos_$layout", pos.entries.joinToString(";") { "${it.key}:${it.value.first},${it.value.second}" }).apply()
+
+    /** A layout the player chose for a game instead of the one its controller has ("" none). */
+    fun touchLayoutFor(context: Context, release: String): String = prefs(context).getString("touch_layout_$release", "") ?: ""
+    fun setTouchLayoutFor(context: Context, release: String, layout: String) =
+        prefs(context).edit().putString("touch_layout_$release", layout).apply()
+
     fun setInt(context: Context, key: String, value: Int) = prefs(context).edit().putInt(key, value).apply()
     fun setBoolean(context: Context, key: String, value: Boolean) = prefs(context).edit().putBoolean(key, value).apply()
 

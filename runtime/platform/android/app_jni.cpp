@@ -468,3 +468,23 @@ NATIVE(jstring, discInfo)(JNIEnv* env, jclass, jstring imagePath)
     }
     return env->NewStringUTF(std::format("{}\t{}\t{}\t{}", id, title, r ? 1 : 0, art).c_str());
 }
+
+// Which on-screen controls fit the game, for player 1 as its settings make them: "gc" (a
+// GameCube controller: a GameCube game, or a Wii game played with one), "wii" (a Wii Remote and
+// Nunchuk), "wii-sword" (the same, in a game with sword motions: Swing and Shake buttons),
+// "wii-sideways" (a Wii Remote held sideways, motion profile "sideways"), as input/pad_hle.cpp's
+// Gamepad_Type and input/motion.cpp decide
+NATIVE(jstring, touchLayout)(JNIEnv* env, jclass, jstring releaseId)
+{
+    const GameInfo* game = GameOf(Str(env, releaseId));
+    std::string out = "gc";
+    if (game && Game_Is(game, "wii"))
+    {
+        GameFolder_UseSettings(*game);
+        int t = g_config.controllerType[0];
+        bool gc = t == 1 || t == 5 || (t == 0 && game->gameCubeController);
+        std::string profile = game->motionProfile ? game->motionProfile : "";
+        if (!gc) out = profile == "sideways" ? "wii-sideways" : profile == "sword" ? "wii-sword" : "wii";
+    }
+    return env->NewStringUTF(out.c_str());
+}

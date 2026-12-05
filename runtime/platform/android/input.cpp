@@ -4,6 +4,7 @@
 #include "android.h"
 #include "../input.h"
 
+#include <atomic>
 #include <mutex>
 
 namespace
@@ -78,4 +79,16 @@ bool Android_Motion(float accel[3], float gyro[3])
 
 void Pad_SetRumble(int, uint16_t, uint16_t) {}    // (the app's vibration: later)
 bool Pad_PlayStation(int) { return false; }
-bool Key_Down(int) { return false; }               // (keyboards: through the app, later)
+// A keyboard or mouse connected to the phone: the app tells which keys and buttons are down,
+// as Windows virtual-key codes (platform/keys.h; UsbKeys in the app turns Android's into them)
+namespace
+{
+std::atomic<bool> s_keys[256];
+}
+
+void Android_SetKey(int vk, bool down)
+{
+    if (vk > 0 && vk < 256) s_keys[vk] = down;
+}
+
+bool Key_Down(int vk) { return vk > 0 && vk < 256 && s_keys[vk].load(); }

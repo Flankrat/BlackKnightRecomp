@@ -58,5 +58,9 @@ bool Android_Pointer(float& x, float& y);
 void Android_SetMotion(bool on, const float accel[3], const float gyro[3]);
 bool Android_Motion(float accel[3], float gyro[3]);
 
+// A key of a keyboard (or a mouse button) connected to the phone, as a Windows virtual-key code
+// (platform/keys.h), as the app reads it
+void Android_SetKey(int vk, bool down);
+
 // A screenshot was saved (the app copies it into the phone's pictures)
 void Android_ScreenshotSaved(const std::string& path);

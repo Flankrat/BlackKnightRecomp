@@ -170,3 +170,6 @@ NATIVE(jboolean, gamePaused)(JNIEnv*, jclass)
 {
     return g_pauseRequested.load();
 }
+
+// A keyboard key or mouse button (a Windows virtual-key code) down or up
+NATIVE(void, setKey)(JNIEnv*, jclass, jint vk, jboolean down) { Android_SetKey(vk, down); }

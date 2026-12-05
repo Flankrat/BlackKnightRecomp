@@ -197,7 +197,6 @@ NATIVE(jobjectArray, mapDevices)(JNIEnv* env, jclass)
     std::vector<std::string> rows;
     for (const std::string& d : Devices_List())
     {
-        if (d == "Keyboard") continue;   // (the app reads no keyboard yet)
         rows.push_back(Clean(d) + "\t" + Clean(Devices_Describe(d)));
     }
     return Strings(env, rows);
@@ -288,3 +287,6 @@ NATIVE(jfloatArray, mapValues)(JNIEnv* env, jclass, jstring kind, jint port)
     env->SetFloatArrayRegion(a, 0, (jsize)n, v.data());
     return a;
 }
+
+// The mapping screens are shown: a keyboard connected to the phone counts (devices.h)
+NATIVE(void, mapFocus)(JNIEnv*, jclass, jboolean shown) { Devices_SetLauncherFocused(shown); }

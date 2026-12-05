@@ -67,6 +67,15 @@ class ModsActivity : AppCompatActivity() {
     private var busy = false
 
     private val pickArchive = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { installFile(it) } }
+    // a mod made as a patch for the whole disc image: the player's image of the game
+    private val pickImage = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) { NativeLibrary.modsRetryCancel(); return@registerForActivityResult }
+        val pfd = try { contentResolver.openFileDescriptor(uri, "r") } catch (_: Exception) { null }
+        if (pfd == null) { NativeLibrary.modsRetryCancel(); message(null, getString(R.string.cant_open)); return@registerForActivityResult }
+        runWithProgress(getString(R.string.mods_patching_image)) {
+            pfd.use { NativeLibrary.modsRetry("/proc/self/fd/${it.fd}") }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -190,12 +199,9 @@ class ModsActivity : AppCompatActivity() {
         runWithProgress(getString(R.string.mods_installing, name)) {
             val dir = File(cacheDir, "mod_import").apply { mkdirs() }
             val file = File(dir, name.replace(Regex("[^A-Za-z0-9._ -]"), "_"))
-            try {
-                contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
-                NativeLibrary.modsInstallFile(file.absolutePath, name.substringBeforeLast('.'))
-            } finally {
-                file.delete()
-            }
+            contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
+            // (the core removes its copy when it's done, or keeps it until the disc image is given)
+            NativeLibrary.modsInstallFile(file.absolutePath, name.substringBeforeLast('.'))
         }
     }
 
@@ -231,7 +237,14 @@ class ModsActivity : AppCompatActivity() {
                 busy = false
                 if (!isFinishing) {
                     dialog.dismiss()
-                    message(getString(if (r.getOrNull(0) == "1") R.string.mods_installed_ok else R.string.mods_install_failed),
+                    if (r.getOrNull(2) == "image") {
+                        // a patch for the whole disc image: it needs the player's image of the game
+                        MaterialAlertDialogBuilder(this).setTitle(R.string.mods_needs_image)
+                            .setMessage(getString(R.string.mods_needs_image_about, r.getOrNull(1) ?: ""))
+                            .setPositiveButton(R.string.mods_pick_image) { _, _ -> pickImage.launch(arrayOf("*/*")) }
+                            .setNegativeButton(android.R.string.cancel) { _, _ -> NativeLibrary.modsRetryCancel() }
+                            .setCancelable(false).show()
+                    } else message(getString(if (r.getOrNull(0) == "1") R.string.mods_installed_ok else R.string.mods_install_failed),
                         r.getOrNull(1) ?: "")
                     show()
                 }
