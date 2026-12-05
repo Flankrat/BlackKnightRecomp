@@ -85,13 +85,18 @@ BtScanResult Bt_ScanWiimotes(bool pair)
     if (forgot) std::this_thread::sleep_for(std::chrono::milliseconds(200));
     // the remotes in pairing mode now: connect each (turn its HID service on), as Dolphin's
     // AttachWiimote; Windows then adds the remote as a HID device
+    // (Pair Up looks up to three times while it finds nothing, as Dolphin's
+    // FindAndAuthenticateWiimotes: a remote put in sync mode during the first look is missed)
+    for (int round = 0; round < (pair ? 3 : 1) && res.found == 0; round++)
     ForEachWiimote(true, [&](HANDLE radio, const BLUETOOTH_RADIO_INFO& ri, BLUETOOTH_DEVICE_INFO& di) {
         res.found++;
         if (di.fConnected) return;
-        if (di.fRemembered && di.fAuthenticated) return;   // paired for good: a button press reconnects it
+        // (a remote paired for good, by this program's or Dolphin's Pair Up or by Windows, is
+        // connected below too, as Dolphin's DiscoverAndPairWiimotes does: skipping it, as
+        // before, left a remote Dolphin had paired unconnectable here. Only pairing is skipped.)
         auto& a = di.Address.rgBytes;
         std::string addr = std::format("{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}", a[5], a[4], a[3], a[2], a[1], a[0]);
-        if (pair)
+        if (pair && !di.fAuthenticated)
         {
             // pairing for good, for a remote put in pairing mode with the red sync button: the
             // PIN is the PC adapter's address bytes (a remote in 1+2 mode refuses it; it still

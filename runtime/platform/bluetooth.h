@@ -22,7 +22,8 @@ struct BtScanResult
 
 // Looks for Wii Remotes in pairing mode (1+2, or the red sync button) for a few seconds and
 // connects the ones that aren't yet. pair: also pair them for good where the system allows it.
-// Blocks for the whole scan (about 4-8 s): call it on a worker thread.
+// Blocks for the whole scan (about 4-8 s; Pair Up on Windows up to about 12 s while it finds
+// nothing): call it on a worker thread.
 BtScanResult Bt_ScanWiimotes(bool pair);
 // Whether Pair Up can pair for good on this system (Windows); elsewhere it connects like Refresh
 bool Bt_CanPairForGood();
