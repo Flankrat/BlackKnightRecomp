@@ -164,3 +164,7 @@ void Crash_StartProfiler(int, int) { LOG_WARN("--profile is not available on Lin
 
 void Crash_SampleSlowGuest() {}
 bool g_profileGX = false;   // --profile-gx (Windows profiler only)
+
+// (Windows only: a window thread there can be frozen by the other process's window sharing
+// its input queue; SDL's windows here have no such link)
+void Crash_WatchWindowThread(void*, const char*) {}

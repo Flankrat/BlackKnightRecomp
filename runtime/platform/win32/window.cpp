@@ -1,4 +1,5 @@
 // The game window on Windows: its own thread runs the message loop.
+#include "../../kernel/crash.h"
 #include "../window.h"
 #include "app_info.h"
 #include "game.h"
@@ -227,6 +228,8 @@ static void WindowThread(WindowParams* p)
                                s_parent, nullptr, wc.hInstance, nullptr);
         if (s_hwnd) SetFocus(s_hwnd);
         if (s_hwnd && p->fullscreen) SetFullscreen(s_hwnd, true);   // (asks the hub)
+        // (inside the hub our input queue is the hub's: a stop here freezes its window too)
+        if (s_hwnd) Crash_WatchWindowThread(s_hwnd, "game window");
     }
     else
     {

@@ -28,3 +28,8 @@ void Crash_SetWatch(uint32_t addr);     // --watch: log writes to a guest page
 // (approximate, like a crash report's): for logging where something odd happened.
 int Crash_GuestCallers(uint32_t* out, int max);
 void Crash_StartProfiler(int startSec, int durationSec);
+// Watches the calling thread, which owns the window `window` (the hub's, or the game's inside
+// the hub): if it stops answering window messages for 5 seconds ("Not responding"), its
+// stack goes to the log and a "hang" crash report is made, once per run. who: for the log
+// ("hub", "game window"). Windows; elsewhere nothing.
+void Crash_WatchWindowThread(void* window, const char* who);

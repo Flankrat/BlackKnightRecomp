@@ -486,3 +486,80 @@ void Crash_StartProfiler(int startSec, int durationSec)
 {
     std::thread(ProfilerThread, startSec, durationSec).detach();
 }
+
+// ---------------------------------------------------------------- window thread hangs
+// Windows says "Not responding" when a window's thread hasn't taken its messages for 5
+// seconds (IsHungAppWindow). The hub's window and the game's window inside it share one
+// input queue (a child window of another process joins its thread's input with the
+// parent's), so either one stopping can freeze both. This finds out which, and where: the
+// stuck thread's stack, walked with its unwind data while it is suspended.
+static void LogStuckStack(HANDLE thread, const char* who, std::string& top)
+{
+    CONTEXT c{};
+    c.ContextFlags = CONTEXT_FULL;
+    if (SuspendThread(thread) == (DWORD)-1) return;
+    bool ok = GetThreadContext(thread, &c) != FALSE;
+    uintptr_t frames[32];
+    int n = 0;
+    for (int i = 0; ok && i < 32 && c.Rip; i++)
+    {
+        frames[n++] = (uintptr_t)c.Rip;
+        DWORD64 imageBase;
+        PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry(c.Rip, &imageBase, nullptr);
+        if (!rf) break;
+        void* hd;
+        DWORD64 ef;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, c.Rip, rf, &c, &hd, &ef, nullptr);
+    }
+    ResumeThread(thread);
+    static std::once_flag symOnce;
+    std::call_once(symOnce, [] { SymInitialize(GetCurrentProcess(), nullptr, TRUE); });
+    LOG_WARN("=== the {} thread is not answering window messages (5 s): its stack ===", who);
+    for (int i = 0; i < n; i++)
+    {
+        alignas(SYMBOL_INFO) char buf[sizeof(SYMBOL_INFO) + 256];
+        SYMBOL_INFO* si = (SYMBOL_INFO*)buf;
+        si->SizeOfStruct = sizeof(SYMBOL_INFO);
+        si->MaxNameLen = 255;
+        DWORD64 disp = 0;
+        const char* nm = SymFromAddr(GetCurrentProcess(), (DWORD64)frames[i], &disp, si) ? si->Name : "?";
+        char mod[MAX_PATH] = "?";
+        HMODULE hm = nullptr;
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)frames[i], &hm))
+            GetModuleFileNameA(hm, mod, sizeof(mod));
+        const char* base = strrchr(mod, '\\') ? strrchr(mod, '\\') + 1 : mod;
+        LOG_WARN("  frame {:2}: {}+{:x} ({}+{:x})", i, nm, disp, base, hm ? frames[i] - (uintptr_t)hm : 0);
+        // the first frames in our own code name the report (system frames say less)
+        if (top.size() < 160 && strcmp(nm, "?") != 0) top += std::string(top.empty() ? "" : " < ") + nm;
+    }
+}
+
+void Crash_WatchWindowThread(void* window, const char* who)
+{
+    HANDLE self = nullptr;
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &self, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    HWND hwnd = (HWND)window;
+    std::thread([hwnd, self, who] {
+        Thread_SetPriority(ThreadPriority::BelowNormal);
+        bool reported = false, hung = false;
+        while (IsWindow(hwnd))
+        {
+            Sleep(1000);
+            bool now = IsHungAppWindow(hwnd) != FALSE;
+            if (now && !hung)
+            {
+                std::string top;
+                LogStuckStack(self, who, top);
+                if (!reported)
+                {
+                    reported = true;
+                    CrashReport_Write("hang", std::format("the {} stopped responding (5 s without taking its window messages): {}", who,
+                                                          top.empty() ? "(no symbols)" : top));
+                }
+            }
+            if (!now && hung) LOG_INFO("the {} thread answers window messages again", who);
+            hung = now;
+        }
+        CloseHandle(self);
+    }).detach();
+}

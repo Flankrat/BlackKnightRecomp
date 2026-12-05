@@ -24,6 +24,7 @@
 #include "mods_ui.h"
 #include "game_list.h"
 #include "library.h"
+#include "../kernel/crash.h"
 #include "controllers_ui.h"
 #include "hub_game.h"
 #include "../input/mapping.h"
@@ -1410,6 +1411,8 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
     // room for the mod browser (within the screen), and in the hub for the game list beside
     // the chosen game's details
     HWND hwnd = (HWND)UiWindow_Create(AppInfo::kTitle, kGameCount > 1 ? 1360 : 1060, kGameCount > 1 ? 820 : 740);
+    // "Not responding": where this thread is stuck goes to the log and a report (crash.h)
+    if (hwnd) Crash_WatchWindowThread(hwnd, "hub");
     if (!hwnd)
     {
         LOG_WARN("launcher: no window, starting the game directly");
@@ -1548,6 +1551,13 @@ bool Launcher_Run(std::string& dataDir, const std::string& isoPath, const fs::pa
             if (s_rtv) { s_rtv->Release(); s_rtv = nullptr; }
             s_swap->ResizeBuffers(0, resizeW, resizeH, DXGI_FORMAT_UNKNOWN, 0);
             CreateRTV();
+        }
+        // test aid: BKR_UI_TEST_HANG=<seconds> stops this thread that long once (the "Not
+        // responding" watch, Crash_WatchWindowThread)
+        if (static const char* th = getenv("BKR_UI_TEST_HANG"); th && *th)
+        {
+            static int testFrames = 0;
+            if (++testFrames == 60) Platform_SleepMs(atoi(th) * 1000);
         }
         // first start, deleted or damaged data: ask for the disc image once the window is up
         if (st.promptInstall && frames++ > 2)
