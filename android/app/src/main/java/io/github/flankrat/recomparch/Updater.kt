@@ -19,8 +19,9 @@ import java.security.MessageDigest
  * App updates, as the desktop hub's (ui/updater.h) but the Android way: the app looks at the
  * project's GitHub releases for a newer one with an Android APK (RecompArch-<v>-android-arm64.apk,
  * tools/package_android.sh), offers it, downloads it into its cache, and hands it to Android's
- * installer, which asks the player to confirm. A release of the same version built from another
- * commit (a redone release) counts as newer, as on the desktop. Android installs it only if it
+ * installer, which asks the player to confirm. A release of the same version whose APK differs
+ * from the installed one (a redone release: GitHub's SHA-256 of the asset against this APK's)
+ * counts as newer, as a redone release does on the desktop. Android installs it only if it
  * is signed with the same key as the installed app.
  */
 object Updater {
@@ -42,7 +43,7 @@ object Updater {
         Thread {
             if (!wanted()) return@Thread
             val r = try { newest() } catch (_: Exception) { null } ?: return@Thread
-            if (isNewer(r)) Handler(Looper.getMainLooper()).post { if (!activity.isFinishing) offer(activity, r) }
+            if (isNewer(activity, r)) Handler(Looper.getMainLooper()).post { if (!activity.isFinishing) offer(activity, r) }
         }.start()
     }
 
@@ -50,10 +51,11 @@ object Updater {
     fun checkNow(activity: Activity) {
         Thread {
             val (r, error) = try { newest() to null } catch (e: Exception) { null to (e.message ?: e.toString()) }
+            val newer = r != null && isNewer(activity, r)
             Handler(Looper.getMainLooper()).post {
                 when {
                     error != null -> message(activity, activity.getString(R.string.update_check_failed, error))
-                    r != null && isNewer(r) -> offer(activity, r)
+                    newer -> offer(activity, r!!)
                     else -> message(activity, activity.getString(R.string.update_none, BuildConfig.VERSION_NAME))
                 }
             }
@@ -84,12 +86,23 @@ object Updater {
         return null
     }
 
-    /** Newer than this app: a higher version, or the same one built from another commit. */
-    private fun isNewer(r: Release): Boolean {
+    /** Newer than this app: a higher version, or the same version with a different APK (a
+     *  redone release: GitHub's SHA-256 of its APK against this installed APK's own). */
+    private fun isNewer(activity: Activity, r: Release): Boolean {
         val c = compare(r.version, BuildConfig.VERSION_NAME)
         if (c != 0) return c > 0
-        val mine = BuildConfig.RECOMP_COMMIT
-        return mine.isNotEmpty() && r.commit.length == 40 && r.commit != mine
+        if (r.sha256.length != 64) return false
+        val mine = try { sha256(File(activity.applicationInfo.sourceDir)) } catch (_: Exception) { return false }
+        return !mine.equals(r.sha256, ignoreCase = true)
+    }
+
+    private fun sha256(f: File): String {
+        val sha = MessageDigest.getInstance("SHA-256")
+        f.inputStream().buffered(1 shl 16).use { input ->
+            val buf = ByteArray(1 shl 16)
+            while (true) { val n = input.read(buf); if (n < 0) break; sha.update(buf, 0, n) }
+        }
+        return sha.digest().joinToString("") { "%02x".format(it) }
     }
 
     /** Versions as numbers, part by part ("0.10.1" > "0.9"); a pre-release suffix after '-' is ignored. */
