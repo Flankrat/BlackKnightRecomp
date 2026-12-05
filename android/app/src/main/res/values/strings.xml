@@ -229,4 +229,22 @@ Install one from your own disc image (ISO, RVZ, WBFS, GCZ, CISO, NFS…) with th
     <string name="gecko_needs_build">Changes the game\'s instructions: only works when the game\'s code is built with it</string>
     <string name="mods_restart_note">Mod and cheat changes load the next time the game starts (game menu, Reset).</string>
     <string name="build_with_mods">Build with code mods</string>
+
+    <!-- game folders, builds in the background -->
+    <string name="game_folders">Game folders</string>
+    <string name="game_folders_about">Folders of your disc images: every GameCube and Wii game in them shows in the list, installed or not, as in the PC version. Installing still copies the game into the app.</string>
+    <string name="game_folder_add">Add a folder</string>
+    <string name="game_folder_remove_ask">Stop showing the games in this folder? The folder and its files stay.</string>
+    <string name="rescan">Search again</string>
+    <string name="in_game_folders">In your game folders</string>
+    <string name="no_games_folders">No games found yet. Searching your game folders…</string>
+    <string name="status_not_installed">Not installed</string>
+    <string name="status_not_installed_exp">Not installed (experimental)</string>
+    <string name="install">Install</string>
+    <string name="builds_channel">Building game code</string>
+    <string name="build_starting">Starting…</string>
+    <string name="build_done_short">%1$s is built</string>
+    <string name="build_failed_short">Building %1$s failed</string>
+    <string name="build_background">This takes a few minutes. You can leave the app: the build goes on and its notification shows how far it is.</string>
+    <string name="hide">Hide</string>
 </resources>

@@ -130,6 +130,12 @@ object NativeLibrary {
     @JvmStatic external fun geckoSet(index: Int, on: Boolean): String
     @JvmStatic external fun geckoDownload(): Array<String>
 
+    // ---- the game list's pictures and the game folders (app_jni.cpp)
+    /** An installed game's picture: "png:<path>", "rgba:<path>" or "". */
+    @JvmStatic external fun gameArt(releaseId: String, dataDir: String): String
+    /** A disc image: "<game ID>\t<title>\t<1 known>\t<picture>", or "" if it isn't one. */
+    @JvmStatic external fun discInfo(imagePath: String): String
+
     /**
      * An HTTPS request for the core (platform/android/http.cpp: sending reports), on the
      * caller's thread: [status (Int, 0 if none), the answer's body (GET), why it failed or null].

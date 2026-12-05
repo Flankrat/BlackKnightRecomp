@@ -70,6 +70,7 @@ class MainActivity : AppCompatActivity() {
         val toolbar = MaterialToolbar(this).apply {
             title = getString(R.string.app_name)
             menu.add(R.string.settings).setOnMenuItemClickListener { startActivity(SettingsActivity.intent(this@MainActivity)); true }
+            menu.add(R.string.game_folders).setOnMenuItemClickListener { foldersDialog(); true }
             menu.add(R.string.controllers).setOnMenuItemClickListener { startActivity(ControllersActivity.intent(this@MainActivity)); true }
             menu.add(R.string.wii_key).setOnMenuItemClickListener { wiiKeyDialog(); true }
             menu.add(R.string.share_log).setOnMenuItemClickListener { shareLog(); true }
@@ -113,6 +114,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        if (BuildService.running) buildDialog()
+        scanFolders()
         Reports.offerPending(this)
         Updater.resumePending(this)
         Updater.checkAtStart(this)
@@ -149,6 +152,21 @@ class MainActivity : AppCompatActivity() {
     private fun build(g: Game) {
         val error = NativeLibrary.buildStart(g.id)
         if (error.isNotEmpty()) { message(getString(R.string.build_code), error); return }
+        // the build goes on in the background (BuildService), its notification showing how far
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        BuildService.start(this, g.id, g.title)
+        buildTitle = g.title
+        buildDialog()
+    }
+
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private var buildTitle = ""
+    private var buildShown: AlertDialog? = null
+
+    /** The build's progress over the main screen (BuildService polls it; this shows what it read). */
+    private fun buildDialog() {
+        if (buildShown != null) return
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val bar = LinearProgressIndicator(this).apply { isIndeterminate = true }
         val what = TextView(this).apply { setPadding(0, 0, 0, dp(8)) }
@@ -157,30 +175,40 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(24), dp(16), dp(24), 0)
             addView(what); addView(bar)
             addView(TextView(this@MainActivity).apply {
-                text = getString(R.string.build_keep_open)
+                text = getString(R.string.build_background)
                 setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
                 setPadding(0, dp(12), 0, 0)
             })
         }
         val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(getString(R.string.building_title, g.title))
+            .setTitle(getString(R.string.building_title, buildTitle))
             .setView(box)
             .setCancelable(false)
             .setNegativeButton(R.string.cancel) { _, _ -> NativeLibrary.buildCancel() }
+            .setPositiveButton(R.string.hide) { _, _ -> }
             .show()
+        buildShown = dialog
         val poll = object : Runnable {
             override fun run() {
-                val s = NativeLibrary.buildPoll(g.id)
+                if (!dialog.isShowing) {
+                    buildShown = null
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    return
+                }
                 // [running, step, steps, done, total, text, finished, ok, message, log]
-                val done = s[3].toLong(); val total = s[4].toLong()
-                what.text = if (total > 0) "${s[5]} ($done / $total)" else s[5]
-                if (total > 0) { bar.isIndeterminate = false; bar.max = 1000; bar.progress = (done * 1000 / total).toInt() }
-                else bar.isIndeterminate = true
-                if (s[6] == "1" || s[0] == "0") {
+                val s = BuildService.state
+                if (s != null) {
+                    val done = s[3].toLong(); val total = s[4].toLong()
+                    what.text = if (total > 0) "${s[5]} ($done / $total)" else s[5]
+                    if (total > 0) { bar.isIndeterminate = false; bar.max = 1000; bar.progress = (done * 1000 / total).toInt() }
+                    else bar.isIndeterminate = true
+                }
+                if (!BuildService.running && s != null) {
                     dialog.dismiss()
+                    buildShown = null
                     window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     refresh()
-                    if (s[6] == "1" && s[7] == "1") message(getString(R.string.build_code), getString(R.string.build_done, g.title))
+                    if (s[6] == "1" && s[7] == "1") message(getString(R.string.build_code), getString(R.string.build_done, buildTitle))
                     else if (s[6] == "1") MaterialAlertDialogBuilder(this@MainActivity)
                         .setTitle(R.string.build_code)
                         .setMessage(getString(R.string.build_failed, s[8]))
@@ -203,18 +231,104 @@ class MainActivity : AppCompatActivity() {
         if (f.size < 7) null else Game(f[0], f[1], f[2], f[3], f[4], f[5], f[6] == "1", f.getOrNull(7) == "1", f.getOrNull(8) == "1")
     }
 
+    private var discs: List<Library.Disc> = emptyList()   // the game folders, as last searched
+    private var scanning = false
+
     private fun refresh() {
         list.removeAllViews()
         val games = games()
-        if (games.isEmpty()) {
+        val installed = games.map { it.id }.toSet()
+        val others = discs.filter { it.gameId !in installed }.distinctBy { it.gameId }
+        if (games.isEmpty() && others.isEmpty()) {
             list.addView(TextView(this).apply {
-                text = getString(R.string.no_games)
+                text = getString(if (Library.folders(this@MainActivity).isEmpty()) R.string.no_games else R.string.no_games_folders)
                 gravity = Gravity.CENTER
                 setPadding(dp(16), dp(48), dp(16), dp(16))
             })
-            return
         }
         for (g in games) list.addView(card(g), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        // the game folders' discs that aren't installed yet, as the desktop's game list shows them
+        if (others.isNotEmpty()) {
+            list.addView(TextView(this).apply {
+                text = getString(R.string.in_game_folders)
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
+                setPadding(dp(4), dp(20), dp(4), dp(4))
+            })
+            for (d in others) list.addView(discCard(d), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        }
+    }
+
+    /** The game folders searched again (in the background), then the list. */
+    private fun scanFolders() {
+        if (scanning || Library.folders(this).isEmpty()) return
+        scanning = true
+        Thread {
+            val found = try { Library.scan(this) } catch (_: Exception) { discs }
+            ui.post { scanning = false; discs = found; if (!isFinishing) refresh() }
+        }.start()
+    }
+
+    /** A picture at the start of a card (loaded in the background). */
+    private fun artView(art: () -> String): android.widget.ImageView {
+        val v = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(8), dp(8), 0, dp(8))
+        }
+        Thread {
+            val bmp = Library.picture(art())
+            if (bmp != null) ui.post { v.setImageBitmap(bmp) }
+        }.start()
+        return v
+    }
+
+    private fun withArt(box: View, art: () -> String): View {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        row.addView(artView(art), LinearLayout.LayoutParams(dp(104), dp(44)))
+        row.addView(box, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        return row
+    }
+
+    private fun discCard(d: Library.Disc): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)) }
+        box.addView(TextView(this).apply {
+            text = d.title.ifEmpty { d.name }
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
+        })
+        box.addView(TextView(this).apply {
+            text = "${d.gameId} · ${getString(if (d.known) R.string.status_not_installed else R.string.status_not_installed_exp)} · ${d.name}"
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+        })
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        buttons.addView(MaterialButton(this).apply {
+            text = getString(R.string.install)
+            setOnClickListener { install(d.uri) }
+        })
+        box.addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        return MaterialCardView(this).apply { addView(withArt(box) { d.art }) }
+    }
+
+    /** Game folders: add one (Android's folder picker) or remove one. */
+    private fun foldersDialog() {
+        val folders = Library.folders(this)
+        val names = folders.map { Library.describe(it) }.toTypedArray()
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.game_folders)
+            .setMessage(if (folders.isEmpty()) getString(R.string.game_folders_about) else null)
+            .setItems(if (folders.isEmpty()) null else names) { _, which ->
+                MaterialAlertDialogBuilder(this).setTitle(names[which]).setMessage(R.string.game_folder_remove_ask)
+                    .setPositiveButton(R.string.remove) { _, _ ->
+                        Library.removeFolder(this, folders[which]); discs = emptyList(); refresh(); scanFolders()
+                    }
+                    .setNegativeButton(android.R.string.cancel, null).show()
+            }
+            .setPositiveButton(R.string.game_folder_add) { _, _ -> pickFolder.launch(null) }
+            .setNeutralButton(R.string.rescan) { _, _ -> scanFolders() }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) { Library.addFolder(this, uri); scanFolders() }
     }
 
     private fun card(g: Game): View {
@@ -265,7 +379,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { play(g) }
         })
         box.addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        return MaterialCardView(this).apply { addView(box) }
+        return MaterialCardView(this).apply { addView(withArt(box) { NativeLibrary.gameArt(g.id, g.data) }) }
     }
 
     private fun play(g: Game) = startGame(g.data, g.id, "${g.title} (${g.release})")

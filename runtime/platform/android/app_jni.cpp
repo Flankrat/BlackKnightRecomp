@@ -19,6 +19,7 @@
 #include "../../platform/platform.h"
 #include "../../region.h"
 #include "../../report_send.h"
+#include "../../ui/game_art.h"
 
 #include <jni.h>
 
@@ -422,4 +423,48 @@ NATIVE(jstring, reportMakeGame)(JNIEnv* env, jclass, jstring releaseId, jstring 
     const GameRelease* r = Release_Find(Str(env, releaseId));
     fs::path dir = r ? ReportSend_MakeGameReport(*r, Str(env, dataDir)) : fs::path();
     return env->NewStringUTF(U8(dir).c_str());
+}
+
+// ---- the game list's pictures and the player's game folders (MainActivity)
+
+// The picture for an installed game's card: "png:<path>" (the icon its code build made), or
+// "rgba:<path>" (the disc's banner: ui/game_art.h, 8 bytes of width and height, then RGBA
+// rows), or "" when there is none
+NATIVE(jstring, gameArt)(JNIEnv* env, jclass, jstring releaseId, jstring dataDir)
+{
+    std::string id = Str(env, releaseId), out;
+    const GameRelease* r = Release_Find(id);
+    std::error_code ec;
+    if (r && r->gameInfo)
+    {
+        fs::path png = GameDll_PathFor(*r->gameInfo, "").replace_extension(".png");
+        if (fs::exists(png, ec)) out = "png:" + U8(png);
+    }
+    if (out.empty() && GameArt_FromInstall(id, P(Str(env, dataDir))))
+    {
+        std::string url = GameArt_Url(id);
+        if (url.rfind("file:", 0) == 0) out = "rgba:" + url.substr(5);
+    }
+    return env->NewStringUTF(out.c_str());
+}
+
+// A disc image in one of the player's game folders (a path the app can open: /proc/self/fd/<n>):
+// "<game ID>\t<title>\t<1 if the hub knows the game (a recipe), 0: experimental>\t<its picture,
+// as gameArt>", or "" when it isn't a GameCube or Wii disc image
+NATIVE(jstring, discInfo)(JNIEnv* env, jclass, jstring imagePath)
+{
+    fs::path image = P(Str(env, imagePath));
+    std::string id = Install_GameId(image);
+    if (id.empty()) return env->NewStringUTF("");
+    const GameRelease* r = Release_Find(id);
+    std::string title = r && r->gameInfo ? r->gameInfo->title : Install_GameTitle(image);
+    for (char& c : title)
+        if (c == '\t' || c == '\n') c = ' ';
+    std::string art;
+    if (GameArt_FromImage(id, image))
+    {
+        std::string url = GameArt_Url(id);
+        if (url.rfind("file:", 0) == 0) art = "rgba:" + url.substr(5);
+    }
+    return env->NewStringUTF(std::format("{}\t{}\t{}\t{}", id, title, r ? 1 : 0, art).c_str());
 }

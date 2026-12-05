@@ -668,8 +668,10 @@ elseif(ANDROID)
     foreach(f platform fiber memory net md5 host_info crash image_decode)   # (http: platform/android's)
         list(APPEND PLATFORM_SOURCES ${CMAKE_SOURCE_DIR}/runtime/platform/linux/${f}.cpp)
     endforeach()
-    # the desktop hub and its dialogs (the app has its own screens)
+    # the desktop hub and its dialogs (the app has its own screens); the game list's pictures
+    # (ui/game_art.cpp: disc banners, no UI of its own) are the app's too
     list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/runtime/ui/|/runtime/install_ui[.]cpp$")
+    list(APPEND RUNTIME_SOURCES ${CMAKE_SOURCE_DIR}/runtime/ui/game_art.cpp)
 else()
     file(GLOB PLATFORM_SOURCES CONFIGURE_DEPENDS runtime/platform/linux/*.cpp)
 endif()
