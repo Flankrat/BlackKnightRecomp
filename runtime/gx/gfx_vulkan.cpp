@@ -326,6 +326,7 @@ struct VkTex : GfxTexture
 {
     VkImage image = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
+    VkImageView attachView = VK_NULL_HANDLE;   // a 24-bit depth target's view of both its parts, to draw to
     Allocation mem;
     VkFormat vkFormat = VK_FORMAT_UNDEFINED;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -334,9 +335,10 @@ struct VkTex : GfxTexture
     {
         // (the GPU may still be using it: destroyed with the frame being recorded)
         VkImage i = image;
-        VkImageView v = view;
+        VkImageView v = view, a = attachView;
         Allocation m = mem;
-        Defer([i, v, m]() mutable {
+        Defer([i, v, a, m]() mutable {
+            if (a) vkDestroyImageView(s_dev, a, nullptr);
             if (v) vkDestroyImageView(s_dev, v, nullptr);
             if (i) vkDestroyImage(s_dev, i, nullptr);
             Free(m);
@@ -345,12 +347,22 @@ struct VkTex : GfxTexture
 };
 VkTex* V(GfxTexture* t) { return static_cast<VkTex*>(t); }
 
+// The format of the EFB's depth (GfxFormat::Depth32): 32-bit float, except on Qualcomm's
+// Android drivers, where clearing a 32-bit depth buffer has no effect. Dolphin works around it
+// with a 24-bit depth buffer (DriverDetails BUG_BROKEN_D32F_CLEAR: "32-bit depth clears are
+// broken in the Adreno Vulkan driver, and have no effect. To work around this, we use a D24_S8
+// buffer instead"), and so does this (ChooseDepthFormat); its read-backs turn the 24-bit values
+// into the floats the renderer reads (Gfx_MapReadback).
+VkFormat s_depthFormat = VK_FORMAT_D32_SFLOAT;
+
+bool HasStencil(VkFormat f) { return f == VK_FORMAT_D24_UNORM_S8_UINT; }
+
 VkFormat ToVk(GfxFormat f)
 {
     switch (f)
     {
     case GfxFormat::RGBA8: return VK_FORMAT_R8G8B8A8_UNORM;
-    case GfxFormat::Depth32: return VK_FORMAT_D32_SFLOAT;
+    case GfxFormat::Depth32: return s_depthFormat;
     case GfxFormat::R32F: return VK_FORMAT_R32_SFLOAT;
     case GfxFormat::BC1: return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
     case GfxFormat::BC2: return VK_FORMAT_BC2_UNORM_BLOCK;
@@ -441,6 +453,8 @@ void ImageToGeneral(VkCommandBuffer cb, VkTex* t)
     ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     ib.image = t->image;
     ib.subresourceRange = Range(t);
+    // (a depth/stencil image's layout covers both of its parts; everything else uses its depth)
+    if (HasStencil(t->vkFormat)) ib.subresourceRange.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
                          nullptr, 1, &ib);
 }
@@ -551,6 +565,13 @@ GfxTexture* Gfx_CreateTexture(uint32_t w, uint32_t h, uint32_t levels, GfxFormat
     vi.format = t->vkFormat;
     vi.subresourceRange = Range(t);
     vkCreateImageView(s_dev, &vi, nullptr, &t->view);
+    // (sampled through its depth only; drawn to through a view of depth and stencil, as an
+    // attachment of a depth/stencil format has both)
+    if (HasStencil(t->vkFormat) && (flags & GfxTex_DepthTarget))
+    {
+        vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+        vkCreateImageView(s_dev, &vi, nullptr, &t->attachView);
+    }
     // to GENERAL (it stays there), and its data, in the frame's uploads
     Cur().uploadUsed = true;
     VkCommandBuffer cb = Cur().upload;
@@ -714,6 +735,7 @@ struct GfxReadback
     Buffer buf;
     uint32_t w = 0, h = 0;
     uint64_t serial = 0;   // the submission with the copy (0: none)
+    bool d24 = false;      // a copy of a 24-bit depth buffer: made floats when mapped
 };
 
 GfxReadback* Gfx_CreateReadback(GfxFormat, uint32_t w, uint32_t h)
@@ -740,6 +762,7 @@ void Gfx_StartReadback(GfxReadback* r, GfxTexture* src)
     FullBarrier(Cur().draw);
     t->lastUse = s_serial;
     r->serial = s_serial;
+    r->d24 = t->vkFormat == VK_FORMAT_D24_UNORM_S8_UINT;
 }
 
 bool Gfx_MapReadback(GfxReadback* r, const uint8_t*& data, uint32_t& pitch)
@@ -751,6 +774,18 @@ bool Gfx_MapReadback(GfxReadback* r, const uint8_t*& data, uint32_t& pitch)
     vkInvalidateMappedMemoryRanges(s_dev, 1, &mr);
     data = r->buf.mem.mapped;
     pitch = r->w * 4;
+    if (r->d24)
+    {
+        // a 24-bit depth copy holds the depth in each 32-bit word's low 24 bits (its top 8 are
+        // undefined): the float 0..1 the renderer reads from a 32-bit float depth buffer
+        auto* p = (uint32_t*)r->buf.mem.mapped;
+        for (size_t i = 0, n = (size_t)r->w * r->h; i < n; i++)
+        {
+            float f = (float)(p[i] & 0xFFFFFF) / 16777215.0f;
+            memcpy(&p[i], &f, 4);
+        }
+        r->d24 = false;   // (once per copy)
+    }
     return true;
 }
 
@@ -1131,7 +1166,7 @@ void BeginRendering()
     }
     if (s_depth)
     {
-        depth.imageView = s_depth->view;
+        depth.imageView = s_depth->attachView ? s_depth->attachView : s_depth->view;
         depth.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
         depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -1662,6 +1697,27 @@ bool CreateDevice()
     }
     vkGetPhysicalDeviceProperties(s_gpu, &s_props);
     vkGetPhysicalDeviceMemoryProperties(s_gpu, &s_memProps);
+    // Qualcomm (PCI vendor 0x5143) on Android: 24-bit depth (s_depthFormat), when it can be
+    // drawn to, sampled and copied. RECOMP_VK_DEPTH24=1 uses it anywhere (to test it on a PC).
+    bool qualcommAndroid = false;
+#ifdef __ANDROID__
+    qualcommAndroid = s_props.vendorID == 0x5143;
+#endif
+    const char* forceD24 = getenv("RECOMP_VK_DEPTH24");
+    if (qualcommAndroid || (forceD24 && *forceD24 == '1'))
+    {
+        VkFormatProperties fp;
+        vkGetPhysicalDeviceFormatProperties(s_gpu, VK_FORMAT_D24_UNORM_S8_UINT, &fp);
+        VkFormatFeatureFlags need = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                    VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+        if ((fp.optimalTilingFeatures & need) == need)
+        {
+            s_depthFormat = VK_FORMAT_D24_UNORM_S8_UINT;
+            LOG_INFO("Vulkan: 24-bit depth ({})", qualcommAndroid ? "Qualcomm on Android: its 32-bit depth clears have no effect"
+                                                                  : "RECOMP_VK_DEPTH24");
+        }
+        else LOG_WARN("Vulkan: 24-bit depth isn't supported here; 32-bit float depth");
+    }
     VkPhysicalDeviceVulkan13Features f13{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
     VkPhysicalDeviceVulkan11Features f11{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &f13 };
     VkPhysicalDeviceFeatures2 f2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f11 };
