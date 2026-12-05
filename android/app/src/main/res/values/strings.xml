@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RecompArch</string>
+    <string name="install_disc">Install a game from a disc image</string>
+    <string name="wii_key">Wii common key…</string>
+    <string name="import_code">Import game code…</string>
+    <string name="no_games">No games installed yet.\n\nInstall one from your own disc image (ISO, RVZ, WBFS, GCZ, CISO, NFS…) with the button below.</string>
+    <string name="installing">Installing…</string>
+    <string name="cancel">Cancel</string>
+    <string name="yes">Yes</string>
+    <string name="no">No</string>
+    <string name="quit">Quit</string>
+    <string name="quit_title">Quit the game?</string>
+    <string name="quit_text">Anything the game hasn\'t saved yet is lost.</string>
+    <string name="play">Play</string>
+    <string name="needs_code">Needs its game code</string>
+    <string name="credits">RecompArch is a static recompiler for GameCube and Wii games. Much of what makes it work is learned from the Dolphin emulator (dolphin-emu.org), with thanks. No game data or keys are included: everything comes from your own discs.</string>
+    <string name="about">About</string>
+    <string name="cant_open">Couldn\'t open that file.</string>
+    <string name="wii_key_needed">This Wii game needs the Wii common key</string>
+    <string name="choose_key">Choose key file…</string>
+    <string name="wii_key_saved">The Wii common key is saved. Wii games can be installed now.</string>
+    <string name="code_imported">%1$s\'s game code is in place.</string>
+    <string name="share_log">Share log</string>
+    <string name="no_log">There is no log yet: it is written when a game is played.</string>
+</resources>

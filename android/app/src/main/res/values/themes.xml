@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.RecompArch" parent="Theme.Material3.DynamicColors.DayNight.NoActionBar" />
+    <!-- the game: black, full screen, no window animation -->
+    <style name="Theme.RecompArch.Game" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+</resources>

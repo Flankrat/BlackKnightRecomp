@@ -1,0 +1,6 @@
+.gradle/
+build/
+app/build/
+local.properties
+# the core library, copied in by tools/android_build.sh
+app/src/main/jniLibs/

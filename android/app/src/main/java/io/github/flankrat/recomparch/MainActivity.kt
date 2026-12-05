@@ -1,0 +1,217 @@
+package io.github.flankrat.recomparch
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
+import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.progressindicator.LinearProgressIndicator
+import java.io.File
+
+/**
+ * The app's main screen: the installed games (Play), installing a game from the player's own
+ * disc image, and the Wii common key. Runs in the app's main process; the game runs in its own
+ * (GameActivity).
+ */
+class MainActivity : AppCompatActivity() {
+    /** One installed release (NativeLibrary.listGames' row). */
+    private data class Game(val data: String, val folder: String, val id: String, val title: String,
+                            val release: String, val codePath: String, val hasCode: Boolean)
+
+    private lateinit var list: LinearLayout
+    private val ui = Handler(Looper.getMainLooper())
+    private var importFor: Game? = null    // the game a picked code library is for
+
+    // ---- the file pickers (Android's own: the app needs no storage permission). A picked file
+    // is read through its descriptor, /proc/self/fd/<n>, which the core opens like any path.
+    private val pickDisc = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { install(it) } }
+    private val pickKey = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { setKey(it) } }
+    private val pickCode = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val game = importFor
+        if (uri != null && game != null) importCode(uri, game)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        NativeLibrary.setAppDir(filesDir.absolutePath)
+
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val toolbar = MaterialToolbar(this).apply {
+            title = getString(R.string.app_name)
+            menu.add(R.string.wii_key).setOnMenuItemClickListener { pickKey.launch(arrayOf("*/*")); true }
+            menu.add(R.string.share_log).setOnMenuItemClickListener { shareLog(); true }
+            menu.add(R.string.about).setOnMenuItemClickListener { about(); true }
+        }
+        root.addView(toolbar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(16)) }
+        root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        val installButton = MaterialButton(this).apply {
+            text = getString(R.string.install_disc)
+            setOnClickListener { pickDisc.launch(arrayOf("*/*")) }
+        }
+        root.addView(installButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            setMargins(dp(16), dp(8), dp(16), dp(16))
+        })
+        // (edge to edge: keep clear of the status and navigation bars)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.updatePadding(left = bars.left, top = bars.top, right = bars.right, bottom = bars.bottom)
+            insets
+        }
+        setContentView(root)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    // ---- the game list
+
+    private fun games(): List<Game> = NativeLibrary.listGames().mapNotNull { row ->
+        val f = row.split('\t')
+        if (f.size < 7) null else Game(f[0], f[1], f[2], f[3], f[4], f[5], f[6] == "1")
+    }
+
+    private fun refresh() {
+        list.removeAllViews()
+        val games = games()
+        if (games.isEmpty()) {
+            list.addView(TextView(this).apply {
+                text = getString(R.string.no_games)
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(48), dp(16), dp(16))
+            })
+            return
+        }
+        for (g in games) list.addView(card(g), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+    }
+
+    private fun card(g: Game): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)) }
+        box.addView(TextView(this).apply {
+            text = g.title
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
+        })
+        box.addView(TextView(this).apply {
+            text = "${g.release} · ${g.id}" + if (g.hasCode) "" else " · " + getString(R.string.needs_code)
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+        })
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        if (!g.hasCode) buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+            text = getString(R.string.import_code)
+            setOnClickListener { importFor = g; pickCode.launch(arrayOf("*/*")) }
+        })
+        buttons.addView(MaterialButton(this).apply {
+            text = getString(R.string.play)
+            isEnabled = g.hasCode
+            setOnClickListener { play(g) }
+        })
+        box.addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        return MaterialCardView(this).apply { addView(box) }
+    }
+
+    private fun play(g: Game) {
+        startActivity(Intent(this, GameActivity::class.java).putExtra(GameActivity.EXTRA_DATA, g.data)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    // ---- installing a game from a disc image
+
+    private fun install(uri: Uri) {
+        val pfd = try { contentResolver.openFileDescriptor(uri, "r") } catch (e: Exception) { null }
+        if (pfd == null) { message(getString(R.string.install_disc), getString(R.string.cant_open)); return }
+        val bar = LinearProgressIndicator(this).apply { isIndeterminate = true; setPadding(dp(24), dp(16), dp(24), 0) }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.installing)
+            .setView(bar)
+            .setCancelable(false)
+            .setNegativeButton(R.string.cancel) { _, _ -> NativeLibrary.installCancel() }
+            .show()
+        // progress: polled from the installer while it runs
+        val poll = object : Runnable {
+            override fun run() {
+                val p = NativeLibrary.installProgress()
+                if (p[1] > 0) { bar.isIndeterminate = false; bar.max = 1000; bar.progress = (p[0] * 1000 / p[1]).toInt() }
+                ui.postDelayed(this, 250)
+            }
+        }
+        ui.post(poll)
+        Thread {
+            val error = NativeLibrary.installDisc("/proc/self/fd/${pfd.fd}")
+            pfd.close()
+            ui.post {
+                ui.removeCallbacks(poll)
+                dialog.dismiss()
+                refresh()
+                when {
+                    error.isEmpty() -> {}
+                    error.startsWith("wii-key: ") ->
+                        MaterialAlertDialogBuilder(this).setTitle(R.string.wii_key_needed).setMessage(error.removePrefix("wii-key: "))
+                            .setPositiveButton(R.string.choose_key) { _, _ -> pickKey.launch(arrayOf("*/*")) }
+                            .setNegativeButton(android.R.string.cancel, null).show()
+                    else -> message(getString(R.string.install_disc), error)
+                }
+            }
+        }.start()
+    }
+
+    // ---- the Wii common key (from the player's own key file: none is included)
+
+    private fun setKey(uri: Uri) {
+        val error = contentResolver.openFileDescriptor(uri, "r")?.use { NativeLibrary.setWiiKey("/proc/self/fd/${it.fd}") }
+            ?: getString(R.string.cant_open)
+        message(getString(R.string.wii_key), error.ifEmpty { getString(R.string.wii_key_saved) })
+    }
+
+    // ---- a game's code library built elsewhere (a stop-gap until the app builds it on the phone)
+
+    private fun importCode(uri: Uri, g: Game) {
+        val error = contentResolver.openFileDescriptor(uri, "r")?.use {
+            NativeLibrary.importGameCode("/proc/self/fd/${it.fd}", g.codePath)
+        } ?: getString(R.string.cant_open)
+        message(getString(R.string.import_code), error.ifEmpty { getString(R.string.code_imported, g.title) })
+        refresh()
+    }
+
+    // ---- Share log: the game's log (RecompArch.log, from the last game played) and the newest
+    // crash report's files, to whichever app the player picks (email, a chat, Drive...)
+
+    private fun shareLog() {
+        val files = ArrayList<File>()
+        File(filesDir, "RecompArch.log").takeIf { it.isFile }?.let { files.add(it) }
+        File(filesDir, "crash_reports").listFiles()?.filter { it.isDirectory }?.maxByOrNull { it.lastModified() }
+            ?.listFiles()?.filter { it.isFile && it.length() < (32L shl 20) }?.let { files.addAll(it) }
+        if (files.isEmpty()) { message(getString(R.string.share_log), getString(R.string.no_log)); return }
+        val uris = ArrayList<Uri>(files.map { FileProvider.getUriForFile(this, "$packageName.files", it) })
+        val send = Intent(Intent.ACTION_SEND_MULTIPLE).setType("text/plain")
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(send, getString(R.string.share_log)))
+    }
+
+    private fun about() = message(getString(R.string.about), getString(R.string.credits))
+
+    private fun message(title: String, text: String) {
+        MaterialAlertDialogBuilder(this).setTitle(title).setMessage(text).setPositiveButton(android.R.string.ok, null).show()
+    }
+}
