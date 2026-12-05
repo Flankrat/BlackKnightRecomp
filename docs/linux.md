@@ -31,7 +31,7 @@ The Windows-only debugging aids `--watch`, `--profile`, `BKR_SLOW_SAMPLE` and
 
 ## Playing
 
-Download `RecompArch-<version>-linux-x86_64.tar.gz` from the releases and extract it
+Download `RecompArch-<version>-linux-x86_64.tar.xz` from the releases and extract it
 anywhere you can write to (for example `~/Games/`); it makes a `RecompArch/` folder. Start
 `RecompArch` in it. On the first start the hub asks for the folder your disc images are in
 (ISO, RVZ, WIA, WBFS, CISO or GCZ): every game in it shows in the list, and picking one
@@ -56,7 +56,7 @@ SteamOS 3 or later) and a Vulkan driver (Mesa or NVIDIA).
 
 ### Steam Deck
 
-1. In Desktop Mode, extract the `.tar.gz` into your home folder (for example
+1. In Desktop Mode, extract the `.tar.xz` into your home folder (for example
    `~/Games/RecompArch/`).
 2. Start `RecompArch` once in Desktop Mode: choose your disc image folder, install a game
    and let it build the game's code.
@@ -102,7 +102,7 @@ cmake --build --preset linux-clang
 GameCube/Wii recipe and no game code, adds the build kit
 (`tools/stage_build_kit.py --platform linux`: LLVM's Linux release and
 python-build-standalone's CPython), the shader cache (`-c`: the Windows package's), and
-packs `dist/publish-linux/RecompArch-<version>-linux-x86_64.tar.gz`. Staging the kit needs
+packs `dist/publish-linux/RecompArch-<version>-linux-x86_64.tar.xz`. Staging the kit needs
 Python 3.14 or newer (`-p`), as it reads LLVM's `.tar.zst`. `tools/package_linux.sh` still
 makes an AppImage of a one-game program.
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 # The Linux release of the hub: a portable folder RecompArch/ packed as
-# dist/publish-linux/RecompArch-<version>-linux-x86_64.tar.gz, the Linux twin of the Windows
+# dist/publish-linux/RecompArch-<version>-linux-x86_64.tar.xz, the Linux twin of the Windows
 # zip (tools/package_all.ps1 -Publish -Hub). No game code and no game data are in it: the
 # player installs their own disc and the hub builds the game's code on their PC with the
 # clang, lld and Python the folder carries (tools/stage_build_kit.py --platform linux).
@@ -19,7 +19,7 @@
 #         it the recorded keys in data/shadercache are compiled here with vkd3d-shader
 #     -p  the Python that stages the build kit: 3.14 or newer, as it reads LLVM's .tar.zst
 #         (default python3)
-#     -o  where the folder and the .tar.gz go (default dist/publish-linux)
+#     -o  where the folder and the .tar.xz go (default dist/publish-linux)
 #     -s  skip the build (use build/pub-hub-linux as it is)
 #   tools/package_linux_hub.sh -h      this text
 # Needs the packages of docs/linux.md (Building).
@@ -99,7 +99,10 @@ Optional, if you have one:
                                          Mods > Get mods)
 EOF
 
-archive=$outdir/RecompArch-$version-linux-x86_64.tar.gz
+# xz: about a quarter smaller than gzip for this folder; every Linux desktop's archive tool
+# and tar open it (-9 needs 64 MB of memory to unpack; -T0: compress on every core)
+archive=$outdir/RecompArch-$version-linux-x86_64.tar.xz
+command -v xz > /dev/null || { echo "needs xz (package xz-utils)"; exit 1; }
 rm -f "$archive"
-tar -C "$outdir" -czf "$archive" RecompArch
+XZ_OPT="-9 -T0" tar -C "$outdir" -cJf "$archive" RecompArch
 echo "packaged to $archive"

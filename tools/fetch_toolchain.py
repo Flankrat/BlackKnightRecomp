@@ -25,6 +25,7 @@ import argparse
 import hashlib
 import os
 import shutil
+import subprocess
 import sys
 import tarfile
 import urllib.parse
@@ -86,7 +87,7 @@ README = f"""The tools in tools/llvm and python/ are separate programs that {{ap
 game's code on this PC from your own disc. They are not part of {{app}} itself.
 
 tools/llvm: clang and lld from LLVM {LLVM_VERSION} (https://github.com/llvm/llvm-project/releases/tag/llvmorg-{LLVM_VERSION}),
-  unchanged, with clang's headers. Licence: Apache-2.0 WITH LLVM-exception (LLVM-LICENSE.txt,
+  unchanged (on Linux with their symbol tables stripped), with clang's headers. Licence: Apache-2.0 WITH LLVM-exception (LLVM-LICENSE.txt,
   clang-LICENSE.txt, lld-LICENSE.txt). They contain zlib (zlib-LICENSE.txt), zstd
   (zstd-LICENSE.txt), rpmalloc (rpmalloc-LICENSE.txt) and libxml2 (libxml2-Copyright.txt).
 {{python}}
@@ -95,7 +96,9 @@ PYTHON_README = {
     'windows': f"""python: Python {PYTHON_VERSION}'s embeddable package (https://www.python.org/downloads/release/python-{PYTHON_VERSION.replace('.', '')}/),
   unchanged. Licence: Python-LICENSE.txt (PSF License Agreement and the licences of what it contains).""",
     'linux': f"""python: CPython {PYTHON_VERSION} as built by python-build-standalone
-  (https://github.com/astral-sh/python-build-standalone/releases/tag/20261201), unchanged.
+  (https://github.com/astral-sh/python-build-standalone/releases/tag/20261201), without the
+  parts the build doesn't use (Tcl/Tk and tkinter, tests, IDLE, pip, headers); otherwise
+  unchanged.
   Licence: Python-LICENSE.txt (PSF License Agreement and the licences of what it contains).""",
 }
 
@@ -163,7 +166,48 @@ def extract_llvm(archive, dest, platform):
     missing = set(keep) - found
     if missing or not any(f.startswith(inc) for f in found):
         sys.exit(f'fetch_toolchain: the LLVM release lacks {sorted(missing) or "clang headers"}')
+    if platform == 'linux':
+        strip_symbols([os.path.join(out, *keep[rel].split('/')) for rel in keep])
     print(f'LLVM {LLVM_VERSION}: {len(found)} files in {out}')
+
+
+def strip_symbols(files):
+    """LLVM's Linux release keeps its symbol tables in clang and ld.lld ("not stripped"): names
+    only someone debugging LLVM itself needs, 36 MB of clang and 68 MB of lld. The Windows
+    release keeps them in separate .pdb files that aren't shipped. strip takes them out; the
+    code is the same. (Without a strip command they stay: bigger, nothing else changes.)"""
+    tool = shutil.which('strip')
+    if not tool:
+        print('note: no strip command: clang and ld.lld keep their symbol tables')
+        return
+    for f in files:
+        before = os.path.getsize(f)
+        subprocess.run([tool, '--strip-all', f], check=True)
+        print(f'stripped {os.path.basename(f)}: {before >> 20} -> {os.path.getsize(f) >> 20} MB')
+
+
+# What the Linux Python leaves out (paths inside it, after python/): the Tk GUI toolkit (Tcl/Tk
+# and tkinter), headers and build files (include/, share/, pkgconfig, the config-* folder with
+# a static libpython), Python's own tests and test modules, IDLE, the turtle demo, pip with
+# its installer (ensurepip), venv and pydoc's topic data: the build scripts (tools/*.py) use
+# none of them. That is about 70 of its 113 MB. (The Windows embeddable package has none of
+# these to begin with.)
+_PY = 'lib/python' + PYTHON_VERSION.rsplit('.', 1)[0]
+PYTHON_SKIP = (
+    'include/', 'share/', 'lib/pkgconfig/', 'lib/tcl', 'lib/tk', 'lib/itcl', 'lib/thread', 'lib/libtcl',
+    'bin/idle', 'bin/pydoc', 'bin/pip', 'bin/2to3',
+    f'{_PY}/test/', f'{_PY}/idlelib/', f'{_PY}/tkinter/', f'{_PY}/turtledemo/', f'{_PY}/turtle.py',
+    f'{_PY}/ensurepip/', f'{_PY}/venv/', f'{_PY}/pydoc_data/', f'{_PY}/__phello__/',
+    f'{_PY}/site-packages/pip', f'{_PY}/config-', f'{_PY}/lib-dynload/_tkinter',
+    f'{_PY}/lib-dynload/_test', f'{_PY}/lib-dynload/xxlimited', f'{_PY}/lib-dynload/_xxtestfuzz',
+)
+
+
+def python_skipped(member):
+    """True for a file of the Linux Python the kit leaves out (PYTHON_SKIP); member is its name
+    in the archive (python/...)."""
+    rel = member.split('/', 1)[1] if '/' in member else ''
+    return rel.startswith(PYTHON_SKIP) or (rel.startswith('bin/python') and rel.endswith('-config'))
 
 
 def extract_python(archive, dest):
@@ -182,9 +226,11 @@ def extract_python(archive, dest):
     else:
         # a normal Python (it searches the script's folder itself); its files keep their
         # modes (bin/python3 executable) and links (bin/python3 -> python3.15)
-        shutil.rmtree(out, ignore_errors=True)
         with tarfile.open(archive, 'r:*') as t:
-            t.extractall(dest, filter='tar')   # members are python/...: lands in dest/python
+            # members are python/...: they land in dest/python, without what the build
+            # scripts never use (PYTHON_SKIP)
+            kept = [m for m in t.getmembers() if not python_skipped(m.name)]
+            t.extractall(dest, members=kept, filter='tar')
         licence = os.path.join(out, 'lib', f'python{PYTHON_VERSION.rsplit(".", 1)[0]}', 'LICENSE.txt')
     os.makedirs(os.path.join(dest, 'licenses'), exist_ok=True)
     shutil.copyfile(licence, os.path.join(dest, 'licenses', 'Python-LICENSE.txt'))
