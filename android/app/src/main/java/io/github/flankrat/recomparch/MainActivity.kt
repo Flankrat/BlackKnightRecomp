@@ -382,40 +382,34 @@ class MainActivity : AppCompatActivity() {
             text = "${g.release} · ${g.id} · $status"
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
         })
-        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        // The buttons, a few to a row: next to the picture a phone has room for about two, and
+        // one long row squeezed the main button to a letter per line and pushed Mods and
+        // Settings off the card. Each row is right-aligned, the main action (Build / Play) last.
+        fun row(vararg views: View?) {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+            for (v in views) if (v != null) r.addView(v, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            if (r.childCount > 0) box.addView(r, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        fun textButton(label: Int, click: () -> Unit) =
+            MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+                text = getString(label); setOnClickListener { click() }
+            }
+        fun mainButton(label: Int, click: () -> Unit) =
+            MaterialButton(this).apply { text = getString(label); setOnClickListener { click() } }
+        // Mods and Settings
+        row(textButton(R.string.mods) { startActivity(ModsActivity.intent(this@MainActivity, g.id, g.data, "${g.title} (${g.release})")) },
+            textButton(R.string.settings) {
+                startActivity(SettingsActivity.intent(this@MainActivity, g.id, "${g.title} (${g.release})").putExtra(SettingsActivity.EXTRA_DATA, g.data))
+            })
         if (!g.hasCode) {
             // the game's code: built here from the installed disc, or (for testing) one built on a PC
-            val canBuild = BuildKit.inApk(this)
-            buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
-                text = getString(R.string.import_code)
-                setOnClickListener { importFor = g; pickCode.launch(arrayOf("*/*")) }
-            })
-            if (canBuild) buttons.addView(MaterialButton(this).apply {
-                text = getString(R.string.build_code)
-                setOnClickListener { build(g) }
-            })
+            row(textButton(R.string.import_code) { importFor = g; pickCode.launch(arrayOf("*/*")) })
+            if (BuildKit.inApk(this)) row(mainButton(R.string.build_code) { build(g) })
+        } else {
+            // code mods that are on and not built in yet: the game's code again, with them
+            row(if (g.modsUnbuilt && BuildKit.inApk(this)) textButton(R.string.build_with_mods) { build(g) } else null,
+                mainButton(R.string.play) { play(g) })
         }
-        // code mods that are on and not built in yet: the game's code again, with them
-        if (g.hasCode && g.modsUnbuilt && BuildKit.inApk(this)) buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
-            text = getString(R.string.build_with_mods)
-            setOnClickListener { build(g) }
-        })
-        buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
-            text = getString(R.string.mods)
-            setOnClickListener { startActivity(ModsActivity.intent(this@MainActivity, g.id, g.data, "${g.title} (${g.release})")) }
-        })
-        buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
-            text = getString(R.string.settings)
-            setOnClickListener {
-                startActivity(SettingsActivity.intent(this@MainActivity, g.id, "${g.title} (${g.release})").putExtra(SettingsActivity.EXTRA_DATA, g.data))
-            }
-        })
-        if (g.hasCode) buttons.addView(MaterialButton(this).apply {
-            text = getString(R.string.play)
-            isEnabled = g.hasCode
-            setOnClickListener { play(g) }
-        })
-        box.addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         return MaterialCardView(this).apply { addView(withArt(box) { NativeLibrary.gameArt(g.id, g.data) }) }
     }
 
