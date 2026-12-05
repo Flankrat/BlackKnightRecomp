@@ -1364,22 +1364,21 @@ bool CreateSwapchain()
         extent = { (uint32_t)std::max(1, w), (uint32_t)std::max(1, h) };
     }
     if (extent.width == 0 || extent.height == 0) return false;   // (minimized)
-    // A phone held sideways: its surface reports a 90 or 270 degree transform and its size in
-    // the screen's own (portrait) orientation. Presenting with that transform would mean the
-    // picture is already drawn rotated, which it isn't (it showed the game turned on its side),
-    // so the swap chain is made upright at the sideways size and the system's compositor turns
-    // it (as Dolphin's Android Vulkan backend does without its own pre-rotation).
-    VkSurfaceTransformFlagBitsKHR transform = caps.currentTransform;
+    // The transform: identity wherever the surface allows it, as Dolphin's Vulkan swap chain
+    // chooses (Source/Core/VideoBackends/Vulkan/VKSwapChain.cpp CreateSwapChain, "Prefer
+    // identity transform if possible"), at the surface's current size as it reports it. A phone
+    // held sideways reports a 90 or 270 degree transform; giving that back as preTransform tells
+    // the system the picture is already drawn rotated, which it isn't (the game showed turned on
+    // its side), and swapping the size for it squeezed the picture into a band on a OnePlus 13.
+    // With identity the system's compositor turns the picture. Android then calls every present
+    // "suboptimal" (Dolphin's CommandBufferManager.cpp ignores that there too): SameSurface.
+    VkSurfaceTransformFlagBitsKHR transform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+                                                  ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
+                                                  : caps.currentTransform;
     s_swapSurfaceTransform = caps.currentTransform;
     s_swapSurfaceExtent = caps.currentExtent;
-    if ((caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) &&
-        (transform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR |
-                      VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR)))
-    {
-        if (transform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR))
-            std::swap(extent.width, extent.height);
-        transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
-    }
+    extent.width = std::clamp(extent.width, caps.minImageExtent.width, caps.maxImageExtent.width);
+    extent.height = std::clamp(extent.height, caps.minImageExtent.height, caps.maxImageExtent.height);
     uint32_t n = 0;
     vkGetPhysicalDeviceSurfaceFormatsKHR(s_gpu, s_surface, &n, nullptr);
     std::vector<VkSurfaceFormatKHR> formats(n);

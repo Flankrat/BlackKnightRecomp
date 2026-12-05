@@ -64,4 +64,5 @@ struct alignas(16) PSConstants
     int32_t fogColor[4];
     float fogRange[3][4];
     float depthParams[4];      // x = farZ, y = zRange (24-bit units)
+    int32_t zero[4];           // always 0: a uniform zero for the Adreno workaround (shadergen.cpp)
 };

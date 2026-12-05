@@ -277,7 +277,13 @@ cbuffer PSConst : register(b0)
     int4 fogColor;
     float4 fogRange[3];
     float4 depthParams;
-};
+)"
+#ifdef __ANDROID__
+    // always 0 (PSConstants::zero): the Adreno workaround below. Only in the Android core's
+    // shaders: the desktop's (and their shipped shader cache, keyed by the source) stay as they are
+    "    int4 zero;\n"
+#endif
+    R"(};
 Texture2D tex[8] : register(t0);
 SamplerState samp[8] : register(s0);
 int idot(int3 a, int3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
@@ -419,8 +425,19 @@ int4 sampleTex(uint m, int2 uv)
             uint32_t ka = (n & 1) ? (ks >> 19) & 31 : (ks >> 9) & 31;
             W(s, std::format("\tkonsttemp = int4({}, {});\n", kKC[kc], kKA[ka]));
         }
-        W(s, std::format("\ttevin_a = int4({}, {}) & int4(255,255,255,255);\n", kColorIn[ca], kAlphaIn[aa]));
-        W(s, std::format("\ttevin_b = int4({}, {}) & int4(255,255,255,255);\n", kColorIn[cb], kAlphaIn[ab]));
+        // Qualcomm's Android drivers miscompile a stage whose color input A or B is the constant
+        // zero (int3(0,0,0)), giving wrong colors (Kirby Air Ride's opening movie came out
+        // green). As Dolphin does (PixelShaderGen.cpp, DriverDetails BUG_BROKEN_TEV_COLOR_ZERO),
+        // that zero is read from a uniform instead, which the compiler can't fold away.
+#ifdef __ANDROID__
+        const char* colorA = ca == 15 ? "zero.rgb" : kColorIn[ca];
+        const char* colorB = cb == 15 ? "zero.rgb" : kColorIn[cb];
+#else
+        const char* colorA = kColorIn[ca];
+        const char* colorB = kColorIn[cb];
+#endif
+        W(s, std::format("\ttevin_a = int4({}, {}) & int4(255,255,255,255);\n", colorA, kAlphaIn[aa]));
+        W(s, std::format("\ttevin_b = int4({}, {}) & int4(255,255,255,255);\n", colorB, kAlphaIn[ab]));
         W(s, std::format("\ttevin_c = int4({}, {}) & int4(255,255,255,255);\n", kColorIn[ccc], kAlphaIn[acc]));
         W(s, std::format("\ttevin_d = int4({}, {});\n", kColorIn[cd], kAlphaIn[ad]));
 
