@@ -3,18 +3,25 @@
 // Wii common key, and a game's code library. The same functions the desktop hub uses, on the
 // app's folder (android.h Android_AppDir).
 #include "android.h"
+#include "../../config.h"
 #include "../../cpu/game_dll.h"
+#include "../../cpu/ppc_context.h"
 #include "../../game.h"
 #include "../../game_folder.h"
+#include "../../gecko/gecko.h"
 #include "../../install/install.h"
 #include "../../install/releases.h"
 #include "../../install/wii_key.h"
 #include "../../log.h"
+#include "../../platform/platform.h"
+#include "../../region.h"
 
 #include <jni.h>
 
 #include <filesystem>
 #include <format>
+#include <map>
+#include <sstream>
 
 namespace fs = std::filesystem;
 
@@ -126,3 +133,156 @@ NATIVE(jstring, importGameCode)(JNIEnv* env, jclass, jstring source, jstring cod
     fs::copy_file(P(Str(env, source)), to, fs::copy_options::overwrite_existing, ec);
     return env->NewStringUTF(ec ? ("Couldn't copy it: " + ec.message()).c_str() : "");
 }
+
+// ---- the settings screens: config.ini as the desktop hub keeps it, the global settings in the
+// app's folder and each game's own changes in games/<game>/config.ini (config.h layers)
+
+namespace
+{
+jobjectArray Strings(JNIEnv* env, const std::vector<std::string>& rows)
+{
+    jobjectArray out = env->NewObjectArray((jsize)rows.size(), env->FindClass("java/lang/String"), nullptr);
+    for (jsize i = 0; i < (jsize)rows.size(); i++)
+    {
+        jstring s = env->NewStringUTF(rows[i].c_str());
+        env->SetObjectArrayElement(out, i, s);
+        env->DeleteLocalRef(s);
+    }
+    return out;
+}
+
+// "section/key" -> value of config.ini text (section and key lower case)
+std::map<std::string, std::string> Lines(const std::string& text)
+{
+    std::map<std::string, std::string> out;
+    std::istringstream ss(text);
+    std::string line, section;
+    while (std::getline(ss, line))
+    {
+        if (line.empty() || line[0] == ';') continue;
+        if (line[0] == '[')
+        {
+            section = line.substr(1, line.find(']') - 1);
+            for (char& ch : section) ch = (char)tolower((unsigned char)ch);
+            continue;
+        }
+        size_t eq = line.find(" = ");
+        if (eq != std::string::npos) out[section + "/" + line.substr(0, eq)] = line.substr(eq + 3);
+    }
+    return out;
+}
+
+// the game a release ID belongs to, or null
+const GameInfo* GameOf(const std::string& releaseId)
+{
+    const GameRelease* r = releaseId.empty() ? nullptr : Release_Find(releaseId);
+    return r ? r->gameInfo : nullptr;
+}
+}   // namespace
+
+// Makes the global settings (releaseId "") or that release's game's settings the ones in use,
+// and answers [config.ini text of the settings in use, the "section/key"s the game sets for
+// itself ('\n' between; empty for the global ones)]
+NATIVE(jobjectArray, settingsOpen)(JNIEnv* env, jclass, jstring releaseId)
+{
+    std::string global = U8(Platform_UserDir() / "config.ini");
+    const GameInfo* game = GameOf(Str(env, releaseId));
+    if (game) GameFolder_UseSettings(*game);
+    else Config_Switch(global);   // (loads it; a first one is written with the defaults)
+    std::string own;
+    if (Config_Layered())
+    {
+        auto mine = Lines(Config_Text(g_config)), theirs = Lines(Config_Text(Config_Global()));
+        for (auto& [k, v] : mine)
+            if (!k.starts_with("mods/") && !k.starts_with("options/") && theirs[k] != v) own += k + "\n";
+    }
+    return Strings(env, { Config_Text(g_config), own });
+}
+
+// One setting of those in use (settingsOpen), as its config.ini line, saved at once
+NATIVE(void, settingsSet)(JNIEnv* env, jclass, jstring section, jstring key, jstring value)
+{
+    Config_ParseText(std::format("[{}]\n{} = {}\n", Str(env, section), Str(env, key), Str(env, value)), g_config);
+    Config_Save();
+}
+
+// A game's setting back to the global one (it leaves the game's config.ini)
+NATIVE(void, settingsReset)(JNIEnv* env, jclass, jstring section, jstring key)
+{
+    std::string s = Str(env, section), k = Str(env, key);
+    auto global = Lines(Config_Text(Config_Global()));
+    auto it = global.find(s + "/" + k);
+    if (it == global.end()) return;
+    Config_ParseText(std::format("[{}]\n{} = {}\n", s, k, it->second), g_config);
+    Config_Save();
+}
+
+// The names the game gives the 12 button bindings (config.ini [Input] jump ... pull_back), in
+// their order: "<config.ini key>\t<the game's name for it>"
+NATIVE(jobjectArray, bindActions)(JNIEnv* env, jclass, jstring releaseId)
+{
+    const GameInfo* game = GameOf(Str(env, releaseId));
+    std::vector<std::string> rows;
+    for (int i = 0; i < 12; i++)
+        rows.push_back(std::format("{}\t{}", kBindActions[i], game && game->inputActions ? game->inputActions[i] : kBindActions[i]));
+    return Strings(env, rows);
+}
+
+// ---- a game's options (its build's Gecko patches, gecko.h) and versions (presets). They
+// come from its code library, so it is loaded here (Region_Select) as the desktop hub does.
+
+// "" when the release's options can be read (its code is there), else why not
+NATIVE(jstring, gameSelect)(JNIEnv* env, jclass, jstring releaseId)
+{
+    std::string id = Str(env, releaseId), error;
+    const GameInfo* game = GameOf(id);
+    if (!game) error = "Not an installed game.";
+    else
+    {
+        GameFolder_UseSettings(*game);
+        if (!Region_Selected() || Region_Current().gameId != id) Region_Select(id, error);
+    }
+    return env->NewStringUTF(error.c_str());
+}
+
+// "<index>\t<group>\t<name>\t<about>\t<credit>\t<1 if on>" for each option with a switch of its
+// own (one that follows a setting, like Widescreen, is switched there)
+NATIVE(jobjectArray, gameOptions)(JNIEnv* env, jclass)
+{
+    std::vector<std::string> rows;
+    for (uint32_t i = 0; i < GameOptions_Count(); i++)
+    {
+        const PPCGameOption& o = GameOptions_Get(i);
+        if (*o.setting) continue;
+        rows.push_back(std::format("{}\t{}\t{}\t{}\t{}\t{}", i, o.group, o.name, o.about, o.credit, GameOptions_IsOn(i) ? 1 : 0));
+    }
+    return Strings(env, rows);
+}
+
+NATIVE(void, setGameOption)(JNIEnv*, jclass, jint index, jboolean on) { GameOptions_Set((uint32_t)index, on); }
+
+// The versions: "<name>\t<about>" each, then the current one's index (-1: the player's own choice)
+NATIVE(jobjectArray, gamePresets)(JNIEnv* env, jclass)
+{
+    std::vector<std::string> rows;
+    for (uint32_t p = 0; p < GameOptions_PresetCount(); p++)
+        rows.push_back(std::format("{}\t{}", GameOptions_GetPreset(p).name, GameOptions_GetPreset(p).about));
+    rows.push_back(std::to_string(GameOptions_PresetCount() ? GameOptions_CurrentPreset() : -1));
+    return Strings(env, rows);
+}
+
+NATIVE(void, applyPreset)(JNIEnv*, jclass, jint p) { GameOptions_ApplyPreset((uint32_t)p); }
+
+// The Wii common key typed or pasted in (32 hex digits; spaces allowed): "" when saved
+NATIVE(jstring, setWiiKeyText)(JNIEnv* env, jclass, jstring text)
+{
+    uint8_t key[16];
+    std::string error;
+    if (!WiiKey_Parse(Str(env, text), key)) error = "That isn't a key: it needs 32 hexadecimal digits (0-9, A-F).";
+    else if (!WiiKey_Check(key)) error = "That isn't the Wii common key.";
+    else if (WiiKey_Save(key, error)) error.clear();
+    return env->NewStringUTF(error.c_str());
+}
+
+// Whether the Wii common key is saved
+NATIVE(jboolean, haveWiiKey)(JNIEnv*, jclass) { return WiiKey_Have(); }

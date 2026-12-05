@@ -137,3 +137,6 @@ void Config_ResetToGlobal(void* member, size_t size);
 bool Config_IsGameOverride(const std::string* member);
 void Config_ResetToGlobal(std::string* member);
 std::string Config_Text(const Config& c);
+// Reads config.ini text (Config_Text's format, or any part of it) into c, on top of what c
+// holds: the Android app's settings screens change a setting by its config.ini line
+void Config_ParseText(const std::string& text, Config& c);

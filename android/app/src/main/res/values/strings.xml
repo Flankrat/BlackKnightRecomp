@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">RecompArch</string>
     <string name="install_disc">Install a game from a disc image</string>
-    <string name="wii_key">Wii common key…</string>
+    <string name="wii_key">Wii common key</string>
     <string name="import_code">Import game code…</string>
     <string name="no_games">No games installed yet.\n\nInstall one from your own disc image (ISO, RVZ, WBFS, GCZ, CISO, NFS…) with the button below.</string>
     <string name="installing">Installing…</string>
@@ -23,4 +23,62 @@
     <string name="code_imported">%1$s\'s game code is in place.</string>
     <string name="share_log">Share log</string>
     <string name="no_log">There is no log yet: it is written when a game is played.</string>
+    <string name="settings">Settings</string>
+    <string name="game_settings_note">This game\'s settings (the global ones unless changed here)</string>
+    <string name="use_global">Use the global settings</string>
+    <string name="use_global_one">Use the global setting for this game again?</string>
+    <string name="use_global_short">Use global</string>
+    <string name="this_game">This game: %1$s</string>
+    <string name="settings_apply_note">Changes are saved at once and apply the next time a game starts.</string>
+    <string name="cat_graphics">Graphics</string>
+    <string name="cat_system">System</string>
+    <string name="cat_controls">Controllers</string>
+    <string name="cat_buttons">Buttons</string>
+    <string name="cat_game">Game</string>
+    <string name="internal_scale">Internal resolution</string>
+    <string name="frame_rate">Frame rate</string>
+    <string name="frame_rate_original">Original</string>
+    <string name="frame_rate_60">60 fps (doubled, where the game supports it)</string>
+    <string name="aspect_ratio">Aspect ratio</string>
+    <string name="aspect_auto">Auto (the game\'s setting)</string>
+    <string name="aspect_stretch">Stretch to the screen</string>
+    <string name="widescreen">Widescreen</string>
+    <string name="widescreen_about">16:9 in games that support it</string>
+    <string name="anisotropy">Anisotropic filtering</string>
+    <string name="anisotropy_game">As the game sets it</string>
+    <string name="vsync">V-Sync</string>
+    <string name="vsync_about">No tearing; may add a frame of delay</string>
+    <string name="show_fps">Show the frame rate</string>
+    <string name="gpu_thread">Graphics on a second core</string>
+    <string name="gpu_thread_about">Like Dolphin\'s dual core: faster on most phones</string>
+    <string name="async_shaders">Compile shaders in the background</string>
+    <string name="async_shaders_about">No stutter when something new appears; it may show a frame late</string>
+    <string name="texture_pack">HD texture packs</string>
+    <string name="texture_pack_about">Dolphin-format texture packs in the app\'s textures folder</string>
+    <string name="language">Language</string>
+    <string name="rumble">Rumble</string>
+    <string name="player_n">Player %1$d</string>
+    <string name="ctl_auto">Auto (GameCube controller where the game uses one, else Wii Remote)</string>
+    <string name="ctl_gamecube">GameCube controller</string>
+    <string name="ctl_wiiremote">Wii Remote + Nunchuk</string>
+    <string name="ctl_none">None</string>
+    <string name="version">Version</string>
+    <string name="version_custom">Custom</string>
+    <string name="version_custom_about">Your own choice of options. Pick a version to start from it.</string>
+    <string name="options">Options</string>
+    <string name="options_unavailable">Game options aren\'t available yet</string>
+    <string-array name="languages">
+        <item>English</item>
+        <item>German</item>
+        <item>French</item>
+        <item>Spanish</item>
+        <item>Italian</item>
+        <item>Dutch</item>
+        <item>Japanese</item>
+    </string-array>
+    <string name="save">Save</string>
+    <string name="enter_key">Enter the key…</string>
+    <string name="wii_key_hint">Wii common key (32 hex digits)</string>
+    <string name="wii_key_enter">Type or paste the Wii common key from your own Wii, or choose your key file (keys.bin or a text file). Only GameCube games work without it.</string>
+    <string name="wii_key_have">A Wii common key is saved. Enter another one to replace it.</string>
 </resources>

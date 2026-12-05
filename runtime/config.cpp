@@ -311,10 +311,22 @@ bool Config_ReadInUse(Config& out)
     return true;
 }
 
+static void ParseStream(std::istream& f, Config& c);
+
 static void ParseFile(const std::string& path, Config& c)
 {
     std::ifstream f(path);
-    if (!f) return;
+    if (f) ParseStream(f, c);
+}
+
+void Config_ParseText(const std::string& text, Config& c)
+{
+    std::istringstream f(text);
+    ParseStream(f, c);
+}
+
+static void ParseStream(std::istream& f, Config& c)
+{
     std::string line, section;
     while (std::getline(f, line))
     {

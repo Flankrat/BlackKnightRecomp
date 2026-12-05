@@ -2,7 +2,9 @@ package io.github.flankrat.recomparch
 
 import android.content.Intent
 import android.net.Uri
+import android.graphics.Typeface
 import android.os.Bundle
+import android.text.InputType
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -13,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
@@ -23,6 +26,8 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.progressindicator.LinearProgressIndicator
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import java.io.File
 
 /**
@@ -55,7 +60,8 @@ class MainActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val toolbar = MaterialToolbar(this).apply {
             title = getString(R.string.app_name)
-            menu.add(R.string.wii_key).setOnMenuItemClickListener { pickKey.launch(arrayOf("*/*")); true }
+            menu.add(R.string.settings).setOnMenuItemClickListener { startActivity(SettingsActivity.intent(this@MainActivity)); true }
+            menu.add(R.string.wii_key).setOnMenuItemClickListener { wiiKeyDialog(); true }
             menu.add(R.string.share_log).setOnMenuItemClickListener { shareLog(); true }
             menu.add(R.string.about).setOnMenuItemClickListener { about(); true }
         }
@@ -121,6 +127,10 @@ class MainActivity : AppCompatActivity() {
             text = getString(R.string.import_code)
             setOnClickListener { importFor = g; pickCode.launch(arrayOf("*/*")) }
         })
+        buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+            text = getString(R.string.settings)
+            setOnClickListener { startActivity(SettingsActivity.intent(this@MainActivity, g.id, "${g.title} (${g.release})")) }
+        })
         buttons.addView(MaterialButton(this).apply {
             text = getString(R.string.play)
             isEnabled = g.hasCode
@@ -167,7 +177,7 @@ class MainActivity : AppCompatActivity() {
                     error.isEmpty() -> {}
                     error.startsWith("wii-key: ") ->
                         MaterialAlertDialogBuilder(this).setTitle(R.string.wii_key_needed).setMessage(error.removePrefix("wii-key: "))
-                            .setPositiveButton(R.string.choose_key) { _, _ -> pickKey.launch(arrayOf("*/*")) }
+                            .setPositiveButton(R.string.enter_key) { _, _ -> wiiKeyDialog() }
                             .setNegativeButton(android.R.string.cancel, null).show()
                     else -> message(getString(R.string.install_disc), error)
                 }
@@ -175,7 +185,38 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    // ---- the Wii common key (from the player's own key file: none is included)
+    // ---- the Wii common key (the player's own: typed or pasted in, or from their key file;
+    // none is included)
+
+    private fun wiiKeyDialog() {
+        val field = TextInputEditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            typeface = Typeface.MONOSPACE
+            isSingleLine = true
+        }
+        val box = TextInputLayout(this).apply {
+            hint = getString(R.string.wii_key_hint)
+            addView(field)
+            setPadding(dp(24), dp(8), dp(24), 0)
+        }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.wii_key)
+            .setMessage(if (NativeLibrary.haveWiiKey()) R.string.wii_key_have else R.string.wii_key_enter)
+            .setView(box)
+            .setPositiveButton(R.string.save, null)
+            .setNeutralButton(R.string.choose_key) { _, _ -> pickKey.launch(arrayOf("*/*")) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+        // (checked before it closes: a wrong key keeps the box open with the reason under it)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val error = NativeLibrary.setWiiKeyText(field.text?.toString() ?: "")
+            if (error.isEmpty()) {
+                dialog.dismiss()
+                message(getString(R.string.wii_key), getString(R.string.wii_key_saved))
+            } else box.error = error
+        }
+    }
 
     private fun setKey(uri: Uri) {
         val error = contentResolver.openFileDescriptor(uri, "r")?.use { NativeLibrary.setWiiKey("/proc/self/fd/${it.fd}") }

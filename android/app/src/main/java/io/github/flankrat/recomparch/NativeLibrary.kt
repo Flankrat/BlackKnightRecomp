@@ -41,6 +41,31 @@ object NativeLibrary {
     /** Copies a game's code library built elsewhere to where the game loads it from (testing). */
     @JvmStatic external fun importGameCode(source: String, codePath: String): String
 
+    // ---- the settings screens (config.ini: the global settings, and a game's own on top)
+    /** Makes the global ("") or a release's game's settings the ones in use: [config.ini text, "section/key"s the game sets itself]. */
+    @JvmStatic external fun settingsOpen(releaseId: String): Array<String>
+    /** One setting, as its config.ini line, saved at once. */
+    @JvmStatic external fun settingsSet(section: String, key: String, value: String)
+    /** A game's setting back to the global one. */
+    @JvmStatic external fun settingsReset(section: String, key: String)
+    /** "<config.ini key>\t<the game's name for it>" for the 12 button bindings. */
+    @JvmStatic external fun bindActions(releaseId: String): Array<String>
+
+    // ---- a game's options and versions (read from its code library)
+    /** "" when the release's options can be read, else why not (no code library yet). */
+    @JvmStatic external fun gameSelect(releaseId: String): String
+    /** "<index>\t<group>\t<name>\t<about>\t<credit>\t<1 if on>" each. */
+    @JvmStatic external fun gameOptions(): Array<String>
+    @JvmStatic external fun setGameOption(index: Int, on: Boolean)
+    /** "<name>\t<about>" each, then the current version's index (-1: the player's own choice). */
+    @JvmStatic external fun gamePresets(): Array<String>
+    @JvmStatic external fun applyPreset(index: Int)
+
+    // ---- the Wii common key typed in
+    /** 32 hex digits: "" when saved, else why not. */
+    @JvmStatic external fun setWiiKeyText(text: String): String
+    @JvmStatic external fun haveWiiKey(): Boolean
+
     /** The activity a message from the game is shown over (GameActivity sets it). */
     @Volatile var messageActivity: Activity? = null
 

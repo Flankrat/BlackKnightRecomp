@@ -1,0 +1,338 @@
+package io.github.flankrat.recomparch
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
+import androidx.preference.ListPreference
+import androidx.preference.Preference
+import androidx.preference.PreferenceCategory
+import androidx.preference.PreferenceDataStore
+import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.PreferenceScreen
+import androidx.preference.SwitchPreferenceCompat
+import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+
+/**
+ * Settings, as the desktop hub's: the global ones, or a game's (EXTRA_RELEASE), which are the
+ * global ones with that game's own changes on top, like Dolphin's per-game settings. A setting
+ * the game sets for itself is marked; the menu puts them all back to the global ones. A game's
+ * screen also has its version and options (its build's patches, from its code library).
+ * Everything is saved at once in config.ini; a game reads it when it starts.
+ */
+class SettingsActivity : AppCompatActivity() {
+    companion object {
+        const val EXTRA_RELEASE = "release"   // a release ID: that game's settings; none: the global ones
+        const val EXTRA_TITLE = "title"
+
+        fun intent(context: Context, release: String? = null, title: String? = null) =
+            Intent(context, SettingsActivity::class.java).putExtra(EXTRA_RELEASE, release).putExtra(EXTRA_TITLE, title)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        NativeLibrary.setAppDir(filesDir.absolutePath)
+        val release = intent.getStringExtra(EXTRA_RELEASE)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val toolbar = MaterialToolbar(this).apply {
+            title = intent.getStringExtra(EXTRA_TITLE) ?: getString(R.string.settings)
+            subtitle = if (release != null) getString(R.string.game_settings_note) else null
+            setNavigationIcon(R.drawable.ic_back)
+            setNavigationOnClickListener { finish() }
+        }
+        root.addView(toolbar)
+        val frame = FrameLayout(this).apply { id = R.id.settings_frame }
+        root.addView(frame, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.updatePadding(left = bars.left, top = bars.top, right = bars.right, bottom = bars.bottom)
+            insets
+        }
+        setContentView(root)
+        val fragment = if (savedInstanceState == null) SettingsFragment().also {
+            it.arguments = Bundle().apply { putString(EXTRA_RELEASE, release) }
+            supportFragmentManager.beginTransaction().replace(R.id.settings_frame, it).commit()
+        } else supportFragmentManager.findFragmentById(R.id.settings_frame) as SettingsFragment
+        if (release != null) toolbar.menu.add(R.string.use_global).setOnMenuItemClickListener {
+            (supportFragmentManager.findFragmentById(R.id.settings_frame) as? SettingsFragment ?: fragment).resetAll()
+            true
+        }
+    }
+
+    class SettingsFragment : PreferenceFragmentCompat() {
+        private var release: String? = null
+        private val values = HashMap<String, String>()   // "section/key" -> config.ini value
+        private val own = HashSet<String>()              // set for this game only
+        private val plainSummary = HashMap<String, CharSequence?>()
+
+        /** Settings read and written as config.ini lines through the core. */
+        private inner class Store : PreferenceDataStore() {
+            override fun getString(key: String, defValue: String?) = values[key] ?: defValue
+            override fun getBoolean(key: String, defValue: Boolean) = values[key]?.let { it == "true" } ?: defValue
+            override fun putString(key: String, value: String?) = put(key, value ?: "")
+            override fun putBoolean(key: String, value: Boolean) = put(key, if (value) "true" else "false")
+        }
+
+        private fun put(key: String, value: String) {
+            val (section, name) = key.split('/', limit = 2)
+            NativeLibrary.settingsSet(section, name, value)
+            load()
+            markOwn()
+        }
+
+        /** The settings in use, from the core: their values, and which the game sets itself. */
+        private fun load() {
+            val r = NativeLibrary.settingsOpen(release ?: "")
+            values.clear()
+            var section = ""
+            for (line in r[0].lines()) {
+                when {
+                    line.isEmpty() || line.startsWith(";") -> {}
+                    line.startsWith("[") -> section = line.substring(1, line.indexOf(']')).lowercase()
+                    " = " in line -> values["$section/" + line.substringBefore(" = ")] = line.substringAfter(" = ")
+                }
+            }
+            own.clear()
+            own.addAll(r[1].lines().filter { it.isNotEmpty() })
+        }
+
+        fun resetAll() {
+            for (key in own.toList()) {
+                val (section, name) = key.split('/', limit = 2)
+                NativeLibrary.settingsReset(section, name)
+            }
+            load()
+            build()
+        }
+
+        override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+            release = arguments?.getString(EXTRA_RELEASE)
+            preferenceManager.preferenceDataStore = Store()
+            load()
+            build()
+        }
+
+        private fun build() {
+            val ctx = preferenceManager.context
+            val screen = preferenceManager.createPreferenceScreen(ctx)
+            preferenceScreen = screen
+            plainSummary.clear()
+            release?.let { gameSection(screen, it) }
+
+            val video = category(screen, R.string.cat_graphics)
+            list(video, "video/internal_scale", R.string.internal_scale,
+                arrayOf("1× (640×528)", "2× (1280×1056)", "3× (1920×1584)", "4× (2560×2112)", "5× (3200×2640)", "6× (3840×3168)"),
+                arrayOf("1", "2", "3", "4", "5", "6"))
+            list(video, "video/frame_rate", R.string.frame_rate,
+                arrayOf(getString(R.string.frame_rate_original), getString(R.string.frame_rate_60)), arrayOf("30", "60"))
+            list(video, "video/aspect_ratio", R.string.aspect_ratio,
+                arrayOf(getString(R.string.aspect_auto), "16:9", "4:3", getString(R.string.aspect_stretch)),
+                arrayOf("auto", "16:9", "4:3", "stretch"))
+            switch(video, "video/widescreen", R.string.widescreen, R.string.widescreen_about)
+            list(video, "video/anisotropy", R.string.anisotropy,
+                arrayOf(getString(R.string.anisotropy_game), "2×", "4×", "8×", "16×"), arrayOf("1", "2", "4", "8", "16"))
+            switch(video, "video/vsync", R.string.vsync, R.string.vsync_about)
+            switch(video, "video/show_fps", R.string.show_fps, 0)
+            switch(video, "video/gpu_thread", R.string.gpu_thread, R.string.gpu_thread_about)
+            switch(video, "video/async_shaders", R.string.async_shaders, R.string.async_shaders_about)
+            switch(video, "video/texture_pack", R.string.texture_pack, R.string.texture_pack_about)
+
+            val system = category(screen, R.string.cat_system)
+            list(system, "system/language", R.string.language,
+                resources.getStringArray(R.array.languages),
+                arrayOf("english", "german", "french", "spanish", "italian", "dutch", "japanese"))
+
+            val input = category(screen, R.string.cat_controls)
+            switch(input, "input/rumble", R.string.rumble, 0)
+            val types = arrayOf(getString(R.string.ctl_auto), getString(R.string.ctl_gamecube), getString(R.string.ctl_wiiremote),
+                getString(R.string.ctl_none))
+            for (i in 1..4) list(input, "input/controller$i", getString(R.string.player_n, i), types,
+                arrayOf("auto", "gamecube", "wiiremote", "none"))
+
+            val binds = category(screen, R.string.cat_buttons)
+            val buttons = arrayOf("A", "B", "X", "Y", "LB", "RB", "LT", "RT", "START", "BACK", "LS", "RS", "UP", "DOWN", "LEFT", "RIGHT", "NONE")
+            for (row in NativeLibrary.bindActions(release ?: "")) {
+                val (key, name) = row.split('\t', limit = 2)
+                list(binds, "input/$key", name, buttons, buttons)
+            }
+            screen.addPreference(Preference(ctx).apply {
+                summary = getString(R.string.settings_apply_note)
+                isSelectable = false
+                isIconSpaceReserved = false
+            })
+            markOwn()
+        }
+
+        // ---- a game's version and options (switched through the core: config.ini [Options])
+
+        private fun gameSection(screen: PreferenceScreen, release: String) {
+            val ctx = preferenceManager.context
+            val error = NativeLibrary.gameSelect(release)
+            val cat = category(screen, R.string.cat_game)
+            if (error.isNotEmpty()) {
+                cat.addPreference(Preference(ctx).apply {
+                    title = getString(R.string.options_unavailable); summary = error
+                    isSelectable = false; isIconSpaceReserved = false
+                })
+                return
+            }
+            val presets = NativeLibrary.gamePresets()
+            if (presets.size > 1) {
+                val names = presets.dropLast(1).map { it.substringBefore('\t') }
+                val current = presets.last().toInt()
+                cat.addPreference(ListPreference(ctx).apply {
+                    title = getString(R.string.version)
+                    isPersistent = false
+                    isIconSpaceReserved = false
+                    entries = (names + getString(R.string.version_custom)).toTypedArray()
+                    entryValues = (names.indices.map { "$it" } + "-1").toTypedArray()
+                    value = "$current"
+                    summary = if (current >= 0) presets[current].substringAfter('\t') else getString(R.string.version_custom_about)
+                    setOnPreferenceChangeListener { _, v ->
+                        val p = (v as String).toInt()
+                        if (p >= 0) {
+                            NativeLibrary.applyPreset(p)
+                            build()   // every option changed with it
+                        }
+                        false
+                    }
+                })
+            }
+            var group: PreferenceCategory? = null
+            var lastGroup: String? = null
+            for (row in NativeLibrary.gameOptions()) {
+                val f = row.split('\t')
+                if (f.size < 6) continue
+                val (index, grp, name, about, credit) = f
+                if (grp != lastGroup || group == null) {
+                    group = PreferenceCategory(ctx).apply {
+                        title = grp.ifEmpty { getString(R.string.options) }; isIconSpaceReserved = false
+                    }
+                    screen.addPreference(group)
+                    lastGroup = grp
+                }
+                group.addPreference(SwitchPreferenceCompat(ctx).apply {
+                    title = name
+                    summary = about + if (credit.isNotEmpty()) " (by $credit)" else ""
+                    isPersistent = false
+                    isIconSpaceReserved = false
+                    isChecked = f[5] == "1"
+                    setOnPreferenceChangeListener { _, v ->
+                        NativeLibrary.setGameOption(index.toInt(), v as Boolean)
+                        true
+                    }
+                })
+            }
+        }
+
+        // ---- building blocks
+
+        private fun category(screen: PreferenceScreen, title: Int) = PreferenceCategory(preferenceManager.context).also {
+            it.title = getString(title)
+            it.isIconSpaceReserved = false
+            screen.addPreference(it)
+        }
+
+        private fun list(cat: PreferenceCategory, key: String, title: Int, entries: Array<String>, values: Array<String>) =
+            list(cat, key, getString(title), entries, values)
+
+        private fun list(cat: PreferenceCategory, key: String, title: String, entries: Array<String>, values: Array<String>) {
+            cat.addPreference(ListPreference(preferenceManager.context).also {
+                it.key = key
+                it.title = title
+                it.entries = entries
+                it.entryValues = values
+                it.dialogTitle = title
+                it.isIconSpaceReserved = false
+                it.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+            })
+        }
+
+        private fun switch(cat: PreferenceCategory, key: String, title: Int, about: Int) {
+            cat.addPreference(SwitchPreferenceCompat(preferenceManager.context).also {
+                it.key = key
+                it.title = getString(title)
+                if (about != 0) it.summary = getString(about)
+                plainSummary[key] = it.summary
+                it.isIconSpaceReserved = false
+            })
+        }
+
+        /** The preferences in the order the list shows them (categories are rows too). */
+        private fun shown(): List<Preference> {
+            val out = ArrayList<Preference>()
+            fun walk(group: androidx.preference.PreferenceGroup) {
+                for (i in 0 until group.preferenceCount) {
+                    val p = group.getPreference(i)
+                    if (!p.isVisible) continue
+                    out.add(p)
+                    if (p is androidx.preference.PreferenceGroup) walk(p)
+                }
+            }
+            preferenceScreen?.let { walk(it) }
+            return out
+        }
+
+        /** A game's screen: the settings this game sets for itself say so (tap and hold: back to the global one). */
+        private fun markOwn() {
+            if (release == null) return
+            val screen = preferenceScreen ?: return
+            fun walk(group: androidx.preference.PreferenceGroup) {
+                for (i in 0 until group.preferenceCount) {
+                    val p = group.getPreference(i)
+                    if (p is androidx.preference.PreferenceGroup) { walk(p); continue }
+                    val key = p.key ?: continue
+                    val mine = key in own
+                    if (p is ListPreference) {
+                        p.summaryProvider = Preference.SummaryProvider<ListPreference> { lp ->
+                            val v = lp.entry ?: ""
+                            if (key in own) getString(R.string.this_game, v) else v
+                        }
+                    } else {
+                        val base = plainSummary[key]
+                        p.summary = if (mine) getString(R.string.this_game, base ?: "") else base
+                    }
+                    if (p is ListPreference) p.value = values[key]
+                    if (p is SwitchPreferenceCompat) p.isChecked = values[key] == "true"
+                }
+            }
+            walk(screen)
+        }
+
+        override fun onViewCreated(view: android.view.View, savedInstanceState: Bundle?) {
+            super.onViewCreated(view, savedInstanceState)
+            if (release == null) return
+            // tap and hold a setting the game sets itself: offer the global one back
+            listView.addOnItemTouchListener(object : androidx.recyclerview.widget.RecyclerView.SimpleOnItemTouchListener() {
+                val detector = android.view.GestureDetector(requireContext(), object : android.view.GestureDetector.SimpleOnGestureListener() {
+                    override fun onLongPress(e: android.view.MotionEvent) {
+                        val child = listView.findChildViewUnder(e.x, e.y) ?: return
+                        val p = shown().getOrNull(listView.getChildAdapterPosition(child)) ?: return
+                        val key = p.key ?: return
+                        if (key !in own) return
+                        MaterialAlertDialogBuilder(requireContext())
+                            .setTitle(p.title)
+                            .setMessage(R.string.use_global_one)
+                            .setPositiveButton(R.string.use_global_short) { _, _ ->
+                                val (section, name) = key.split('/', limit = 2)
+                                NativeLibrary.settingsReset(section, name)
+                                load(); markOwn()
+                            }
+                            .setNegativeButton(android.R.string.cancel, null).show()
+                    }
+                })
+                override fun onInterceptTouchEvent(rv: androidx.recyclerview.widget.RecyclerView, e: android.view.MotionEvent): Boolean {
+                    detector.onTouchEvent(e)
+                    return false
+                }
+            })
+        }
+    }
+}
