@@ -187,4 +187,46 @@ Install one from your own disc image (ISO, RVZ, WBFS, GCZ, CISO, NFS…) with th
     <string name="dsu">DSU motion (cemuhook)</string>
     <string name="dsu_about">Read motion from DSU servers (phone apps, PC tools): their controllers appear as \"DSU 1\"… in Controllers</string>
     <string name="dsu_servers">DSU servers (host:port, ; between)</string>
+
+    <!-- mods and cheats -->
+    <string name="mods">Mods and cheats</string>
+    <string name="mods_installed">Installed</string>
+    <string name="mods_gamebanana">GameBanana</string>
+    <string name="gecko_codes">Gecko codes</string>
+    <string name="mods_about">File-replacement mods (skins, music, HUD changes…), one folder per mod. The installed game is never changed. Changes apply the next time the game starts.</string>
+    <string name="mods_install_file">Install a mod from a file (zip, 7z, rar)</string>
+    <string name="mods_code_build">%1$d mod(s) that change the game\'s code are on: build the game again with them (the main screen\'s \"Build with code mods\"). Until then the game plays without their code; their other files still load.</string>
+    <string name="mods_none">No mods yet. Get some from GameBanana, or install one from a file.</string>
+    <string name="mods_order">Load order: a mod higher in the list wins when two replace the same file.</string>
+    <string name="mods_kind_code">changes the game\'s code</string>
+    <string name="mods_other_release">not for this release</string>
+    <string name="move_up">Up</string>
+    <string name="move_down">Down</string>
+    <string name="remove">Remove</string>
+    <string name="mods_remove_ask">Remove this mod? Its folder is deleted.</string>
+    <string name="mods_installing">Installing %1$s</string>
+    <string name="mods_installed_ok">Installed</string>
+    <string name="mods_install_failed">It couldn\'t be installed</string>
+    <string name="mb_of_mb">%1$.1f of %2$.1f MB</string>
+    <string name="mb">%1$.1f MB</string>
+    <string name="gb_about">The game\'s mods on gamebanana.com. Read what a mod does before installing it.</string>
+    <string name="gb_no_page">This game has no GameBanana page set up.</string>
+    <string name="gb_none">No mods there yet.</string>
+    <string name="retry">Try again</string>
+    <string name="gb_open_page">Open the page</string>
+    <string name="close">Close</string>
+    <string name="gb_files">Files</string>
+    <string name="gb_older">older file</string>
+    <string name="gb_flagged">flagged by GameBanana\'s file check</string>
+    <string name="gb_install">Install</string>
+    <string name="gb_reinstall">Install again</string>
+    <string name="gb_update">Install (update)</string>
+    <string name="gecko_about">Cheats and tweaks as Gecko codes, the format Dolphin uses, kept in the game\'s gecko folder. Changes apply the next time the game starts.</string>
+    <string name="gecko_download">Download codes</string>
+    <string name="gecko_none">No codes yet: download them from the code database (where Dolphin gets them too).</string>
+    <string name="by_n">by %1$s</string>
+    <string name="gecko_needs_value">Has a value to fill in first (letters such as XXXX in its lines)</string>
+    <string name="gecko_needs_build">Changes the game\'s instructions: only works when the game\'s code is built with it</string>
+    <string name="mods_restart_note">Mod and cheat changes load the next time the game starts (game menu, Reset).</string>
+    <string name="build_with_mods">Build with code mods</string>
 </resources>

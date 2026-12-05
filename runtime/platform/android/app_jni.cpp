@@ -15,6 +15,7 @@
 #include "../../install/releases.h"
 #include "../../install/wii_key.h"
 #include "../../log.h"
+#include "../../mods/code_mods.h"
 #include "../../platform/platform.h"
 #include "../../region.h"
 #include "../../report_send.h"
@@ -54,7 +55,8 @@ fs::path P(const std::string& s) { return fs::path(std::u8string(s.begin(), s.en
 #define NATIVE(ret, name) extern "C" JNIEXPORT ret JNICALL Java_io_github_flankrat_recomparch_NativeLibrary_##name
 
 // Every installed game: "data folder \t game folder name \t release ID \t title \t release name
-// \t code library path \t 1 if the code library is there \t 1 if experimental"
+// \t code library path \t 1 if the code library is there \t 1 if experimental \t 1 if code mods
+// are on whose build isn't there yet (the plain game still plays)"
 NATIVE(jobjectArray, listGames)(JNIEnv* env, jclass)
 {
     LocalGames_SetHubDir(Android_AppDir());   // (experimental games: games/ in the app's folder)
@@ -67,9 +69,17 @@ NATIVE(jobjectArray, listGames)(JNIEnv* env, jclass)
         if (!r || !r->gameInfo) continue;
         fs::path code = GameDll_PathFor(*r->gameInfo, "");
         std::error_code ec;
-        rows.push_back(std::format("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", U8(data), r->gameInfo->folder ? r->gameInfo->folder : "", id,
-                                   r->gameInfo->title, r->name, U8(code), fs::exists(code, ec) ? 1 : 0,
-                                   r->gameInfo->experimental ? 1 : 0));
+        // the code mods that are on (the game's own settings and mods folder): their build
+        Game_SetCurrent(r->gameInfo);
+        GameFolder_UseSettings(*r->gameInfo);
+        std::vector<fs::path> codeMods = CodeMods_EnabledDirs(id);
+        bool modsBuilt = !codeMods.empty() && fs::exists(GameDll_Path(*r->gameInfo, codeMods), ec);
+        bool modsUnbuilt = !codeMods.empty() && !modsBuilt;
+        // (playable with either build: the game loads the one with its code mods when it's there)
+        bool built = fs::exists(code, ec) || modsBuilt;
+        rows.push_back(std::format("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", U8(data), r->gameInfo->folder ? r->gameInfo->folder : "", id,
+                                   r->gameInfo->title, r->name, U8(code), built ? 1 : 0,
+                                   r->gameInfo->experimental ? 1 : 0, modsUnbuilt ? 1 : 0));
     }
     jobjectArray out = env->NewObjectArray((jsize)rows.size(), env->FindClass("java/lang/String"), nullptr);
     for (jsize i = 0; i < (jsize)rows.size(); i++)
@@ -352,7 +362,13 @@ NATIVE(jstring, buildStart)(JNIEnv* env, jclass, jstring releaseId)
     std::string error;
     const GameInfo* game = GameOf(Str(env, releaseId));
     if (!game) error = "Not an installed game.";
-    else if (GameBuild_Start(*game, error)) error.clear();
+    else
+    {
+        // with the code mods that are on in the game's own settings, as the desktop hub builds
+        Game_SetCurrent(game);
+        GameFolder_UseSettings(*game);
+        if (GameBuild_Start(*game, error, CodeMods_EnabledDirs(Str(env, releaseId)))) error.clear();
+    }
     return env->NewStringUTF(error.c_str());
 }
 

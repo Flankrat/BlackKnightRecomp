@@ -143,6 +143,7 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
             getString(R.string.screenshot) to { ui { NativeLibrary.gameCommand("screenshot") } },
             getString(R.string.settings) to { openGameSettings() },
             getString(R.string.controllers) to { openControllers() },
+            getString(R.string.mods) to { openMods() },
             getString(if (shown) R.string.hide_touch else R.string.show_touch) to { showTouch(!shown) },
             getString(R.string.touch_layout) to { touchLayoutDialog() },
             getString(if (motion) R.string.motion_off else R.string.motion_on) to { setMotion(!motion) },
@@ -177,6 +178,16 @@ class GameActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val release = intent.getStringExtra(EXTRA_RELEASE)
         openSettings.launch(SettingsActivity.intent(this, release, intent.getStringExtra(EXTRA_TITLE))
             .putExtra(SettingsActivity.EXTRA_DATA, intent.getStringExtra(EXTRA_DATA)))
+    }
+
+    /** Mods and cheats: they load when the game starts, so the menu offers Reset afterwards. */
+    private val openModsScreen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        android.widget.Toast.makeText(this, R.string.mods_restart_note, android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    private fun openMods() {
+        openModsScreen.launch(ModsActivity.intent(this, intent.getStringExtra(EXTRA_RELEASE) ?: "", intent.getStringExtra(EXTRA_DATA) ?: "",
+            intent.getStringExtra(EXTRA_TITLE) ?: ""))
     }
 
     private fun openControllers() {

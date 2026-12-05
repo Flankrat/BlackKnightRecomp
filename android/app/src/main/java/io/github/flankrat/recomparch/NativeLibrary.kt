@@ -115,6 +115,21 @@ object NativeLibrary {
     @JvmStatic external fun mapDetectPoll(kind: String, port: Int): String
     @JvmStatic external fun mapValues(kind: String, port: Int): FloatArray
 
+    // ---- mods and Gecko codes (mods_jni.cpp; ModsActivity). The list, download and install calls block.
+    @JvmStatic external fun modsOpen(releaseId: String, dataDir: String): Array<String>
+    @JvmStatic external fun modsSetEnabled(folder: String, on: Boolean)
+    @JvmStatic external fun modsMove(folder: String, by: Int)
+    @JvmStatic external fun modsRemove(folder: String): String
+    @JvmStatic external fun modsInstallFile(path: String, name: String): Array<String>
+    @JvmStatic external fun modsProgress(): LongArray
+    @JvmStatic external fun modsCancel()
+    @JvmStatic external fun gbList(): Array<String>
+    @JvmStatic external fun gbDetails(id: Long): Array<String>
+    @JvmStatic external fun gbInstall(modId: Long, fileId: Long): Array<String>
+    @JvmStatic external fun geckoList(): Array<String>
+    @JvmStatic external fun geckoSet(index: Int, on: Boolean): String
+    @JvmStatic external fun geckoDownload(): Array<String>
+
     /**
      * An HTTPS request for the core (platform/android/http.cpp: sending reports), on the
      * caller's thread: [status (Int, 0 if none), the answer's body (GET), why it failed or null].

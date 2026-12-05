@@ -45,7 +45,8 @@ class MainActivity : AppCompatActivity() {
 
     /** One installed release (NativeLibrary.listGames' row). */
     private data class Game(val data: String, val folder: String, val id: String, val title: String,
-                            val release: String, val codePath: String, val hasCode: Boolean, val experimental: Boolean)
+                            val release: String, val codePath: String, val hasCode: Boolean, val experimental: Boolean,
+                            val modsUnbuilt: Boolean)
 
     private lateinit var list: LinearLayout
     private val ui = Handler(Looper.getMainLooper())
@@ -199,7 +200,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun games(): List<Game> = NativeLibrary.listGames().mapNotNull { row ->
         val f = row.split('\t')
-        if (f.size < 7) null else Game(f[0], f[1], f[2], f[3], f[4], f[5], f[6] == "1", f.getOrNull(7) == "1")
+        if (f.size < 7) null else Game(f[0], f[1], f[2], f[3], f[4], f[5], f[6] == "1", f.getOrNull(7) == "1", f.getOrNull(8) == "1")
     }
 
     private fun refresh() {
@@ -243,6 +244,15 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { build(g) }
             })
         }
+        // code mods that are on and not built in yet: the game's code again, with them
+        if (g.hasCode && g.modsUnbuilt && BuildKit.inApk(this)) buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+            text = getString(R.string.build_with_mods)
+            setOnClickListener { build(g) }
+        })
+        buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+            text = getString(R.string.mods)
+            setOnClickListener { startActivity(ModsActivity.intent(this@MainActivity, g.id, g.data, "${g.title} (${g.release})")) }
+        })
         buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
             text = getString(R.string.settings)
             setOnClickListener {

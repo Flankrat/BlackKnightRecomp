@@ -39,6 +39,9 @@
         <activity
             android:name=".MappingActivity"
             android:exported="false" />
+        <activity
+            android:name=".ModsActivity"
+            android:exported="false" />
 
         <!-- The game, in a process of its own: when it ends (or crashes) the app's screens stay -->
         <activity
