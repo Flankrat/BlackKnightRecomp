@@ -309,7 +309,7 @@ class MainActivity : AppCompatActivity() {
     private fun artView(art: () -> String): android.widget.ImageView {
         val v = android.widget.ImageView(this).apply {
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(8), dp(8), 0, dp(8))
+            setPadding(dp(12), dp(8), 0, dp(8))
         }
         Thread {
             val bmp = Library.picture(art())
@@ -320,7 +320,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun withArt(box: View, art: () -> String): View {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        row.addView(artView(art), LinearLayout.LayoutParams(dp(104), dp(44)))
+        // (a GameCube banner is 96×32, a Wii icon or a built game's icon square: 160×72 dp shows a
+        // banner at 1.5× and an icon at 56 dp; the old 104×44 left a banner about 84 dp wide)
+        row.addView(artView(art), LinearLayout.LayoutParams(dp(160), dp(72)))
         row.addView(box, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         return row
     }
@@ -382,13 +384,15 @@ class MainActivity : AppCompatActivity() {
             text = "${g.release} · ${g.id} · $status"
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
         })
-        // The buttons, a few to a row: next to the picture a phone has room for about two, and
-        // one long row squeezed the main button to a letter per line and pushed Mods and
-        // Settings off the card. Each row is right-aligned, the main action (Build / Play) last.
+        // The buttons go under the picture and title, across the whole card, a few to a row,
+        // each row right-aligned with the main action (Build / Play) last. (Next to the picture
+        // a phone has room for about two: one long row there squeezed Build game code to a
+        // letter per line, wrapped Settings, and pushed Play off the card.)
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, dp(8), dp(8)) }
         fun row(vararg views: View?) {
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
             for (v in views) if (v != null) r.addView(v, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-            if (r.childCount > 0) box.addView(r, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            if (r.childCount > 0) actions.addView(r, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         fun textButton(label: Int, click: () -> Unit) =
             MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
@@ -410,7 +414,10 @@ class MainActivity : AppCompatActivity() {
             row(if (g.modsUnbuilt && BuildKit.inApk(this)) textButton(R.string.build_with_mods) { build(g) } else null,
                 mainButton(R.string.play) { play(g) })
         }
-        return MaterialCardView(this).apply { addView(withArt(box) { NativeLibrary.gameArt(g.id, g.data) }) }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(withArt(box) { NativeLibrary.gameArt(g.id, g.data) })
+        content.addView(actions, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        return MaterialCardView(this).apply { addView(content) }
     }
 
     private fun play(g: Game) = startGame(g.data, g.id, "${g.title} (${g.release})")

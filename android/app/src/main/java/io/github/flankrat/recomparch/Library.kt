@@ -112,9 +112,26 @@ object Library {
     }
 
     /** A game picture from the core ("png:<path>" or "rgba:<path>"), or null. */
+    /** A picture without its fully transparent edges. A built game's icon (tools/game_icon.py)
+     *  is its banner centred in a square with transparent sides; shown as it is, a GameCube
+     *  banner (3:1) was a thin strip a third of the card's picture height. */
+    private fun trim(b: Bitmap): Bitmap {
+        val w = b.width; val h = b.height
+        val px = IntArray(w * h); b.getPixels(px, 0, w, 0, 0, w, h)
+        var top = 0; var bottom = h - 1; var left = 0; var right = w - 1
+        fun rowEmpty(y: Int) = (0 until w).all { px[y * w + it] ushr 24 == 0 }
+        fun colEmpty(x: Int) = (top..bottom).all { px[it * w + x] ushr 24 == 0 }
+        while (top < bottom && rowEmpty(top)) top++
+        while (bottom > top && rowEmpty(bottom)) bottom--
+        while (left < right && colEmpty(left)) left++
+        while (right > left && colEmpty(right)) right--
+        if (top == 0 && left == 0 && bottom == h - 1 && right == w - 1) return b
+        return Bitmap.createBitmap(b, left, top, right - left + 1, bottom - top + 1)
+    }
+
     fun picture(art: String): Bitmap? = try {
         when {
-            art.startsWith("png:") -> BitmapFactory.decodeFile(art.removePrefix("png:"))
+            art.startsWith("png:") -> BitmapFactory.decodeFile(art.removePrefix("png:"))?.let { trim(it) }
             art.startsWith("rgba:") -> {
                 // ui/game_art.cpp: width and height (32 bits each, this machine's order), then RGBA rows
                 val bytes = File(art.removePrefix("rgba:")).readBytes()
