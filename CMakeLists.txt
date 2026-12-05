@@ -414,10 +414,22 @@ if(WIN32 OR LINUX)
                                                    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${RECOMP_OUT_DIR}
                                                    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${RECOMP_OUT_DIR})
 elseif(ANDROID)
-    # the game list and checks without the disc reader (platform/android/no_disc.cpp answers no)
-    add_library(bkr_installer STATIC runtime/install/verify.cpp runtime/install/releases.cpp
-                              runtime/install/local_games.cpp runtime/install/xbox_disc.cpp ${GAME_REGISTRY}
-                              runtime/platform/linux/sha1.cpp runtime/platform/android/no_disc.cpp)
+    # The installer with nod built for Android (the fork's C library cross-built with the NDK:
+    # cmake with the NDK's toolchain file and Rust's aarch64-linux-android target, installed to a
+    # folder, as the fork's release workflow does for Windows/Linux). Without it: the game list
+    # and checks only (platform/android/no_disc.cpp answers "no disc images").
+    set(RECOMP_NOD_ANDROID "" CACHE PATH "libnod for Android arm64: its install folder (with lib/cmake/nod); empty: no installer")
+    set(BKR_INSTALL_COMMON runtime/install/verify.cpp runtime/install/releases.cpp runtime/install/local_games.cpp
+                           runtime/install/xbox_disc.cpp ${GAME_REGISTRY} runtime/platform/linux/sha1.cpp)
+    if(RECOMP_NOD_ANDROID)
+        find_package(nod REQUIRED CONFIG PATHS ${RECOMP_NOD_ANDROID} NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+        add_library(bkr_installer STATIC ${BKR_INSTALL_COMMON} runtime/install/install.cpp runtime/install/wii_key.cpp)
+        target_link_libraries(bkr_installer PUBLIC nod::nod_static log dl m)
+        message(STATUS "Android: disc installer with nod from ${RECOMP_NOD_ANDROID}")
+    else()
+        add_library(bkr_installer STATIC ${BKR_INSTALL_COMMON} runtime/platform/android/no_disc.cpp)
+        message(STATUS "Android: no disc installer (RECOMP_NOD_ANDROID not set)")
+    endif()
     target_include_directories(bkr_installer PUBLIC runtime)
     target_compile_options(bkr_installer PRIVATE -include ${CMAKE_SOURCE_DIR}/runtime/platform/compat.h)
     include(cmake/mod_deps.cmake)
