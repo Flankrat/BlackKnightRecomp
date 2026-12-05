@@ -14,10 +14,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 # Android (the NDK's toolchain file sets ANDROID; arm64-v8a): the game's core as a shared library
 # the Kotlin app (android/) loads, with the Vulkan renderer, AAudio, and the app's window and
-# controllers (runtime/platform/android). No desktop hub, no installer (nod isn't built for
-# Android yet), no Sentry.
+# controllers (runtime/platform/android). No desktop hub (the app has its own screens) and no
+# Sentry; the disc installer when nod for Android is given (RECOMP_NOD_ANDROID).
 if(ANDROID)
     enable_language(C)
+    # as on x86-64: no multiply-add fusing (ARM64 clang fuses by default, rounding once where
+    # the console and the PC round twice) and a signed char (ARM64's is unsigned by default).
+    # The game's code library is built the same way (tools/build_game_dll.py --target android).
+    add_compile_options(-ffp-contract=off -fsigned-char)
     set(RECOMP_GFX "vulkan" CACHE STRING "" FORCE)
     set(RECOMP_BUILD_GAME_CODE OFF CACHE BOOL "" FORCE)
 endif()

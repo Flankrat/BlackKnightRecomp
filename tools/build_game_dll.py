@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Compiles a game's recompiled code (generated/<game>/, from tools/build_generated.py) into
 the library the program loads (runtime/cpu/game_dll.cpp): <game>.dll on Windows, <game>.so on
-Linux. This is how the game's code is made on the player's PC from their own disc, so the
-published program holds none of it; developers use it too.
+Linux and Android (--target android: the Android app's, built on a PC or on the phone). This
+is how the game's code is made on the player's PC from their own disc, so the published
+program holds none of it; developers use it too.
 
 It needs only clang and lld (shipped with the program; for developers Visual Studio's own
 LLVM or any LLVM 17+ works): the code is built freestanding, without the C library or any
@@ -16,7 +17,7 @@ launcher's progress bar, then "built <library> in <s> s".
 Usage:
   python tools/build_game_dll.py --game brawl --out <user dir>/game_code/brawl.dll
       [--generated generated/brawl] [--runtime runtime] [--objs <folder>]
-      [--llvm <folder with clang and lld>] [--jobs N] [--target windows|linux]
+      [--llvm <folder with clang and lld>] [--jobs N] [--target windows|linux|android]
       [--call-counts]   (counts calls to every function, for the TAS "calls" command)
 """
 import argparse
@@ -45,6 +46,21 @@ TARGET = {
     # no __chkstk calls (it lives in the C library): the program's threads have committed stacks
     'windows': ['--target=x86_64-pc-windows-msvc', '-mno-stack-arg-probe'],
     'linux': ['--target=x86_64-unknown-linux-gnu', '-fPIC', '-fvisibility=hidden'],
+    # the Android app (arm64-v8a, Android 13+): the same freestanding library for ARM64. Any
+    # clang 17+ can make it (the NDK's, or the build kit's on the phone): nothing from the NDK's
+    # sysroot is used
+    # -ffp-contract=off: ARM64 clang would otherwise fuse a multiply and an add into one
+    # instruction (one rounding instead of two), so results would differ from the console's and
+    # from the PC's (x86-64 builds have no FMA here). -fsigned-char: char is signed on x86-64 and
+    # on the console's compilers, unsigned on ARM64 by default
+    'android': ['--target=aarch64-linux-android33', '-fPIC', '-fvisibility=hidden', '-ffp-contract=off',
+                '-fsigned-char'],
+}
+# linker options of the ELF targets. Android: pages up to 16 KB (devices with 16 KB pages load
+# only libraries aligned for them) and both symbol hash tables (its loader wants one of them)
+LINK = {
+    'linux': [],
+    'android': ['-z', 'max-page-size=16384', '--hash-style=both'],
 }
 
 
@@ -210,7 +226,7 @@ def main():
         cmd = [os.path.join(llvm, exe('lld-link')), '/dll', '/noentry', '/nodefaultlib', '/noimplib',
                '/out:' + tmp, '@' + rsp]
     else:
-        cmd = [os.path.join(llvm, exe('ld.lld')), '-shared', '-z', 'defs', '-z', 'now', '-o', tmp, '@' + rsp]
+        cmd = [os.path.join(llvm, exe('ld.lld')), '-shared', '-z', 'defs', '-z', 'now', *LINK[a.target], '-o', tmp, '@' + rsp]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode:
         sys.exit(f'build_game_dll: link failed:\n{(r.stdout + r.stderr)[:4000]}')
