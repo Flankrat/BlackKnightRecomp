@@ -96,4 +96,5 @@ Install one from your own disc image (ISO, RVZ, WBFS, GCZ, CISO, NFS…) with th
     <string name="build_keep_open">This takes a few minutes. Keep the app open: Android may stop it in the background.</string>
     <string name="build_done">%1$s\'s code is built. Tap Play.</string>
     <string name="build_failed">The build failed: %1$s\n\nShare log in the menu has its details.</string>
+    <string name="experimental">Experimental</string>
 </resources>

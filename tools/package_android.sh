@@ -28,7 +28,7 @@
 #     -s  skip building the core (use build/android as it is)
 #   tools/package_android.sh -h      this text
 # Needs: ANDROID_HOME (or ~/android-sdk) with the NDK, platform android-36 and build-tools; a JDK
-# 17+; cmake, ninja, curl and zip. Gradle comes from the wrapper (android/gradlew).
+# 17+; cmake, ninja and curl. Gradle comes from the wrapper (android/gradlew).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 version="${BKR_VERSION:-}" nod="${RECOMP_NOD_ANDROID:-}" key="${RECOMP_KEYSTORE:-}" toolchain=$root/dist/android-toolchain outdir=$root/dist/publish-android skipBuild=0
@@ -97,7 +97,7 @@ if [ -x "$toolchain/llvm" ]; then
     cp -r "$toolchain/include" "$kit/llvm/include"
     echo "$version $(date -u +%Y%m%d%H%M%S)" > "$kit/kit_version.txt"
     mkdir -p "$assets"
-    (cd "$kit" && rm -f "$assets/kit.zip" && zip -q -r -9 "$assets/kit.zip" .)
+    python3 -c "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', sys.argv[2])" "$assets/kit" "$kit"
     ls -la "$assets/kit.zip" "$libs"
 else
     echo "Warning: no clang/lld for Android in $toolchain (tools/build_android_toolchain.sh): no build kit in the APK" >&2

@@ -11,6 +11,7 @@
 #include "../../game_folder.h"
 #include "../../gecko/gecko.h"
 #include "../../install/install.h"
+#include "../../install/local_games.h"
 #include "../../install/releases.h"
 #include "../../install/wii_key.h"
 #include "../../log.h"
@@ -52,9 +53,11 @@ fs::path P(const std::string& s) { return fs::path(std::u8string(s.begin(), s.en
 #define NATIVE(ret, name) extern "C" JNIEXPORT ret JNICALL Java_io_github_flankrat_recomparch_NativeLibrary_##name
 
 // Every installed game: "data folder \t game folder name \t release ID \t title \t release name
-// \t code library path \t 1 if the code library is there"
+// \t code library path \t 1 if the code library is there \t 1 if experimental"
 NATIVE(jobjectArray, listGames)(JNIEnv* env, jclass)
 {
+    LocalGames_SetHubDir(Android_AppDir());   // (experimental games: games/ in the app's folder)
+    LocalGames_Rescan();
     std::vector<std::string> rows;
     for (const fs::path& data : GameFolder_FindInstalls(Android_AppDir() / "game"))
     {
@@ -63,8 +66,9 @@ NATIVE(jobjectArray, listGames)(JNIEnv* env, jclass)
         if (!r || !r->gameInfo) continue;
         fs::path code = GameDll_PathFor(*r->gameInfo, "");
         std::error_code ec;
-        rows.push_back(std::format("{}\t{}\t{}\t{}\t{}\t{}\t{}", U8(data), r->gameInfo->folder ? r->gameInfo->folder : "", id,
-                                   r->gameInfo->title, r->name, U8(code), fs::exists(code, ec) ? 1 : 0));
+        rows.push_back(std::format("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", U8(data), r->gameInfo->folder ? r->gameInfo->folder : "", id,
+                                   r->gameInfo->title, r->name, U8(code), fs::exists(code, ec) ? 1 : 0,
+                                   r->gameInfo->experimental ? 1 : 0));
     }
     jobjectArray out = env->NewObjectArray((jsize)rows.size(), env->FindClass("java/lang/String"), nullptr);
     for (jsize i = 0; i < (jsize)rows.size(); i++)
@@ -82,6 +86,7 @@ NATIVE(jobjectArray, listGames)(JNIEnv* env, jclass)
 NATIVE(jstring, installDisc)(JNIEnv* env, jclass, jstring imagePath)
 {
     fs::path image = P(Str(env, imagePath));
+    LocalGames_SetHubDir(Android_AppDir());
     s_progress.done = 0;
     s_progress.total = 0;
     s_progress.cancel = false;
@@ -89,13 +94,19 @@ NATIVE(jstring, installDisc)(JNIEnv* env, jclass, jstring imagePath)
     const GameRelease* r = id.empty() ? nullptr : Release_Find(id);
     if (id.empty())
         error = "That file isn't a GameCube or Wii disc image this app can read (" + Install_OpenError(image) + ").";
-    else if (!r) error = std::format("{} ({}) isn't one of the games this version can play yet.", Install_GameTitle(image), id);
     else
     {
-        fs::path dest = GameFolder_InstallDir(id, Android_AppDir() / "game", r->gameInfo ? r->gameInfo->title : "");
-        LOG_INFO("Android: installing {} into {}", id, U8(dest));
-        InstallResult res = Install_Run(image, dest, s_progress, error);
-        if (res == InstallResult::Ok) error.clear();
+        // a disc without a recipe here installs as an experimental game, as in the desktop hub
+        // (install/local_games.h): its recipe is worked out when its code is built
+        std::string title = r && r->gameInfo ? r->gameInfo->title : Install_GameTitle(image);
+        fs::path dest = GameFolder_InstallDir(id, Android_AppDir() / "game", title);
+        LOG_INFO("Android: installing {} into {}{}", id, U8(dest), r ? "" : " (experimental)");
+        InstallResult res = Install_Run(image, dest, s_progress, error, true);
+        if (res == InstallResult::Ok)
+        {
+            error.clear();
+            LocalGames_Rescan();   // (an experimental game is found from its install)
+        }
         else if (error.empty()) error = "The installation failed (" + std::to_string((int)res) + ").";
         if (!error.empty() && WiiKey_IsMissingError(error)) error = "wii-key: " + error;
     }

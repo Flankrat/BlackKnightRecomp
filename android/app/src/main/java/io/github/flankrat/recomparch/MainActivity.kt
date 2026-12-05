@@ -38,7 +38,7 @@ import java.io.File
 class MainActivity : AppCompatActivity() {
     /** One installed release (NativeLibrary.listGames' row). */
     private data class Game(val data: String, val folder: String, val id: String, val title: String,
-                            val release: String, val codePath: String, val hasCode: Boolean)
+                            val release: String, val codePath: String, val hasCode: Boolean, val experimental: Boolean)
 
     private lateinit var list: LinearLayout
     private val ui = Handler(Looper.getMainLooper())
@@ -168,7 +168,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun games(): List<Game> = NativeLibrary.listGames().mapNotNull { row ->
         val f = row.split('\t')
-        if (f.size < 7) null else Game(f[0], f[1], f[2], f[3], f[4], f[5], f[6] == "1")
+        if (f.size < 7) null else Game(f[0], f[1], f[2], f[3], f[4], f[5], f[6] == "1", f.getOrNull(7) == "1")
     }
 
     private fun refresh() {
@@ -192,7 +192,8 @@ class MainActivity : AppCompatActivity() {
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
         })
         box.addView(TextView(this).apply {
-            text = "${g.release} · ${g.id}" + if (g.hasCode) "" else " · " + getString(R.string.needs_code)
+            text = "${g.release} · ${g.id}" + (if (g.experimental) " · " + getString(R.string.experimental) else "") +
+                if (g.hasCode) "" else " · " + getString(R.string.needs_code)
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
         })
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
