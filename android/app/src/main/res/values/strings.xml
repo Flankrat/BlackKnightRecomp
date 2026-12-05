@@ -81,4 +81,11 @@
     <string name="wii_key_hint">Wii common key (32 hex digits)</string>
     <string name="wii_key_enter">Type or paste the Wii common key from your own Wii, or choose your key file (keys.bin or a text file). Only GameCube games work without it.</string>
     <string name="wii_key_have">A Wii common key is saved. Enter another one to replace it.</string>
+    <string name="touch_controls">Touch controls</string>
+    <string name="touch_auto">Shown until a controller is used</string>
+    <string name="touch_always">Always shown</string>
+    <string name="touch_off">Off</string>
+    <string name="resume">Resume</string>
+    <string name="show_touch">Show touch controls</string>
+    <string name="hide_touch">Hide touch controls</string>
 </resources>

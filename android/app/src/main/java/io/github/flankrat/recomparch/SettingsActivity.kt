@@ -150,6 +150,18 @@ class SettingsActivity : AppCompatActivity() {
                 arrayOf("english", "german", "french", "spanish", "italian", "dutch", "japanese"))
 
             val input = category(screen, R.string.cat_controls)
+            if (release == null) input.addPreference(ListPreference(ctx).also {
+                // (the app's own setting, not config.ini's)
+                it.preferenceDataStore = AppSettings.Store(ctx)
+                it.key = AppSettings.TOUCH_CONTROLS
+                it.title = getString(R.string.touch_controls)
+                it.dialogTitle = it.title
+                it.entries = arrayOf(getString(R.string.touch_auto), getString(R.string.touch_always), getString(R.string.touch_off))
+                it.entryValues = arrayOf("auto", "always", "off")
+                it.setDefaultValue("auto")
+                it.isIconSpaceReserved = false
+                it.summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+            })
             switch(input, "input/rumble", R.string.rumble, 0)
             val types = arrayOf(getString(R.string.ctl_auto), getString(R.string.ctl_gamecube), getString(R.string.ctl_wiiremote),
                 getString(R.string.ctl_none))
