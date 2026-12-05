@@ -344,12 +344,22 @@ class SettingsActivity : AppCompatActivity() {
                             val v = lp.entry ?: ""
                             if (key in own) getString(R.string.this_game, v) else v
                         }
-                    } else {
+                    } else if (p is androidx.preference.EditTextPreference) {
+                        // (it shows its text through a summary provider, like a list: setting
+                        // its summary directly throws "Preference already has a SummaryProvider
+                        // set", which crashed every game's Settings: DSU servers is one)
+                        p.summaryProvider = Preference.SummaryProvider<androidx.preference.EditTextPreference> { ep ->
+                            val v = androidx.preference.EditTextPreference.SimpleSummaryProvider.getInstance().provideSummary(ep) ?: ""
+                            if (key in own) getString(R.string.this_game, v) else v
+                        }
+                    } else if (p.summaryProvider == null) {
+                        // (any other kind with a provider of its own keeps it)
                         val base = plainSummary[key]
                         p.summary = if (mine) getString(R.string.this_game, base ?: "") else base
                     }
                     if (p is ListPreference) p.value = values[key]
                     if (p is SwitchPreferenceCompat) p.isChecked = values[key] == "true"
+                    if (p is androidx.preference.EditTextPreference) p.text = values[key]
                 }
             }
             walk(screen)
